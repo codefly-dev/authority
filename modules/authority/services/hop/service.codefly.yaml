@@ -3,7 +3,7 @@ version: 0.0.0
 agent:
     kind: codefly:service
     name: go-grpc
-    version: 0.1.75
+    version: 0.1.77
     publisher: codefly.dev
 endpoints:
     - name: grpc

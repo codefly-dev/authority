@@ -8,7 +8,7 @@ require (
 	github.com/codefly-dev/authority/libraries/hop/go v0.2.1-0.20261125191737-c3320c9a14d8
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261125191737-c3320c9a14d8
 	github.com/codefly-dev/authority/libraries/solutionhost/go v0.0.0-20261125191737-c3320c9a14d8
-	github.com/codefly-dev/core v0.19.38-0.20261125201822-50c2b2ab29a4
+	github.com/codefly-dev/core v0.19.40
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
 	github.com/stretchr/testify v1.12.1
@@ -50,6 +50,7 @@ require (
 	github.com/yoheimuta/go-protoparser/v4 v4.14.2 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
+	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect

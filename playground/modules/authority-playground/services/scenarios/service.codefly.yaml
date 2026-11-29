@@ -4,7 +4,7 @@ description: The verification process signs fixture people in at the edge and ca
 agent:
     kind: codefly:service
     name: go
-    version: 0.0.76
+    version: 0.0.77
     publisher: codefly.dev
 service-dependencies:
     - module: authority

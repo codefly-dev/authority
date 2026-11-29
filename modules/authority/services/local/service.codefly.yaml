@@ -3,7 +3,7 @@ version: 0.1.0
 agent:
     kind: codefly:service
     name: go-grpc
-    version: 0.1.75
+    version: 0.1.77
     publisher: codefly.dev
 # The authority's own store, where approvals persist (code/pkg/infra/postgres).
 # Declared, so a run starts the store first and delivers its read-write
