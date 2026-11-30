@@ -33,7 +33,7 @@ modules:
     - name: org-directory
       source: obin-ai/module-directory
       module: modules/org-directory
-      version: dbba78e380b6d089bb41b4f0d7d321b204b681c3
+      version: bf5fea5d007a2db6c3913fb04f55ca169cf68329
 environments:
     - name: local
       description: The local authority on a laptop, the authority of its own run
