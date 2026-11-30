@@ -20,20 +20,20 @@ modules:
     - name: documents
       source: obin-ai/module-document-store
       module: modules/documents
-      version: "7861be32366da2d7f19f9a5ed4ea804345d1d331"
+      version: "b180cd4e786a9af6f7d67c0ac14436b77fa40f72"
     # Records at the commit the directory's page requires (rows born owned by
     # the directory's installation).
     - name: records
       source: obin-ai/module-record-store
       module: modules/record-store
-      version: 37f363a15fe259063d9f54b6d3ae1261e9fecf8c
+      version: f30a616020d23ed99e4f51c2caea0285393c5406
     # The directory's module page, the first page run against the authority:
     # a role-gated target (a page declaring its own roles), so this run
     # seats the fixture's teams on it and proves "act as this team" here.
     - name: org-directory
       source: obin-ai/module-directory
       module: modules/org-directory
-      version: c4b6d4e7906a7eebc2ae85817795093ddd9a5c11
+      version: dbba78e380b6d089bb41b4f0d7d321b204b681c3
 environments:
     - name: local
       description: The local authority on a laptop, the authority of its own run

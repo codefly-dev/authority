@@ -17,6 +17,7 @@ func TestMain(m *testing.M) {
 	os.Exit(scenario.Main(m, &composed, scenario.Options{
 		Anchor:                "../../../../playground/modules/authority-playground/services/scenarios",
 		Scope:                 "authority-scenarios",
+		Administrator:         "alice",
 		Seated:                []string{"org-directory"},
 		Without:               []string{"documents/docx", "documents/pdf", "documents/libreoffice", "documents/xlsx", "documents/documents"},
 		WithoutConfigurations: []string{"document-formats"},
