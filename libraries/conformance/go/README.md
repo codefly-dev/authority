@@ -43,7 +43,7 @@ current runner uses `t.Setenv`, package-wide server singletons and one database.
 Move environment/dependency setup outside parallel cases, inject host services
 instead of shared singletons, and give each factory invocation its own database
 and clock. Merely wrapping its current setup in the factory is unsafe. The
-separate `RunArtifacts` and `RunSolutionPrincipalTarget` entry points and
+separate `RunArtifacts`, `RunAccess` and `RunSolutionPrincipalTarget` entry points and
 Accounts-only tests retain their existing execution order.
 
 A host driven through `Run` is one host for every case, so a case owns the
@@ -87,11 +87,13 @@ providing different labels does not remove an obligation.
 Every solution and module page the suite delivers declares exactly two person
 roles, `admin` and `user`; where a case needs a holder who only reads, it uses
 a declaration whose `user` only reads. No case requires a host to accept a
-third role. Hosts do not refuse one at run time either: core's module contract
-rule enforces the two roles statically when a contract is rendered, and a
-run-time refusal would refuse the deliveries still in flight while hosts cross
-the rename. Run-time enforcement belongs to the release that deletes the
-`installer` alias.
+third role, and the suite requires a host to refuse one: a delivery declaring
+any role but `admin` and `user` is refused by that name
+(`module_page_roles.go`: `declares role "viewer", which is neither "admin"
+nor "user"`). The shared core holds the rest, in its own tests: nobody is
+granted another name, and a stored grant of one is held as nothing. No former
+name (`installer`, `editor`, `viewer`, `steward`) stands for either role; the
+one-release `installer` alias and its crossover are deleted.
 
 | Behaviour | Shared case / fixture |
 | --- | --- |
@@ -102,7 +104,7 @@ the rename. Run-time enforcement belongs to the release that deletes the
 | A solution's roles and permissions are identical on every host | `solutionDeclaration` (no host fixture beyond `UnentitledToken`): the suite delivers `conformance-declared` (exactly two roles: `admin`, reaching `conformance-declared-store` through its binding, and `user`, holding the store's items only attached) and installs it as `AdminToken`. `ReviewOffer` must equal one golden offer on every host (host ids, the opaque digest and `tools_composed` left out); a grant of each role to `UnentitledToken` issues exactly its declared scopes within the ceiling, every other ceiling action refused; a redelivery narrowing both roles changes both answers to exactly the new declaration and refuses the capabilities issued before it; a role the declaration does not name is refused. A host that does not serve `OfferService` yet names why in `ReviewOfferNotServed`, which skips the offer comparison alone and fails once the host serves it. |
 | A module page is installed by composition; its roles decide who is listed for it and who may use it | `modulePageRoles` (no host fixture beyond `UnentitledToken`, `ViewerToken` (a member of at least one team, its first `team_ids` entry is used), `AdminToken`, `OtherAdminToken` and `Audience`; the delivery workloads `conformance-page-module` and `conformance-headless-roles`; `PagePayload` when the host applies a page only from its prepared signed payload; `InstallModule` is called for it as for every module): the suite delivers a module whose core manifest declares a frontend with an admin and a user role and `installation_role: none`, serving its own kind and `ReadKind`; delivered, it is installed active at `Organization` and at `OtherAdminToken`'s organization, holding no standing authority; neither it nor `Audience` (a module without roles) is listed by `ListOffers`; `ReviewOffer`, `Review` and `Install` refuse `Audience` `NotFound` naming composition, while the page's active installation is reviewed by an administrator (its consent tuple, for the upgrade it offers, as a solution's held at its approved reach) and an approval of an offer it never made is refused `FailedPrecondition` naming `INSTALLATION_APPROVAL_`; installed, nobody is listed for it or entitled at it; the user role granted to `ViewerToken`'s team lists it in that member's `ListHeld` with `[user]` and issues exactly its scope, and the revoke unlists it; granted to `UnentitledToken`, it is listed and issues exactly its scope, owner-blind, and `ListResources` answers by that role (every resource), nothing once revoked; `ViewerToken` holds no role there, its organization's read on `ReadKind` included; an undeclared role is refused; a redelivery widening the `user` role keeps the installation, the grant and the capability, the holder is issued the approved (read-only) `user` until an administrator approves the upgrade, and the wider one after; a redelivery narrowing the `user` role re-converges by itself, keeping the installation, the grant and the holder (issued the narrower `user`), and the same declaration again offers nothing; a module declaring roles and no page is refused; redelivered without roles, the installation stays, gated by the standard `admin` and `user` derived from what it serves, the holder listed holding `user`; last, a new generation declaring `admin` alone, or a third role beside `admin` and `user`, is refused `PermissionDenied` naming why. |
 | Consent covers what a role reaches through the solution | `reachConsent` (no host fixture beyond `AdminToken` and `UnentitledToken`; the delivery workloads `conformance-reach` and `conformance-reach-store`; `DeliveryCredential("conformance-reach")` is the solution's actor for its hop to the store): the suite delivers a store with `Get` (read) and `Purge` (admin) and a solution whose user reaches it through one binding; `Review` names a `reach_digest`; installed, the user's reach at the store lists `Get` alone, `Get` is admitted through the solution and `Purge` refused; the store redelivered admitting `Purge` with write sets `upgrade_available` on the solution's installation, the holder's `ReviewOffer` still reads the approved reach (`Get`), the administrator's reads the delivered one (`Get`, `Purge`), `Purge` through the solution is refused naming the approved reach, to the holder and to the installation's own agent (its admin role, issued for the installation with `DeliveryCredential("conformance-reach")`), and an approval reviewed before is refused; a fresh `Review` and `Install` upgrade the same installation and `Purge` is admitted to both. The golden offers of `solutionDeclaration` render each role's reach too, and the install tamper cases include `reach_digest` (`INSTALLATION_APPROVAL_REACH_CHANGED`). |
-| Consent covers the scopes a role names through a binding, not the operations they open | `reachThroughConsent` (no host fixture beyond `AdminToken` and `UnentitledToken`; the delivery workloads `conformance-through`, `conformance-through-relay` and `conformance-through-vault`; `DeliveryCredential("conformance-through")` and `DeliveryCredential("conformance-through-relay")` are the actors of the solution's hop to the relay and the relay's hop to the vault): the suite delivers a vault serving read with `Get` (read), a relay binding to it with read and write, and a solution whose user runs turns on the relay and names, through its binding to it, the vault's read and write; installed, `Get` is admitted through the solution and the relay; the vault redelivered serving write with `Put` (write), a widening within what the user names through the binding, sets `upgrade_available` on the solution's installation, the holder's `ReviewOffer` still reads the approved reach at the vault (`Get`), the administrator's reads the delivered one (`Get`, `Put`), `Get` stays admitted and `Put` is refused; a fresh `Review` and `Install` upgrade the same installation and `Put` is admitted. |
+| Consent covers the scopes a role names through a binding, not the operations they open | `reachThroughConsent` (no host fixture beyond `AdminToken` and `UnentitledToken`; the delivery workloads `conformance-through`, `conformance-through-relay` and `conformance-through-vault`; `DeliveryCredential("conformance-through")` and `DeliveryCredential("conformance-through-relay")` are the actors of the solution's hop to the relay and the relay's hop to the vault): the suite delivers a vault serving read with `Get` (read), a relay binding to it with read and write, and a solution whose user holds an audience-addressed turn grant on the relay. A sibling serving the same turn is denied, to a root naming the sibling's binding and to the solution's hop over it from a root naming the relay's; a root naming the relay's binding carries none of the relay's `turn` kind, and a root asking for it is refused. Once the user role is revoked, a new root, a hop to the relay from a root issued before the revocation and the relay's hop to the vault from a token issued before it are each refused `PermissionDenied`; granted again, the reach is admitted again. The user names, through its binding to it, the vault's read and write; installed, `Get` is admitted through the solution and the relay; the vault redelivered serving write with `Put` (write), a widening within what the user names through the binding, sets `upgrade_available` on the solution's installation, the holder's `ReviewOffer` still reads the approved reach at the vault (`Get`), the administrator's reads the delivered one (`Get`, `Put`), `Get` stays admitted and `Put` is refused; a fresh `Review` and `Install` upgrade the same installation and `Put` is admitted. |
 | Installation identity, installed caller, explicit organization, pending, active and revoked states | `InstalledSolution`, `InstalledCredential`, `Lifecycle` |
 | An installation survives delivery | `installationSurvivesDelivery` (no host fixture beyond `AdminToken` and `UnentitledToken`; the delivery workload `conformance-redelivered`): the suite delivers a solution, installs it as `AdminToken` and grants its `user` to `UnentitledToken`; a redelivery narrowing `user` re-converges the installation (active, `approved_generation` advanced, revision moved, the grant kept, the earlier capability refused, a fresh `Install` refused as already installed); a redelivery widening `user` leaves it on its consent (`approved_generation` unchanged, `upgrade_available` true, the grant and the earlier capability kept, the holder issued exactly the approved `user`'s scopes); a fresh `Review` and `Install` upgrade it in place (same id, active, `approved_generation` current, the grant kept, the earlier capability refused, the holder issued the delivered `user`'s scopes); a redelivery narrowing `user` to the page alone re-converges with the grant kept, and widening it back leaves the installation on its consent, the holder issued the narrower `user` until a fresh `Review` and `Install` upgrade it; a binding added, then widened (invoke read to read and write on `ReadKind` at `Audience`), each offers an upgrade the same way, and a binding cut back re-converges. |
 | Absent installation versus no entitlement | `FailedPrecondition` with the absent-installation reason versus `PermissionDenied` with the holds-nothing reason |
@@ -113,6 +115,8 @@ the rename. Run-time enforcement belongs to the release that deletes the
 | Delivery and installation lifecycle | Manifest/role ceilings, forward generation, mismatched signed documents, blocked acknowledgement, then team exposure |
 | Session identity and display names | Current requires person and organization IDs plus nonempty `Session.person_display_name = 7` and `Session.organization_display_name = 8`. Listed fixture people carry the same organization display name as their signed-in session through `FixturePerson.organization_display_name = 7`. |
 | Revocation and expiry | Revoked delegations and installations stop existing and fresh work; expired capabilities fail after skew. |
+| Grants on a collection, a document or one version (`codefly.dev/access`) | `RunAccess` with `AccessCase`, its own entry point: cases H1 to H22, [below](#access-grants-on-a-collection-a-document-or-a-version-runaccess) |
+| A revoke of a role says whether it removed a grant | `RunSolutionPrincipalTarget`: `RevokeRole` stays idempotent and answers `Installation.grant_removed`; the suite's revokes that a case rests on (`revokeHeld`) require it true |
 
 `Lifecycle.PauseInstall` pauses the host's real install step, and returns an
 idempotent resume function. The suite first removes administrator status after
@@ -157,6 +161,105 @@ active installing organizations or none, naming “must name the organization of
 the work item”. `WorkloadOrganizations` supplies these two fixtures. Successful
 single-organization inference remains a local convenience, not a shared promise.
 
+## Access: grants on a collection, a document or a version (`RunAccess`)
+
+`conformance.RunAccess(t, conn, descriptors, AccessCase)` is the suite of
+`codefly.dev/access` (`host.access.v1.AccessService`), run by both hosts. It
+plays the module serving the kinds: it delivers `Store` serving `Kind`
+(documents) and `CollectionKind` (collections), holds `StoreCredential`,
+forwards the Work Context of whoever asks and attests each resource's
+placement (its owner and the collections above it). Nothing about a document
+is registered at the host.
+
+`AccessCase` embeds `SolutionPrincipalCase` (the cast and the host's own
+`Uninstall`, `RemoveFromTeam` and `RemoveFromOrganization`; a host that serves
+the session interface's `RemoveFixtureTeamMember` names no `RemoveFromTeam`,
+and the suite removes its member through the call, as `Admin`) and adds
+`CollectionKind`, `Advance` (the host's clock moved forward; nil waits in real
+time) and `InstalledRead` (a host's class of installed-content read bindings;
+nil when it has none). The suite delivers its own declarations for A, B, C and
+Store, so a host gives it a fixture of its own, never the one
+`RunSolutionPrincipalTarget` runs on. A owns the two collections; on A and B
+the `user` role reads and shares documents and names no collection, so a person
+through one holds a document by a grant and never by their role; C is the
+sibling installation, and its `user` role holds no read on `Kind`.
+
+The rule the cases hold a host to. The Work Context must hold the action on
+the resource's kind at all (the ceiling: `PermissionDenied` naming kind and
+action). Then every required subject must hold the resource: the owner and
+every actor of the chain, or the owner alone for an installed-content read. A
+subject holds it by the scopes it contributes selecting the resource or a
+collection above it (`BASIS_ROLE_SCOPE`; an installation holds what its
+principal owns), or by an unexpired grant to it, a team it belongs to now, or
+its installation: on a collection above (`BASIS_ANCESTOR_GRANT`), on the
+resource following its versions (`BASIS_RESOURCE_GRANT`), or on exactly the
+version asked (`BASIS_VERSION_GRANT`). A resource the viewer does not hold is
+a decision, `DECISION_DENIED`, whose reason names no resource.
+
+| # | Case | What it proves |
+| --- | --- | --- |
+| H1 | a document shared with a person | allowed at every version with `BASIS_RESOURCE_GRANT`; its sibling in the same collection denied |
+| H2 | a share pinned to one version | that version allowed with `BASIS_VERSION_GRANT` alone; another version, and a question naming no version, denied; the pinned grant is its own row |
+| H3 | a share to a team | its members allowed; after `RemoveFromTeam` the leaver is denied on the next check and the other member is not |
+| H4 | a grant expiring at T | allowed before with `valid_until_unix` at most T; denied once the clock passes T; an expiry in the past refused; an expired grant is nothing to revoke |
+| H5 | a grant on a collection | covers a document under it with `BASIS_ANCESTOR_GRANT`; under another collection denied; only the collection's owner or administrator grants it |
+| H6 | a grant on the document | still allowed after the document moves to another collection |
+| H7 | revoking a grant that exists | answers the grant removed and a revision; the next check is denied |
+| H8 | revoking a grant that never existed, another version's, or twice | `NotFound` "nothing was revoked" |
+| H9 | a revoke by a person who neither owns nor administers | `PermissionDenied`, the same message whether the grant exists; a grantee whose share gives no `share` neither revokes nor grants on |
+| H10 | a module acting for a person | denied while only the person is granted (the viewer's bases still say they hold it); allowed once the acting installation is granted too; the installation's grant is no other person's |
+| H11 | a reader through an installed binding | allowed while the binding is live; refused once the solution is delivered without it. The owner-alone leg runs when the host declares `InstalledRead`, and is skipped by name otherwise |
+| H12 | a share to an installation | its agent allowed with `BASIS_RESOURCE_GRANT`; a sibling installation's agent denied; an installation's agent reads its own collection by `BASIS_ROLE_SCOPE` |
+| H13 | uninstall, then reinstall | the old capability decides nothing; nothing is granted to an uninstalled installation; the reinstalled one (same id and principal) is denied and the grant is gone from the ACL |
+| H14 | sibling audiences and kinds | a capability addressed elsewhere is `Unauthenticated` by its audience; a grant on another kind with the same id decides nothing and is not listed |
+| H15 | two organizations, and a leaver | a grant to another organization's person is refused naming the granter's organization only, as an absent person is; another organization's capability holds and lists nothing of this one's grants; a person who left is refused |
+| H16 | the ceiling | a share without read on the kind is `PermissionDenied` naming kind and action, never the resource; nobody grants an action they do not hold, nor one no grant gives |
+| H17 | a derived document | shared by itself, without its source; its source's share does not cover it |
+| H18 | `CheckBatch` | the point checks' answers, in order; an unknown id is denied, not an error; none and more than 1000 placements refused |
+| H19 | `ListViewerGrants` | the viewer's own grants in order across pages; a page token from before a revoke is `Aborted` `stale_revision`; a restart omits the revoked reference |
+| H20 | `ListGrants` | the owner and the collection's administrator read the ACL; the grantee and a stranger are refused, the same whether grants exist |
+| H21 | a revision precondition (`min_revision`, `item_min_revisions`, `FRESHNESS_HEAD`) | never ignored: a host that declares `AccessCase.MinRevision` answers each with a revision; one that does not refuses each `FailedPrecondition`, on `Check`, `CheckBatch` and `ListViewerGrants` |
+| H22 | caller-supplied authority | only the kind's one serving module asks, on every method; a kind it does not serve, a malformed id, a duplicate or a ninth ancestor are refused; no decision request carries a field naming who is asking (descriptor assertion) |
+| H23 | a share that gives `share` | its grantee shares on the actions it gives, on the reference it is on (a pinned share shares its version, never the document), ending no later than it does; `delete` is never granted by anyone; the grantee revokes the shares they made, is answered `NotFound` "nothing was revoked" for anyone else's as for an absent one, never lists the ACL, and shares nothing on once their share is revoked |
+| H24 | a share made on, three deep | revoking the first share ends every share below it on the next check, in `ListViewerGrants` and in the ACL; what stopped standing is `NotFound` "nothing was revoked" and shares nothing on; restoring the revoked share revives none of them until each grantor makes theirs again; a grant narrowed below `share` still reads and gives nothing on; a grantee changes only the grants they made |
+| F1 | `Forget` of one reference | ends the grants on exactly it (a version's, or the ones following versions), answering how many and a revision; the next check is denied, the others stand, and the ACL is empty once both are forgotten |
+| F2 | `Forget` with `every_version` | ends every grant on the resource and no other resource's; the viewer's grants no longer list it; naming a version with `every_version` is `InvalidArgument` |
+| F3 | `Forget` twice, or of what was never granted | zero forgotten, no error |
+| F4 | who forgets | only the kind's one serving module, for a kind it serves and a usable id; the Work Context names the organization and need hold nothing on the resource |
+
+### Revisions: `RunAccessRevisions`
+
+A host that serves revision minimums sets `AccessCase.MinRevision` and also
+runs `RunAccessRevisions(t, conn, descriptors, AccessCase)` on a fixture of its
+own. `AccessCase.Lag` freezes the host's access reader at its state now, as a
+replica that stopped replaying, until the function it answers is called; a
+host with one store leaves it nil and the cases that need a reader held behind
+are skipped by name. The suite treats a revision as a module does: bytes it
+stores and returns, compared only for equality.
+
+| # | Case | What it proves |
+| --- | --- | --- |
+| R1 | grant, revoke, grant, forget | each answers a revision of the organization, none the same; a check at the forget's revision is denied |
+| R2 | a check asked with a revision just returned | answered, and the revision it names is itself a minimum the host serves |
+| R3 | revoke, then a check at the revoke's revision | denied |
+| R4 | reader behind a revoke, no minimum asked | the host may still allow, and then does not name the revoke's revision |
+| R5 | reader behind a revoke; the publisher asks `FRESHNESS_HEAD`; the revoked reader asks at that revision | denied, and denied at the head |
+| R7 | reader behind; a member leaves the team; the same sequence | the leaver denied, the member who stayed allowed |
+| R8 | `CheckBatch` with a minimum per placement | one state at or past the latest, every result naming the batch's revision, answering as point checks do; a minimum for some placements and not all is `InvalidArgument` |
+| R9 | `ListViewerGrants` at a revoke's revision, reader behind | the revoked reference is absent |
+| R10 | another organization's revision | `InvalidArgument` `revision_foreign`, the same whether that organization exists |
+| R11 | bytes the host never issued | `FailedPrecondition` `revision_unknown` |
+| R13 | a grant with an expiry, asked at an old revision after the clock passes it | denied: expiry is by the clock |
+| R15 | a grant read back at its own revision, reader behind | allowed |
+| R16 | a share made on, reader behind, the share it rested on revoked | denied at the revoke's revision and at the publisher's |
+
+R6 (the store holding the newest state does not answer: `Unavailable`
+`stale_revision`), R12 (a sequence past the newest state) and R14 (interleaved
+revokes, head checks and readers) need a hook the suite does not have; the
+shared core proves them over its own stores
+(`libraries/authority-core/go/access/revision_test.go`), R14 under the race
+detector.
+
 ## Fixture rule: a person reaches a module through a role on an installation
 
 Organisation roles decide administration only. A person's own session holds
@@ -194,6 +297,32 @@ implements it. The model, in full, is the doc comment on
   of the installation's organization or a holder of that installation's
   admin role (`GrantRole`, `RevokeRole`, `ListRoleGrants`); a request
   naming another organization's installation is refused;
+- a member of two teams granted different roles on one installation holds
+  both roles and the union of their scopes at every audience; a session cast
+  onto one team holds that team's alone; revoking one team's role leaves the
+  other's and ends the capabilities issued while both stood (`SecondTeam` and
+  `TwoTeamMember`, required);
+- the role union, `role_union.go`, each case asserted through a capability
+  the member was issued, at the store (`Check` answers exactly the actions
+  still held) and at the hop in front of it (`Check` naming the store's Read
+  and Write methods); a capability issued before the change is refused
+  "revoked" in both places and when the store hops on it, never only when the
+  member asks again:
+  - "two teams' roles on one installation, either revoked": whichever team's
+    role is revoked, the member holds exactly the other's;
+  - "a role held directly and through a team survives losing either": the
+    direct grant revoked while the team's stands, then the member removed
+    from the team (`RemoveFromTeam`) while the direct grant stands; the role
+    ends only with its last source;
+  - "deleting a team ends, by the next check, what its role gave its
+    members" (`DeleteTeam`, required: the host's own path): the member's
+    capabilities and the session cast onto the team are refused, the team is
+    cast onto and granted no more, and its grant stays revocable.
+  The suite removes `TwoTeamMember` from `Team` and deletes `SecondTeam`;
+- already pinned, not repeated there: a session cast onto one team holds only
+  that team's (the two-team case above and `team_cast.go`), a direct grant
+  survives the team's revoke and a member removed from a team loses what only
+  the team gave (case 16, `team_removal.go`);
 - a new grant leaves existing capabilities valid; a revoke, leaving a team or
   the organization, an uninstall or a withdrawn `owner_aware` invalidates them
   permanently; an uninstall clears the installation's role grants, and an
@@ -229,7 +358,7 @@ then runs these cases, each making its own grants:
 13. a child never widens the owner, the actions or the ids it narrowed to
 14. an existing resource joins the principal only by a transfer from the organization or its person, administered on that resource through the person's own grants, by a holder of write on the principal's data (fourteen named refusals)
 15. revoking a person's role stops their access at once, theirs alone; their old capabilities stay dead after a re-grant
-16. a team's role is its members' access; revoking it or leaving the team stops them at once; a direct grant survives the team's revoke. Its last step, `team_removal.go`, is the host removing a member from the team (`RemoveFromTeam`): the authority reads a person's teams from the host and ends nothing already issued unless the host tells it the person changed, so a host passes only if, by the next call, `Check` refuses with "revoked" what the member was issued through the team's role (their call through A, and the store's own hop on it, sealed to the store's installation), `ListResources` refuses it too, a fresh ask at A "holds no role", the session they had cast onto the team issues nothing and what it was issued is refused, a new cast is refused "could not grant", `ListCastableTeams` offers them the team no more, the role granted to them directly on B is issued again, and another member of the team is untouched
+16. a team's role is its members' access; revoking it or leaving the team stops them at once; a direct grant survives the team's revoke. Its last step, `team_removal.go`, is the host removing a member from the team (the session interface's `RemoveFixtureTeamMember` called by the administrator where the host serves it, which the local authority does; the host's own `RemoveFromTeam` otherwise): the authority reads a person's teams from the host and ends nothing already issued unless the host tells it the person changed, so a host passes only if, by the next call, `Check` refuses with "revoked" what the member was issued through the team's role (their call through A, and the store's own hop on it, sealed to the store's installation), `ListResources` refuses it too, a fresh ask at A "holds no role", the session they had cast onto the team issues nothing and what it was issued is refused, a new cast is refused "could not grant", `ListCastableTeams` offers them the team no more, the capability they held through the role granted to them directly on B is refused with the rest and that role is issued again, freshly, and another member of the team is untouched; where the host serves the membership calls, the member themself, another member, a member who administers nothing, another organisation's administrator and a call with no bearer are each refused and change nothing, and a person put back (`AddFixtureTeamMember`) is issued through the team's role again while nothing issued before they left is revived
 17. a person leaving the organization loses the solution's data at once
 18. uninstalling disables the principal at once and its data stays owned; old capabilities (a person's, the agent's, a parent's children) stay dead after reinstall and re-grant
 

@@ -8,7 +8,7 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/google/uuid"
 )
 
@@ -17,9 +17,9 @@ import (
 // readerAtStore and its admin role reading it.
 func pageReachingStore(generation uint64, readerAtStore ...string) domain.Module {
 	m := pageModule(generation, true)
-	m.Bindings = map[string]domain.Binding{"store": {ID: "store", Audience: "store", InvokeScopes: []*basev0.WorkScopeV1{sc(kind, "read", "write")}}}
-	m.Roles[domain.AdminRole] = []*basev0.WorkScopeV1{sc("pages.note", "read", "write"), sc(kind, "read")}
-	m.Roles["user"] = []*basev0.WorkScopeV1{sc("pages.note", "read"), sc(kind, readerAtStore...)}
+	m.Bindings = map[string]domain.Binding{"store": {ID: "store", Audience: "store", InvokeScopes: []*basev1.WorkScopeV1{sc(kind, "read", "write")}}}
+	m.Roles[domain.AdminRole] = []*basev1.WorkScopeV1{sc("pages.note", "read", "write"), sc(kind, "read")}
+	m.Roles["user"] = []*basev1.WorkScopeV1{sc("pages.note", "read"), sc(kind, readerAtStore...)}
 	return m
 }
 
@@ -60,6 +60,7 @@ func readerGranted(grants []domain.RoleGrant, person string) bool {
 // wider reach is issued and the grants are the same grants. A narrowing
 // re-converges by itself and keeps every grant.
 func TestADeliveryWideningAPageRolesReachHoldsItsInstallationAtTheApprovedReach(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	svc, events := journaled(h)
 	if _, err := svc.ApplyModule(h.ctx, pageReachingStore(7, "read")); err != nil {
@@ -104,7 +105,7 @@ func TestADeliveryWideningAPageRolesReachHoldsItsInstallationAtTheApprovedReach(
 	_, err = h.approvePage(svc, "maya")
 	refused(t, err, "requires an administrator")
 	nine := pageReachingStore(9, "read", "write")
-	nine.Roles[domain.AdminRole] = []*basev0.WorkScopeV1{sc("pages.note", "read", "write"), sc(kind, "read", "write")}
+	nine.Roles[domain.AdminRole] = []*basev1.WorkScopeV1{sc("pages.note", "read", "write"), sc(kind, "read", "write")}
 	if _, err := svc.ApplyModule(h.ctx, nine); err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +167,7 @@ func TestADeliveryWideningAPageRolesReachHoldsItsInstallationAtTheApprovedReach(
 // when the host starts (AdoptLegacyReach) or before the next delivery, and
 // a widening after that offers an upgrade instead of ending grants.
 func TestAPageInstallationRecordedByItsHostIsHeldAtTheReachItHad(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	cfg := h.cfg
 	cfg.HostInstallsModules = true
@@ -209,7 +211,7 @@ const recordsKind = "records.row"
 
 func records(generation uint64) domain.Module {
 	return domain.Module{Name: "records", Principal: "records", Kind: domain.KindModule, Generation: generation,
-		ResourceKinds: []*basev0.WorkScopeV1{sc(recordsKind, "read", "write")}}
+		ResourceKinds: []*basev1.WorkScopeV1{sc(recordsKind, "read", "write")}}
 }
 
 // pageReachingRecords is the module page with a binding "records-rows" to
@@ -217,9 +219,9 @@ func records(generation uint64) domain.Module {
 // admin reading and writing.
 func pageReachingRecords(generation uint64) domain.Module {
 	m := pageModule(generation, true)
-	m.Bindings = map[string]domain.Binding{"records-rows": {ID: "records-rows", Audience: "records", InvokeScopes: []*basev0.WorkScopeV1{sc(recordsKind, "read", "write")}}}
-	m.Roles[domain.AdminRole] = []*basev0.WorkScopeV1{sc("pages.note", "read", "write"), sc(recordsKind, "read", "write")}
-	m.Roles["user"] = []*basev0.WorkScopeV1{sc("pages.note", "read"), sc(recordsKind, "read")}
+	m.Bindings = map[string]domain.Binding{"records-rows": {ID: "records-rows", Audience: "records", InvokeScopes: []*basev1.WorkScopeV1{sc(recordsKind, "read", "write")}}}
+	m.Roles[domain.AdminRole] = []*basev1.WorkScopeV1{sc("pages.note", "read", "write"), sc(recordsKind, "read", "write")}
+	m.Roles["user"] = []*basev1.WorkScopeV1{sc("pages.note", "read"), sc(recordsKind, "read")}
 	return m
 }
 
@@ -229,6 +231,7 @@ func pageReachingRecords(generation uint64) domain.Module {
 // the page's receipt again when the composition grows, as it took it first.
 // Only a redelivery that widens a declaration offers an upgrade.
 func TestAPageComposedBeforeAModuleItReachesHoldsItOnceComposed(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	svc, events := journaled(h)
 	if _, err := svc.ApplyModule(h.ctx, pageReachingRecords(1)); err != nil {
@@ -278,6 +281,7 @@ func TestAPageComposedBeforeAModuleItReachesHoldsItOnceComposed(t *testing.T) {
 // composition takes its receipt when the host starts (AdoptLegacyReach): a
 // module the page reaches composed after that is held the same way.
 func TestAPageInstallationRecordedByItsHostHoldsAModuleComposedLater(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	cfg := h.cfg
 	cfg.HostInstallsModules = true
@@ -311,10 +315,11 @@ func TestAPageInstallationRecordedByItsHostHoldsAModuleComposedLater(t *testing.
 // leaves the receipt where it was. The upgrade stays offered, the new
 // module's reach waits for it, and the approval holds both.
 func TestAModuleComposedForTheFirstTimeApprovesNoUpgradePending(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	svc, _ := journaled(h)
 	page := pageReachingRecords(1)
-	page.Bindings["tally-rows"] = domain.Binding{ID: "tally-rows", Audience: "tally", InvokeScopes: []*basev0.WorkScopeV1{sc("tally.row", "read")}}
+	page.Bindings["tally-rows"] = domain.Binding{ID: "tally-rows", Audience: "tally", InvokeScopes: []*basev1.WorkScopeV1{sc("tally.row", "read")}}
 	page.Roles["user"] = append(page.Roles["user"], sc("tally.row", "read"))
 	page.Roles[domain.AdminRole] = append(page.Roles[domain.AdminRole], sc("tally.row", "read"))
 	if _, err := svc.ApplyModule(h.ctx, page); err != nil {
@@ -331,7 +336,7 @@ func TestAModuleComposedForTheFirstTimeApprovesNoUpgradePending(t *testing.T) {
 		t.Fatal(err)
 	}
 	pending := h.pagesAt(acme).Consent
-	tally := domain.Module{Name: "tally", Principal: "tally", Kind: domain.KindModule, Generation: 1, ResourceKinds: []*basev0.WorkScopeV1{sc("tally.row", "read", "write")}}
+	tally := domain.Module{Name: "tally", Principal: "tally", Kind: domain.KindModule, Generation: 1, ResourceKinds: []*basev1.WorkScopeV1{sc("tally.row", "read", "write")}}
 	if _, err := svc.ApplyModule(h.ctx, tally); err != nil {
 		t.Fatal(err)
 	}
@@ -356,6 +361,7 @@ func TestAModuleComposedForTheFirstTimeApprovesNoUpgradePending(t *testing.T) {
 // redelivery wider than it was offers the page the upgrade, and its reach
 // waits for the approval, whatever moved the page's receipt in between.
 func TestAModuleWithdrawnAndDeliveredWiderOffersThePageAnUpgrade(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	svc, _ := journaled(h)
 	if _, err := svc.ApplyModule(h.ctx, pageReachingRecords(1)); err != nil {
@@ -399,6 +405,7 @@ func TestAModuleWithdrawnAndDeliveredWiderOffersThePageAnUpgrade(t *testing.T) {
 // receipt is taken again at what the delivered module serves, with no
 // upgrade to approve, as for a module composed for the first time.
 func TestAStandInReplacedByItsDeliveryHoldsThePageAtTheDeliveredModule(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	svc, events := journaled(h)
 	standIn := records(1)
@@ -411,7 +418,7 @@ func TestAStandInReplacedByItsDeliveryHoldsThePageAtTheDeliveredModule(t *testin
 	}
 	h.grant("pages", "user", "maya")
 	delivered := records(1)
-	delivered.Methods = map[string]domain.MethodPolicy{"/records.v1.Rows/List": {Requires: []*basev0.WorkScopeV1{sc(recordsKind, "read")}}}
+	delivered.Methods = map[string]domain.MethodPolicy{"/records.v1.Rows/List": {Requires: []*basev1.WorkScopeV1{sc(recordsKind, "read")}}}
 	if _, err := svc.ApplyModule(h.ctx, delivered); err != nil {
 		t.Fatal(err)
 	}
@@ -437,6 +444,7 @@ func TestAStandInReplacedByItsDeliveryHoldsThePageAtTheDeliveredModule(t *testin
 // refused even the read: "<who> holds nothing at records through binding
 // "records-rows"".
 func TestACastOntoAPageReaderTeamReachesThePagesBindingInEitherOrder(t *testing.T) {
+	t.Parallel()
 	for _, pageFirst := range []bool{false, true} {
 		h := newHarness(t)
 		svc, _ := journaled(h)
@@ -464,7 +472,7 @@ func TestACastOntoAPageReaderTeamReachesThePagesBindingInEitherOrder(t *testing.
 				t.Fatalf("page first %v: %s's cast at records: %v", pageFirst, who, err)
 			}
 			exactly(t, read, recordsKind, "", []string{"read"})
-			_, err = svc.IssueChild(h.ctx, root.Token, hop, authority.IssueRequest{Binding: "records-rows", Scopes: []*basev0.WorkScopeV1{sc(recordsKind, "write")}})
+			_, err = svc.IssueChild(h.ctx, root.Token, hop, authority.IssueRequest{Binding: "records-rows", Scopes: []*basev1.WorkScopeV1{sc(recordsKind, "write")}})
 			refused(t, err, `binding "records-rows"`)
 		}
 	}

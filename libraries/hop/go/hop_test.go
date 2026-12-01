@@ -14,7 +14,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-client/go/workcontext"
 	hop "github.com/codefly-dev/authority/libraries/hop/go"
 	"github.com/codefly-dev/authority/libraries/hop/go/hoptest"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -23,7 +23,7 @@ import (
 
 const proof = "run-proof"
 
-var read = &basev0.WorkScopeV1{ResourceKind: "documents", Actions: []string{"read"}}
+var read = &basev1.WorkScopeV1{ResourceKind: "documents", Actions: []string{"read"}}
 
 func verifier(t *testing.T, a *hoptest.Authority, audience string) *hop.Verifier {
 	t.Helper()
@@ -117,10 +117,10 @@ func TestTheInterceptorRefusesByNameAndLetsHealthThrough(t *testing.T) {
 	call := func(md metadata.MD, method string) (any, error) {
 		return intercept(metadata.NewIncomingContext(context.Background(), md), nil, &grpc.UnaryServerInfo{FullMethod: method}, handler)
 	}
-	if _, err := call(metadata.MD{}, "/api.ApiService/WhoAmI"); status.Code(err) != codes.Unauthenticated || !strings.Contains(err.Error(), "proof") {
+	if _, err := call(metadata.MD{}, "/console.api.v1.ApiService/WhoAmI"); status.Code(err) != codes.Unauthenticated || !strings.Contains(err.Error(), "proof") {
 		t.Fatalf("no stamp: %v", err)
 	}
-	if got, err := call(hoptest.Forward(t, a.Issue(t, "console", read), proof, "/api.ApiService/WhoAmI"), "/api.ApiService/WhoAmI"); err != nil || got != "principal-owner" {
+	if got, err := call(hoptest.Forward(t, a.Issue(t, "console", read), proof, "/console.api.v1.ApiService/WhoAmI"), "/console.api.v1.ApiService/WhoAmI"); err != nil || got != "principal-owner" {
 		t.Fatalf("forwarded: %v %v", got, err)
 	}
 	if _, err := call(metadata.MD{}, "/grpc.health.v1.Health/Check"); err != nil {

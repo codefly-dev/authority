@@ -11,7 +11,7 @@ import (
 	"gateway/pkg/business/testkit"
 
 	"github.com/codefly-dev/core/configurations"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/resources"
 	codefly "github.com/codefly-dev/sdk-go"
 )
@@ -28,11 +28,11 @@ func TestCompositionReachesBootThroughCodefly(t *testing.T) {
 	}{
 		{name: "absent", reason: "no fixture-composition document was delivered"},
 		{name: "shipped default", path: testkit.DefaultCompositionPath()},
-		{name: "composition", document: "schema: codefly.dev/authority/fixture-composition/v2\nmodules:\n  - module: oracle\n    kinds: [{kind: oracle.answers, actions: [read]}]\n", standsIn: true},
+		{name: "composition", document: "schema: codefly.dev/authority/fixture-composition/v1\nmodules:\n  - module: oracle\n    kinds: [{kind: oracle.answers, actions: [read]}]\n", standsIn: true},
 		// A document that grants an organisation role a module's kinds never
 		// boots: no organisation role reaches a module.
-		{name: "a roles section", document: "schema: codefly.dev/authority/fixture-composition/v2\nroles: [{organization: acme, name: admin, scopes: [{kind: ledger.entry, actions: [write]}]}]", reason: "a composition grants no organisation role a module's kinds"},
-		{name: "the retired schema", document: "schema: codefly.dev/authority/fixture-composition/v1\nroles: [{organization: acme, name: admin, scopes: [{kind: ledger.entry, actions: [write]}]}]", reason: "fixture-composition/v1 is retired"},
+		{name: "a roles section", document: "schema: codefly.dev/authority/fixture-composition/v1\nroles: [{organization: acme, name: admin, scopes: [{kind: ledger.entry, actions: [write]}]}]", reason: "a composition grants no organisation role a module's kinds"},
+		{name: "an unknown schema", document: "schema: codefly.dev/authority/fixture-composition/v2\nmodules:\n  - module: oracle\n    kinds: [{kind: oracle.answers, actions: [read]}]\n", reason: "state the schema as codefly.dev/authority/fixture-composition/v1"},
 		{name: "null", document: "null", reason: "not a mapping"},
 		{name: "unversioned", document: "{}", reason: "schema is"},
 	} {
@@ -56,12 +56,12 @@ func TestCompositionReachesBootThroughCodefly(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := codefly.InjectConfigurations(&basev0.Configuration{Origin: resources.ConfigurationWorkspace, Infos: infos}); err != nil {
+				if err := codefly.InjectConfigurations(&basev1.Configuration{Origin: resources.ConfigurationWorkspace, Infos: infos}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			k := testkit.New(t)
-			ledger := state.Manifest{Name: "ledger", Principal: "ledger", Kind: "module", Generation: 1, ResourceKinds: []*basev0.WorkScopeV1{testkit.Scope("ledger.entry", "write")}}
+			ledger := state.Manifest{Name: "ledger", Principal: "ledger", Kind: "module", Generation: 1, ResourceKinds: []*basev1.WorkScopeV1{testkit.Scope("ledger.entry", "write")}}
 			if _, err := k.State.ApplyManifest(ledger); err != nil {
 				t.Fatal(err)
 			}

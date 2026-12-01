@@ -5,13 +5,14 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 )
 
 // A person may belong to several organizations. What they hold, administer
 // and may be granted is read from their membership of the organization the
 // session was opened at, never from another one.
 func TestAPersonOfTwoOrganizationsActsOnlyAsTheMemberOfTheSessions(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	// pat is a member of both: a user of solution a at acme, an admin of
 	// solution b at globex. Each role is held on one organization's
@@ -30,14 +31,14 @@ func TestAPersonOfTwoOrganizationsActsOnlyAsTheMemberOfTheSessions(t *testing.T)
 	pamAtGlobex := authority.Person{ID: "pam", Organization: globex, SessionID: "p-globex"}
 	atAcme := authority.Person{ID: "pat", Organization: acme, SessionID: "s-acme"}
 	atGlobex := authority.Person{ID: "pat", Organization: globex, SessionID: "s-globex"}
-	read := []*basev0.WorkScopeV1{owned("a.note", h.principal(acme, "a"), []string{"read"})}
-	write := []*basev0.WorkScopeV1{owned("b.note", h.principal(globex, "b"), []string{"write"})}
+	read := []*basev1.WorkScopeV1{owned("a.note", h.principal(acme, "a"), []string{"read"})}
+	write := []*basev1.WorkScopeV1{owned("b.note", h.principal(globex, "b"), []string{"write"})}
 
 	for _, tc := range []struct {
 		name     string
 		who      authority.Person
 		audience string
-		scopes   []*basev0.WorkScopeV1
+		scopes   []*basev1.WorkScopeV1
 		allowed  bool
 	}{
 		{"acme's role at acme", atAcme, "a", read, true},

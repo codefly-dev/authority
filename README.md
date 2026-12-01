@@ -1,5 +1,32 @@
 # authority
 
+A role grants on another module's kind in three spellings: a binding operation
+(`bindings`), a scope it spells out, or a bundle it includes. The renderer signs
+each one with the audience core resolved it at (`ResolvedRole.Grants`: the
+audience of the one binding that carries it), in the role's `audiences`, one
+entry per audience. The role's `scopes` keep the unit's own kinds; a scope
+named `through` a binding stays in `through`, and the host addresses it
+downstream. Local authority and SaaS Accounts select those grants by callee
+principal before applying the installation owner and binding ceilings. An RPC
+at a sibling module that uses the same kind and action receives no grant from
+that declaration, and a capability addressed to the unit itself carries none of
+a callee's kinds. Moving a grant to a different audience narrows the old grant
+and participates in the installation’s consent review; an installation
+consented on a render that carried the grant in the role's scopes re-converges
+on the addressed one without a click, and what was issued under the old one
+ends.
+
+Three things stay as declared. A scope no audience underwrites (a kind nothing
+delivered carries, or one only an optional binding the composition leaves out
+carries) stays in the role's `scopes`, and the host refuses the delivery as it
+always has. A scope whose kind a binding carries only as bare actions on a
+`resource_kind` slot is underwritten nowhere either, and stays held at every
+audience: the role names that binding in `bindings` to have it addressed. And
+`installation_owned_scopes` carry no audience: the host holds them as
+`OwnedRoles`, at every audience, cut to the resources attached to the
+installation.
+
+
 **What we are doing.** Making the interface the mapping between local development
 and deployment. The local authority a developer runs on a laptop and the host's
 accounts service implement the same declared contract, checked by the render and
@@ -27,12 +54,12 @@ This repository holds two things, and only these two:
 authority/verifier, workload attestation and signed composition machinery.
 Its local issuer delegates issuance and grant derivation to this repository's
 shared authority core; the state adapter supplies fixture roles and delivery data.
-It does not currently link Accounts' sign-in or grant-derivation packages, and
-this adapter migration does not establish Accounts adoption of that core.
-The original host-package reuse requirement
-remains an unresolved design obligation with the host owner, not a guarantee
-established by this checkout. The shared conformance suite must run against both
-implementations; a local pass or a skipped provider scenario does not prove parity.
+SaaS Starter Accounts also constructs the shared authority core, using its
+Postgres adapter and session ledger. The local implementation supplies fixture
+sign-in. The public host RPCs are called by modules and solutions, while the
+core's Go dependencies supply host state, session checks and signing keys.
+Each implementation exercises the shared conformance suite. A local pass
+establishes the fixture host's behavior. Accounts parity requires its own run.
 
 **What this repo is, in one line.** The interfaces the host's saas component
 MUST satisfy, with the suite that proves it, and the development implementation
@@ -367,48 +394,37 @@ whoever installs the solution holds it on that installation, which is the
 install-and-configure surface, and its holder administers the installation's
 role grants and approves a module page's pending update. `user` reads and
 writes the target's own content; like any role, it holds only the scopes it
-declares. Core's module contract rule enforces the two roles statically when
-a contract is rendered; the authority does not refuse a further role at run
-time, because that would refuse the deliveries still in flight while hosts
-cross the rename. Run-time enforcement belongs to the release that deletes
-the `installer` alias below. A page that declares no roles is given both,
-derived from what it serves (`decide.StandardRoles`): `user` reads and writes
-its kinds, `admin` holds every action it serves. For one release a delivery
-that still names the old `installer` is accepted as declaring `admin`, and a
-holder of `installer` administers as an `admin` holder does; a declaration
-naming both `installer` and `admin` is refused. When a declaration of
-exactly `admin` and `user` replaces one whose grants hold the old names, those
-grants move instead of ending, at the approval of the update for an
-installation an administrator consented to, and on the delivery itself for
-one no consent holds or one held only by the receipt composition took (a
-module page's), when the update asks nothing beyond the rename: nobody
-reviewed that receipt, so no administrator owes the approval. Beyond the
-rename (each new role measured against what the old roles crossing to it
-held together, declaration and reach) a composition-held page waits for
-its admin's approval like any consented installation. A host holding the
-renamed generation already, its grants left on the old names by a delivery
-before the crossover, moves them at its next delivery or start, when it
-replays that generation. The rule is fixed: `installer` to `admin`, and `editor`, `viewer` and `steward` to
-`user`, whatever they held. This is the owner's least-privilege decision
-(2026-11-15): a page's `user` holds only what the page's screens call, mostly
-reading, so a former editor or steward may hold less than before (on the
-Wiki, a former editor no longer uploads), and an admin promotes whoever needs
-more. It supersedes the earlier goal that nobody loses access, for writes no
-page uses; nobody is promoted to `admin` by the rename. A former viewer may
-gain whatever `user` declares. The pending update names each move among what
-it asks (`holders of role editor move to user`, in
-`installation.upgrade_available`'s `widened`), also when the consent is
-behind the delivered generation. Each moved grant and revocation is journaled
-with `crossover_from` naming the old role and `crossover_basis` naming the
-rule (`installer` or `legacy_to_user`), so an audit tells it from a deliberate
-grant, and a subject is granted the new role once. A host that ran the
-coverage rule of #110 before this one may already hold journal rows whose
-`crossover_basis` is `declared_coverage` or `unknown_declaration`; audit
-readers accept those too, as crossover moves made under that rule. A
-declaration keeping a third role beside `admin` and `user` is not the rename: a role it drops ends
-its grants as usual. Both are a stopgap while modules are re-rendered before
-their host, deleted in the next release; `editor`, `viewer` and `steward`
-are aliases of nothing.
+declares. The two names are the only two (`domain.IsRole`), and the authority
+holds every path to them at run time, beside core's module contract rule,
+which holds a contract to them when it is rendered:
+
+- **A delivery declaring any other role is refused by that name**
+  (`decide.RoleNames`, `decide.PageRoles`), for a solution and for a module
+  page, admitted or applied, beside the two or in place of one. A declaration
+  with no `admin`, or no `user`, is refused saying which is missing.
+- **Nobody is granted another name** (`decide.ChangeRole`): the organisation's
+  administrator is refused `role "<name>" is neither "admin" nor "user"`.
+- **A grant of another name that a store still holds is held as nothing**
+  (`decide.HeldRoles`): its holder is issued nothing on it, administers
+  nothing, acts as no team, and is told they hold no role. It can still be
+  revoked.
+
+A page that declares no roles is given both, derived from what it serves
+(`decide.StandardRoles`): `user` reads and writes its kinds, `admin` holds
+every action it serves.
+
+No former name stands for either role. `installer`, once the admin role's
+name, is no alias of `admin`: a declaration naming it in `admin`'s place
+declares no admin and is refused, and a holder of a stored `installer` grant
+administers nothing. `editor`, `viewer` and `steward` are aliases of nothing.
+The one-release crossover that accepted `installer` as `admin` and moved
+grants of the old names to the new ones on a delivery or an approval is
+deleted: nothing moves a grant from an old name, and no journal row is
+written with `crossover_from` or `crossover_basis`. A store that held grants
+under the old names is re-granted by an administrator, `admin` or `user`, on
+each installation. This is the owner's least-privilege decision (2026-11-15):
+a page's `user` holds only what the page's screens call, and an admin
+promotes whoever needs more.
 
 **Organisation roles decide administration only.** They say who administers an
 organisation's members, teams, installations and grants, and they reach no
@@ -545,8 +561,8 @@ The fixture names only the authority's own vocabulary: who exists and who
 administers each organisation. A module or a composition states what is its
 own (an installation of its solution, who is seated on a role-gated target, a
 module the run supervises itself) in a fragment next to its code, and the run
-merges the fragments into the versioned `fixture-composition` document, which
-at schema v2 grants no organisation role anything
+merges the fragments into the `fixture-composition` document, which
+grants no organisation role anything
 ([what a composition adds to the fixture](modules/authority/services/local/README.md#what-a-composition-adds-to-the-fixture)).
 The local authority also logs a delivery-time role × method report. See
 [local permission diagnostics](modules/authority/services/local/README.md#permission-diagnostics-during-local-development)
@@ -627,8 +643,6 @@ repository's modules with the platform's stores and the directory's page:
 
 ```bash
 cd playground
-codefly config generate hop-signing SEED --service authority/hop
-codefly config generate internal-auth CODEFLY_INTERNAL_TOKEN
 codefly run service console/api authority/edge authority/hop org-directory/directory records/records \
   --env local --local-agents --headless \
   --exclude-dependency documents/docx --exclude-dependency documents/pdf \
@@ -670,16 +684,30 @@ method and the reason.
 
 **Who signs in, and acting as a team (2026-11-17).** The fixture a run is given
 (`modules/authority/services/local/code/fixtures/local.yaml`) holds the three
-people a walk needs and nobody else: Dana Lee `dana@example.com` (`dev-dana`),
+people a walk needs, all of Acme: Dana Lee `dana@example.com` (`dev-dana`),
 Acme's administrator and the admin of every target; Carol Davis
 `carol@acme.com` (`dev-carol`), the user of every target; and Bob Williams
 `bob@acme.com` (`dev-bob`), who holds no role anywhere and is refused by every
 page (handbook: [a page has two roles, admin and
 user](https://github.com/obin-ai/handbook/blob/main/decisions/a-page-has-two-roles-admin-and-user.md)).
+It holds one person more, of a second organisation, and nobody else: Zoë
+`zoe@globex.test` (`fixture-zoe`, the token the host's fixture and the
+composed suites already sign her in by), Globex's one administrator and the
+admin of every target at Globex. She is the outsider a suite holds an
+organisation's rows against: she holds no role on any installation of Acme's
+and administers nothing there, so an ask for Acme's or an act on its
+installation is refused, and what she is issued is Globex's. A module page is
+installed at every organisation by composition, so Globex holds its own
+installation of each page the run composes, where what Zoë writes is hers and
+no person of Acme reads it; a solution is installed at Globex only where a
+composition's row names it or Zoë installs it
+(`TestTheShippedFixtureKeepsEachOrganisationToItsOwn`). The edge's sign-in
+page lists all four unless the composition chooses (`SIGN_IN_CHOICES`), so a
+playground that offers Dana, Carol and Bob still offers those three.
 Every role-gated target the run composes (a solution, a module page declaring
 roles) gets one team per role, `<target>-admin` and `<target>-user`. Dana is
 seated on the admin team and Carol on the user team the moment the target is
-active. One fixture row standing for every target says so (`target: "*"`,
+active, and Zoë on the admin team of Globex's. One fixture row per organisation, standing for every target, says so (`target: "*"`,
 [what a composition adds to the fixture](modules/authority/services/local/README.md#what-a-composition-adds-to-the-fixture)).
 The host-independent part is the core's: `authority.ConventionalTeamName`,
 `RoleTeamsOf` and `GrantRoleTeamsAsHost`, which both hosts call; the local
@@ -693,8 +721,8 @@ hop then answers with the user's reach alone, and **Back to your own
 session** restores hers. Signed in as Carol, the hop answers with
 `<target>-user`'s reach and nothing else; signed in as Dana, with
 `<target>-admin`'s; signed in as Bob, with a refusal naming that he holds no
-role there. The other people the tables name (Maya, Rémi, Alex, Dev, Zoë, Omar,
-`no-roles`, the Globex organisation) belong to the test kit's matrix
+role there. The other people the tables name (Maya, Rémi, Alex, Dev, Omar,
+`no-roles`, and Zoë's `ops` team at Globex) belong to the test kit's matrix
 (`pkg/business/testkit/fixture.yaml`), used by conformance and business tests.
 No run is given that matrix.
 
@@ -888,6 +916,94 @@ holding `run` alone, another module's credential, and another organization's
 administrator. Before this change the local authority answered `NotFound` for
 another organization's installation and let a module name another module's
 installation at its own organization; both are refused now.
+
+## The access interface: grants on a collection, a document or a version (2026-11-24)
+
+A sixth interface, `host.access.v1.AccessService`, published as
+`codefly.dev/access@0.1.0` (`interfaces/access`): `Grant`, `Revoke`,
+`ListGrants`, `Forget`, `Check`, `CheckBatch` and `ListViewerGrants`. The host writes and
+answers every grant; the module serving the kind asks, forwarding the caller's
+Work Context and attesting where the resource sits (its owner and the
+collections above it) from its own rows. A module stores no grant and
+registers no document here, so a move needs no host write: a grant on a
+collection stops matching when the placement names another, and a grant on
+the document follows it.
+
+- **Who is asking is the verified Work Context alone.** No request carries a
+  viewer, a tenant or an owner. The module asking is proven by its workload
+  credential and must be the one module serving every kind it names, the rule
+  `AttachResource` uses.
+- **The decision** is one shared core package,
+  `libraries/authority-core/go/access` (`Decide`), over its own `access.Store`,
+  separate from `authority.Tx` so a host that implements the latter keeps
+  building. The capability must hold the action on the kind at all; then the
+  owner and every actor of the chain must hold the resource (the owner alone
+  for an installed-content read, a host's own class of binding, injected as
+  `access.Config.InstalledContentRead`), by role scope or by an unexpired grant
+  to them, a team of theirs or their installation.
+- **A grant** is one per organization, reference (kind, id, version) and
+  subject (a person, a team or an installation); a re-grant refreshes its
+  actions and expiry. It gives `read`, `write` or `share` and nothing else.
+  Granting, revoking and listing need `share` on the kind and either the
+  target's owner as the module attests it or `admin` on the target or a
+  collection above it. A grantee whose share gives `share` shares on only
+  what that share gives, on the reference it is on and for no longer than it
+  lasts, and revokes the shares they made; they never list the grants. Nobody
+  grants what they do not hold, and `delete` is never granted.
+- **A share made on never outlives the share it was made from.** A grant a
+  grantee makes records the grants that gave them `share` there
+  (`domain.AccessGrant.Sources`), and decides only while one of them is still
+  the same grant (same key and id), still its grantor's (made to them, a team
+  they still belong to, or their installation), still covers the reference
+  where it sits now, and itself still stands for `share` and the action. So a
+  revoke, an expiry, a re-grant narrowed below `share`, a team left, an
+  uninstall, a `Forget` or a move out of the collection anywhere up the chain
+  ends every share below it, transitively, on the next decision. The rule is
+  evaluated when a decision is made (`access/lineage.go`), never by deleting:
+  the change that ends the source is the only write, so a decision asked at
+  that change's revision already sees it. Revoking a share and making it
+  again is another grant: nothing that rested on the first comes back until
+  its grantor makes it again. A grant refreshed while it stands stays the
+  same grant, so narrowing it and widening it back restores what rests on it.
+  A grant that stopped standing is not listed, is nothing to revoke, and is
+  replaced by the next grant at its key. A grantee refreshes and revokes the
+  grants they made and no other.
+- **`Forget`** ends every grant on a reference the serving module removed:
+  the grants on exactly the target, or every version's. It answers how many
+  there were and is idempotent, so a module sends it from an outbox until it
+  is answered. Only the kind's one serving module asks; the Work Context
+  names the organization and need hold nothing on the resource.
+- **Revoking nothing is not a revocation**: `Revoke` of an absent or expired
+  grant is `NOT_FOUND` "nothing was revoked", after the caller was authorized.
+  `InstallationService.RevokeRole` stays idempotent for its existing callers,
+  and its answer gained `Installation.grant_removed`, which a caller that
+  revokes on purpose reads.
+- **An uninstalled installation's grants never decide again.** The local
+  authority forgets them in the uninstall's own transaction (`access.Journal`
+  over the in-memory store, which carries both); a reinstall keeps the id and
+  the principal and none of the grants.
+- **`AccessRevision`** names a state of one organization in the host's own
+  commit order (`access.Revision`: an epoch and a sequence, opaque to a
+  module). Every change and every answer returns one. A check may name a
+  minimum (`min_revision`, `item_min_revisions`) or ask for the newest state
+  (`FRESHNESS_HEAD`), and is then never decided on an earlier state: a reader
+  behind the minimum is read again for `access.Config.LagWait`, then
+  `access.Config.Primary` is, and when that does not answer the call is
+  `UNAVAILABLE` `stale_revision`. Another organization's revision is
+  `INVALID_ARGUMENT` `revision_foreign`; one the host never issued is
+  `FAILED_PRECONDITION` `revision_unknown`. A host that does not serve
+  minimums yet (`access.Config.MinRevisions` false) refuses every such
+  request `FAILED_PRECONDITION`, never ignoring it. The local authority
+  serves them: its sequence is the in-memory store's commit counter, and its
+  epoch is new at every start, so a revision stored before a restart is
+  unknown after it.
+
+`conformance.RunAccess` (`libraries/conformance/go/access.go`, cases H1 to H24 and F1 to F4,
+listed in [its README](libraries/conformance/go/README.md)) is the shared
+suite both hosts run, and `conformance.RunAccessRevisions`
+the one a host that serves minimums also runs (R1 to R16); the local authority runs both
+in `plugins/registry_test/access_test.go`. `storetest.RunAccess` and
+`storetest.RunAccessSequence` are the contract every `access.Store` meets.
 
 ## The edge: the browser's origin (2026-10-23)
 
@@ -1715,3 +1831,19 @@ Interactive session roots are checked against the host session ledger at
 verification and before issuance returns. Ended rows must remain recognizable
 until their issued capabilities expire. Noninteractive roots do not name a
 host session. The local host keeps ended sessions as tombstones.
+
+## Verify the authority
+
+Run `make verify` with Go, Node 24, uv, Docker, Codefly and access to the
+playground's pinned modules and native agents. The edge UI package requires
+GitHub Packages read access through `NODE_AUTH_TOKEN`. Set `HOP_TEST_POSTGRES` to a
+disposable PostgreSQL connection URI usable by both pgx and asyncpg. The Go
+and Python replay-store suites create their test state there, as in CI.
+
+The gate checks every tracked Go module with vet and the race detector, the
+ordinary-build reach performance guard, both language clients, the role plan
+and the embedded sign-in bundle. It runs Codefly's workspace doctor and then
+uses the playground's local authority, edge and hop to check which fixture
+people can see and read the Directory page. Each of `make unit`,
+`make role-plan`, `make playground-check` and `make scenarios` also runs
+independently.

@@ -21,11 +21,11 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-core/go/scope"
 	delivery "github.com/codefly-dev/authority/libraries/delivery/go"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 )
 
 // Scopes is a scope list.
-type Scopes = []*basev0.WorkScopeV1
+type Scopes = []*basev1.WorkScopeV1
 
 // Document is the authority's own document delivered with a manifest, as a
 // host decodes it.
@@ -60,6 +60,7 @@ type Method struct {
 // Role is one of a solution's or a module page's roles: its scopes, and those
 // it declares installation-owned (resolved to the ids each installation owns).
 type Role struct {
+	Audiences                 map[string]Scopes
 	Name                      string
 	Scopes, InstallationOwned Scopes
 	// Through are the scopes the role names downstream of each of the
@@ -146,6 +147,14 @@ func Module(manifest *solutionhost.ModuleManifest, doc *Document) (domain.Module
 	}
 	if m.Roles, m.OwnedRoles, m.Through, err = roles(doc.Roles); err != nil {
 		return m, err
+	}
+	for _, role := range doc.Roles {
+		if len(role.Audiences) > 0 {
+			if m.AudienceRoles == nil {
+				m.AudienceRoles = map[string]map[string]Scopes{}
+			}
+			m.AudienceRoles[role.Name] = role.Audiences
+		}
 	}
 	// A module page declaring no roles gets the standard two, derived from
 	// what it serves (decide.StandardRoles): every page is gated by its own
@@ -330,7 +339,7 @@ func FromCore(in *solutionhost.ModuleManifest) domain.Module {
 	}
 	m.SourceGovernance = scopesOf(in.Authority.SourceGovernance)
 	for _, kind := range in.Authority.ResourceKinds {
-		m.ResourceKinds = append(m.ResourceKinds, &basev0.WorkScopeV1{ResourceKind: kind, Actions: []string{scope.AnyAction}})
+		m.ResourceKinds = append(m.ResourceKinds, &basev1.WorkScopeV1{ResourceKind: kind, Actions: []string{scope.AnyAction}})
 	}
 	m.ResourceKinds = scope.Normalize(m.ResourceKinds)
 	for _, b := range in.Authority.Bindings {
@@ -357,7 +366,7 @@ func scopesOf(entries []string) Scopes {
 	}
 	var out Scopes
 	for _, kind := range kinds {
-		out = append(out, &basev0.WorkScopeV1{ResourceKind: kind, Actions: byKind[kind]})
+		out = append(out, &basev1.WorkScopeV1{ResourceKind: kind, Actions: byKind[kind]})
 	}
 	return scope.Normalize(out)
 }
@@ -377,6 +386,12 @@ func Declared(manifest *solutionhost.ModuleManifest, d *declare.Declaration, met
 	}
 	for _, role := range d.Document.Roles {
 		r := Role{Name: role.Name, Scopes: declaredScopes(role.Scopes), InstallationOwned: declaredScopes(role.InstallationOwnedScopes)}
+		for _, entry := range role.Audiences {
+			if r.Audiences == nil {
+				r.Audiences = map[string]Scopes{}
+			}
+			r.Audiences[entry.Audience] = append(r.Audiences[entry.Audience], declaredScopes(entry.Scopes)...)
+		}
 		for _, through := range role.Through {
 			if r.Through == nil {
 				r.Through = map[string]Scopes{}
@@ -391,7 +406,7 @@ func Declared(manifest *solutionhost.ModuleManifest, d *declare.Declaration, met
 func declaredScopes(in []declare.DeclaredScope) Scopes {
 	var out Scopes
 	for _, sc := range in {
-		out = append(out, &basev0.WorkScopeV1{ResourceKind: sc.ResourceKind, Actions: slices.Clone(sc.Actions)})
+		out = append(out, &basev1.WorkScopeV1{ResourceKind: sc.ResourceKind, Actions: slices.Clone(sc.Actions)})
 	}
 	return out
 }

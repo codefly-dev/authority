@@ -5,7 +5,7 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 )
 
 // A capability is sealed to one installation, its last actor's, and its path
@@ -30,6 +30,7 @@ func (h *harness) deeper(person string) authority.Issued {
 }
 
 func TestARoleRevokedOnAnInstallationTheCapabilityIsNotSealedToEndsIt(t *testing.T) {
+	t.Parallel()
 	t.Run("a person's role", func(t *testing.T) {
 		h := newHarness(t)
 		h.grant("a", "user", "maya")
@@ -111,9 +112,9 @@ func TestARoleRevokedOnAnInstallationTheCapabilityIsNotSealedToEndsIt(t *testing
 		// audience too.
 		h := newHarness(t)
 		front := domain.Module{Name: "front", Principal: "front", Kind: domain.KindSolution, Generation: 1, OwnerAware: true,
-			ResourceKinds: []*basev0.WorkScopeV1{sc("front.note", "read")},
-			Bindings:      map[string]domain.Binding{"a": {ID: "a", Audience: "a", InvokeScopes: []*basev0.WorkScopeV1{sc("a.note", "read")}}},
-			Roles: map[string][]*basev0.WorkScopeV1{domain.AdminRole: {sc("front.note", "read")},
+			ResourceKinds: []*basev1.WorkScopeV1{sc("front.note", "read")},
+			Bindings:      map[string]domain.Binding{"a": {ID: "a", Audience: "a", InvokeScopes: []*basev1.WorkScopeV1{sc("a.note", "read")}}},
+			Roles: map[string][]*basev1.WorkScopeV1{domain.AdminRole: {sc("front.note", "read")},
 				domain.UserRole: {sc("front.note", "read"), sc("a.note", "read")}}}
 		if _, err := h.svc.ApplyModule(h.ctx, front); err != nil {
 			t.Fatal(err)
@@ -142,6 +143,7 @@ func TestARoleRevokedOnAnInstallationTheCapabilityIsNotSealedToEndsIt(t *testing
 // authorization revision, which every capability of the organisation carries:
 // they end a hop sealed elsewhere already.
 func TestAnInstallationChangedOnThePathEndsAHopSealedElsewhere(t *testing.T) {
+	t.Parallel()
 	t.Run("a resource of the path's installation detached", func(t *testing.T) {
 		h := newHarness(t)
 		h.grant("a", "admin", "maya")

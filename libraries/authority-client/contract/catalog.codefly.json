@@ -10,13 +10,26 @@
       "kind": "protobuf",
       "package": "",
       "path": "contract.binpb",
-      "digest": "sha256:ab3b288ee0fe2686d7f2dcf581b0ebcde5180fbc8e7111a6b033f0eea84f3a56",
+      "digest": "sha256:77cd6b833e61327f721623d20d8a4873b1560bb4de27616763aca8da415ef896",
       "services": [
         {
           "name": "LocalService",
-          "fullName": "api.LocalService",
+          "fullName": "authority.local.v1.LocalService",
           "procedures": [
-            "/api.LocalService/Version"
+            "/authority.local.v1.LocalService/Version"
+          ]
+        },
+        {
+          "name": "AccessService",
+          "fullName": "host.access.v1.AccessService",
+          "procedures": [
+            "/host.access.v1.AccessService/Check",
+            "/host.access.v1.AccessService/CheckBatch",
+            "/host.access.v1.AccessService/Forget",
+            "/host.access.v1.AccessService/Grant",
+            "/host.access.v1.AccessService/ListGrants",
+            "/host.access.v1.AccessService/ListViewerGrants",
+            "/host.access.v1.AccessService/Revoke"
           ]
         },
         {
@@ -78,12 +91,14 @@
           "name": "SessionService",
           "fullName": "host.session.v1.SessionService",
           "procedures": [
+            "/host.session.v1.SessionService/AddFixtureTeamMember",
             "/host.session.v1.SessionService/Current",
             "/host.session.v1.SessionService/End",
             "/host.session.v1.SessionService/ListCastableTeams",
             "/host.session.v1.SessionService/ListFixturePeople",
             "/host.session.v1.SessionService/OpenRoleView",
             "/host.session.v1.SessionService/OpenTeamCast",
+            "/host.session.v1.SessionService/RemoveFixtureTeamMember",
             "/host.session.v1.SessionService/SignIn"
           ]
         }

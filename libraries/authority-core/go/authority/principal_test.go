@@ -7,12 +7,13 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 )
 
 var read, write, create, admin = []string{"read"}, []string{"write"}, []string{"create"}, []string{"admin"}
 
 func TestThePrincipalIsStableDistinctAndPerOrganization(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	u := h.principal(acme, "a")
 	if u == h.inst(acme, "a").ID || u == h.principal(acme, "b") || u == h.principal(globex, "a") {
@@ -27,6 +28,7 @@ func TestThePrincipalIsStableDistinctAndPerOrganization(t *testing.T) {
 }
 
 func TestNobodyHoldsARoleUntilGranted(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	for _, person := range []string{"maya", "alex"} {
 		_, err := h.root(person, "a")
@@ -35,13 +37,14 @@ func TestNobodyHoldsARoleUntilGranted(t *testing.T) {
 }
 
 func TestAReaderReadsOnlyThePrincipalsData(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.grant("a", "user", "maya")
 	u, v := h.principal(acme, "a"), h.principal(acme, "b")
 	exactly(t, h.must(h.root("maya", "a")), "a.note", u, read)
 	exactly(t, h.must(h.through("maya", "a", "store")), kind, u, read)
 	exactly(t, h.must(h.through("maya", "a", "store", owned(kind, u, read, "u-doc"))), kind, u, read, "u-doc")
-	for name, ask := range map[string]*basev0.WorkScopeV1{
+	for name, ask := range map[string]*basev1.WorkScopeV1{
 		"another principal":         owned(kind, v, read),
 		"another organization's":    owned(kind, h.principal(globex, "a"), read),
 		"the whole kind":            sc(kind, "read"),
@@ -63,6 +66,7 @@ func TestAReaderReadsOnlyThePrincipalsData(t *testing.T) {
 }
 
 func TestTheAgentIsThePrincipalConfinedToItsData(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	u := h.principal(acme, "a")
 	agent := h.must(h.agent("a", "store"))
@@ -74,24 +78,26 @@ func TestTheAgentIsThePrincipalConfinedToItsData(t *testing.T) {
 	refused(t, err, "beyond")
 	_, err = h.svc.IssueForInstallation(h.ctx, authority.Workload{Module: "a"}, h.inst(acme, "a").ID, authority.IssueRequest{Audience: "store"})
 	refused(t, err, "binding")
-	for _, ask := range []*basev0.WorkScopeV1{sc(kind, "read"), owned(kind, h.principal(acme, "b"), read), {ResourceKind: kind, Actions: read, ResourceIds: []string{"x"}}} {
+	for _, ask := range []*basev1.WorkScopeV1{sc(kind, "read"), owned(kind, h.principal(acme, "b"), read), {ResourceKind: kind, Actions: read, ResourceIds: []string{"x"}}} {
 		_, err := h.agent("a", "store", ask)
 		refused(t, err, "widens")
 	}
 }
 
 func TestASolutionCapabilityIsConfined(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.grant("a", "user", "rob")
 	h.grant("a", "user", "ada")
 	exactly(t, h.must(h.through("rob", "a", "store")), kind, h.principal(acme, "a"), read)
-	_, err := h.through("rob", "a", "store", &basev0.WorkScopeV1{ResourceKind: kind, Actions: read, ResourceIds: []string{"store-x"}})
+	_, err := h.through("rob", "a", "store", &basev1.WorkScopeV1{ResourceKind: kind, Actions: read, ResourceIds: []string{"store-x"}})
 	refused(t, err, "confined")
-	_, err = h.through("ada", "a", "store", &basev0.WorkScopeV1{ResourceKind: kind, Actions: admin, ResourceIds: []string{"store-x"}})
+	_, err = h.through("ada", "a", "store", &basev1.WorkScopeV1{ResourceKind: kind, Actions: admin, ResourceIds: []string{"store-x"}})
 	refused(t, err, "confined")
 }
 
 func TestOwnerSelectedScopesGoOnlyToOwnerAwareAudiences(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.grant("a", "user", "maya")
 	h.grant("c", "user", "maya")
@@ -106,14 +112,15 @@ func TestOwnerSelectedScopesGoOnlyToOwnerAwareAudiences(t *testing.T) {
 }
 
 func TestWithdrawingOwnerAwareRefusesEarlierCapabilitiesForGood(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.grant("a", "user", "maya")
 	before := h.must(h.through("maya", "a", "store"))
 	store := func(gen uint64, aware bool) {
 		if _, err := h.svc.ApplyModule(h.ctx, domain.Module{Name: "store", Principal: "store", Kind: domain.KindModule, Generation: gen, OwnerAware: aware,
-			ResourceKinds: []*basev0.WorkScopeV1{sc(kind, "admin", "create", "read", "write")},
-			Bindings: map[string]domain.Binding{"self": {ID: "self", Audience: "store", InvokeScopes: []*basev0.WorkScopeV1{sc(kind, "read", "write")}, HeadlessScopes: []*basev0.WorkScopeV1{sc(kind, "read")}},
-				"legacy": {ID: "legacy", Audience: "legacy-store", InvokeScopes: []*basev0.WorkScopeV1{sc(legacyKind, "read")}}}}); err != nil {
+			ResourceKinds: []*basev1.WorkScopeV1{sc(kind, "admin", "create", "read", "write")},
+			Bindings: map[string]domain.Binding{"self": {ID: "self", Audience: "store", InvokeScopes: []*basev1.WorkScopeV1{sc(kind, "read", "write")}, HeadlessScopes: []*basev1.WorkScopeV1{sc(kind, "read")}},
+				"legacy": {ID: "legacy", Audience: "legacy-store", InvokeScopes: []*basev1.WorkScopeV1{sc(legacyKind, "read")}}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,6 +134,7 @@ func TestWithdrawingOwnerAwareRefusesEarlierCapabilitiesForGood(t *testing.T) {
 }
 
 func TestARoleWritesByItsScopesNotItsName(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.grant("a", "admin", "remi")
 	h.grant("a", "user", "dev")
@@ -141,6 +149,7 @@ func TestARoleWritesByItsScopesNotItsName(t *testing.T) {
 }
 
 func TestAChildNeverWidens(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.grant("a", "user", "maya")
 	h.grant("a", "admin", "remi")
@@ -152,7 +161,7 @@ func TestAChildNeverWidens(t *testing.T) {
 	exactly(t, h.must(h.hop(oneDoc, "self")), kind, u, read, "u-doc")
 	for name, c := range map[string]struct {
 		parent authority.Issued
-		ask    *basev0.WorkScopeV1
+		ask    *basev1.WorkScopeV1
 	}{
 		"another owner": {narrowed, owned(kind, v, read)}, "the whole kind": {narrowed, sc(kind, "read")},
 		"a dropped action": {readOnly, owned(kind, u, write)}, "the narrowed ids": {oneDoc, owned(kind, u, read)},
@@ -165,6 +174,7 @@ func TestAChildNeverWidens(t *testing.T) {
 }
 
 func TestOtherInstallationsAndOrganizationsNeverReach(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.grant("b", "user", "dev")
 	_, err := h.root("dev", "a")
@@ -179,6 +189,7 @@ func TestOtherInstallationsAndOrganizationsNeverReach(t *testing.T) {
 }
 
 func TestWhoMayGrantAndEveryMalformedGrant(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.grant("a", "user", "maya")
 	h.grant("a", "admin", "ines")
@@ -223,6 +234,7 @@ func TestWhoMayGrantAndEveryMalformedGrant(t *testing.T) {
 // reason, and learns nothing by it: their organization's installation, another
 // organization's and one nobody has answer alike but for the id they named.
 func TestAMemberRefusedARoleChangeIsToldWhyAndLearnsNothing(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	maya := h.person("maya")
 	answers := map[string]string{}

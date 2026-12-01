@@ -6,13 +6,14 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 )
 
 // An organization created after the modules were delivered holds each of
 // them as an organization that existed then does; a retired installation
 // stays retired, and asking twice changes nothing.
 func TestAnOrganizationAddedLaterHoldsEveryComposedModule(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	// The ledger is a module page declaring roles: ivy reaches it as its user
 	// once initech holds it and the host seats her.
@@ -21,7 +22,7 @@ func TestAnOrganizationAddedLaterHoldsEveryComposedModule(t *testing.T) {
 	h.store.PutOrganization(domain.Organization{ID: initech, Name: initech})
 	h.store.PutPerson(domain.Person{ID: "ivy", Organization: initech})
 	ivy := authority.Person{ID: "ivy", Organization: initech, SessionID: "s-ivy"}
-	_, err := h.svc.IssueForPerson(h.ctx, ivy, authority.IssueRequest{Audience: "ledger", Scopes: []*basev0.WorkScopeV1{sc(ledgerKind, "read")}})
+	_, err := h.svc.IssueForPerson(h.ctx, ivy, authority.IssueRequest{Audience: "ledger", Scopes: []*basev1.WorkScopeV1{sc(ledgerKind, "read")}})
 	code(t, err, domain.Precondition)
 
 	ids, err := h.svc.OrganizationAdded(h.ctx, initech)
@@ -34,7 +35,7 @@ func TestAnOrganizationAddedLaterHoldsEveryComposedModule(t *testing.T) {
 	if _, err := h.svc.GrantRoleAsHost(h.ctx, authority.RoleRequest{Organization: initech, InstallationID: authority.StableInstallationID(initech, "ledger"), Role: domain.UserRole, PersonID: "ivy"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.svc.IssueForPerson(h.ctx, ivy, authority.IssueRequest{Audience: "ledger", Scopes: []*basev0.WorkScopeV1{sc(ledgerKind, "read")}}); err != nil {
+	if _, err := h.svc.IssueForPerson(h.ctx, ivy, authority.IssueRequest{Audience: "ledger", Scopes: []*basev1.WorkScopeV1{sc(ledgerKind, "read")}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.svc.UninstallAsHost(h.ctx, initech, authority.StableInstallationID(initech, "ledger")); err != nil {
@@ -43,7 +44,7 @@ func TestAnOrganizationAddedLaterHoldsEveryComposedModule(t *testing.T) {
 	if _, err := h.svc.OrganizationAdded(h.ctx, initech); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.svc.IssueForPerson(h.ctx, ivy, authority.IssueRequest{Audience: "ledger", Scopes: []*basev0.WorkScopeV1{sc(ledgerKind, "read")}})
+	_, err = h.svc.IssueForPerson(h.ctx, ivy, authority.IssueRequest{Audience: "ledger", Scopes: []*basev1.WorkScopeV1{sc(ledgerKind, "read")}})
 	code(t, err, domain.Precondition)
 	_, err = h.svc.OrganizationAdded(h.ctx, "nobody")
 	code(t, err, domain.NotFound)
@@ -58,7 +59,7 @@ func TestAnOrganizationAddedLaterHoldsEveryComposedModule(t *testing.T) {
 	if err != nil || len(ids) != 3 {
 		t.Fatalf("reconciled module installations %v %v", ids, err)
 	}
-	_, err = h.svc.IssueForPerson(h.ctx, ivy, authority.IssueRequest{Audience: "ledger", Scopes: []*basev0.WorkScopeV1{sc(ledgerKind, "read")}})
+	_, err = h.svc.IssueForPerson(h.ctx, ivy, authority.IssueRequest{Audience: "ledger", Scopes: []*basev1.WorkScopeV1{sc(ledgerKind, "read")}})
 	code(t, err, domain.Precondition)
 }
 
@@ -66,6 +67,7 @@ func TestAnOrganizationAddedLaterHoldsEveryComposedModule(t *testing.T) {
 // would: on an active installation of that organization, a declared role, to
 // a member or a team of it.
 func TestTheHostGrantsARoleAsTheAdministratorWould(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	inst := h.inst(acme, "a").ID
 	for _, tc := range []struct {
@@ -99,6 +101,7 @@ func TestTheHostGrantsARoleAsTheAdministratorWould(t *testing.T) {
 }
 
 func TestAComposedModuleReadsAsDelivered(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	m, err := h.svc.Composed(h.ctx, "a")
 	if err != nil || m.Principal != "a" || m.Kind != domain.KindSolution || len(m.Roles) != 2 {
@@ -109,6 +112,7 @@ func TestAComposedModuleReadsAsDelivered(t *testing.T) {
 }
 
 func TestInstallingAnInstalledTargetNamesIt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	_, err := h.svc.InstallAsHost(h.ctx, acme, "a", "admin", "alex", nil)
 	code(t, err, domain.Denied)

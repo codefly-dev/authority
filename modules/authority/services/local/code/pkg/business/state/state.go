@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/codefly-dev/authority/libraries/authority-core/go/access"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/decide"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
@@ -23,7 +24,7 @@ import (
 	fixturecomposition "github.com/codefly-dev/authority/libraries/fixture-composition/go"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity/native"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 )
@@ -197,6 +198,8 @@ type State struct {
 	mu         sync.RWMutex
 	store      *memstore.Store
 	svc        *authority.Service
+	access     *access.Service
+	accessLag  *memstore.Lagged
 	attester   *native.Attester
 	audience   string
 	orgs       map[string]string // id → display name
@@ -253,11 +256,22 @@ func New(anchor native.Anchor, audience string, cfg authority.Config) (*State, e
 		}
 		return nil
 	}
+	// An uninstall forgets the installation's access grants in its own
+	// transaction: the store carries both, and a reinstall revives none.
+	cfg.Journal = access.Journal(cfg.Journal)
 	svc, err := authority.New(store, cfg)
 	if err != nil {
 		return nil, err
 	}
-	state = &State{store: store, svc: svc, attester: attester, audience: audience, trustDomain: runTrustDomain(anchor),
+	// The access service reads through a reader that only a test ever holds
+	// behind the store (FreezeAccessReads); the store is the newest state,
+	// which serves every revision minimum the reader has not reached.
+	lag := memstore.Lagging(store)
+	grants, err := access.New(svc, lag, access.Config{Clock: svc.Now, MinRevisions: true, Primary: store})
+	if err != nil {
+		return nil, err
+	}
+	state = &State{store: store, svc: svc, access: grants, accessLag: lag, attester: attester, audience: audience, trustDomain: runTrustDomain(anchor),
 		orgs: map[string]string{}, people: map[string]Person{}, byToken: map[string]string{}, roles: map[string]Role{},
 		sessions: map[string]Session{}, deliveries: map[string]*appliedDelivery{}, Approvals: &MemoryApprovals{}}
 	return state, nil
@@ -265,6 +279,20 @@ func New(anchor native.Anchor, audience string, cfg authority.Config) (*State, e
 
 // Service is the core this host issues and decides through.
 func (s *State) Service() *authority.Service { return s.svc }
+
+// Access is the access service (codefly.dev/access) over the same core and
+// the same in-memory store: grants on a collection, a document or a version.
+func (s *State) Access() *access.Service { return s.access }
+
+// FreezeAccessReads holds the access service's reader at the grants as they
+// stand now, as a replica that stopped replaying would, until the function it
+// answers is called. It exists for the conformance cases that prove a
+// decision asked with a revision minimum is never read from an earlier state;
+// nothing in a running authority calls it.
+func (s *State) FreezeAccessReads() (catchUp func()) {
+	s.accessLag.Freeze()
+	return s.accessLag.CatchUp
+}
 
 // OnInstall sets the install step the host runs for a solution installation.
 func (s *State) OnInstall(step InstallStep) { s.installStep = step }
@@ -339,9 +367,9 @@ func (s *State) LoadFixture(ctx context.Context, data []byte) error {
 		if d.ID == "" || d.Grantor == "" || d.Module == "" || d.Organization == "" {
 			return fmt.Errorf("delegation %q names no id, grantor, module or organization", d.ID)
 		}
-		var scopes []*basev0.WorkScopeV1
+		var scopes []*basev1.WorkScopeV1
 		for _, sc := range d.Scopes {
-			scopes = append(scopes, &basev0.WorkScopeV1{ResourceKind: sc.Kind, Actions: slices.Clone(sc.Actions), ResourceIds: slices.Clone(sc.ResourceIDs)})
+			scopes = append(scopes, &basev1.WorkScopeV1{ResourceKind: sc.Kind, Actions: slices.Clone(sc.Actions), ResourceIds: slices.Clone(sc.ResourceIDs)})
 		}
 		stored := domain.Delegation{ID: d.ID, Organization: d.Organization, Grantor: d.Grantor, Module: d.Module, Purpose: d.Purpose, Scopes: Normalize(scopes)}
 		if err := s.write(func(tx authority.Tx) error { return tx.PutDelegation(stored) }); err != nil {
@@ -379,7 +407,7 @@ func (s *State) LoadFixture(ctx context.Context, data []byte) error {
 		}
 		m := Manifest{Name: fm.Module, Principal: fm.Module, Kind: domain.KindModule, Generation: 1, Bindings: map[string]Binding{}, StandIn: true}
 		for _, k := range fm.Kinds {
-			m.ResourceKinds = append(m.ResourceKinds, &basev0.WorkScopeV1{ResourceKind: k.Kind, Actions: slices.Clone(k.Actions)})
+			m.ResourceKinds = append(m.ResourceKinds, &basev1.WorkScopeV1{ResourceKind: k.Kind, Actions: slices.Clone(k.Actions)})
 		}
 		if _, err := s.ApplyManifest(m); err != nil {
 			return fmt.Errorf("fixture module %s: %w", m.Name, err)
@@ -553,6 +581,101 @@ func (s *State) LeaveTeam(ctx context.Context, person, team string) error {
 	s.store.PutPerson(domain.Person{ID: p.ID, Organization: p.Organization, Roles: slices.Clone(p.Roles), Teams: slices.Clone(p.Teams)})
 	s.mu.Unlock()
 	return s.svc.PersonChanged(ctx, person)
+}
+
+// JoinTeam puts person in team, a team of their organisation's directory:
+// they hold what the team is granted from the next decision (the core moves
+// their person epoch). A person already in it is left as they are.
+func (s *State) JoinTeam(ctx context.Context, person, team string) error {
+	s.mu.RLock()
+	p, ok := s.people[person]
+	s.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("%w: person %q", ErrUnknown, person)
+	}
+	var exists bool
+	if err := s.read(func(tx authority.Tx) (err error) { exists, err = tx.TeamExists(p.Organization, team); return err }); err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("%w: team %q", ErrUnknown, team)
+	}
+	s.mu.Lock()
+	p, ok = s.people[person]
+	if !ok {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: person %q", ErrUnknown, person)
+	}
+	if slices.Contains(p.Teams, team) {
+		s.mu.Unlock()
+		return nil
+	}
+	p.Teams = append(slices.Clone(p.Teams), team)
+	s.people[person] = p
+	s.store.PutPerson(domain.Person{ID: p.ID, Organization: p.Organization, Roles: slices.Clone(p.Roles), Teams: slices.Clone(p.Teams)})
+	s.mu.Unlock()
+	return s.svc.PersonChanged(ctx, person)
+}
+
+// ChangeFixtureTeam is the session interface's membership change, for a run
+// on its fixture: the person the open session administrator authenticates
+// puts person in team (join) or takes them out, in the organisation they are
+// signed into. The session is the person's own, never a cast or a role view,
+// and they administer the organisation; the person named is a person of it.
+func (s *State) ChangeFixtureTeam(ctx context.Context, administrator, team, person string, join bool) error {
+	sess, err := s.Session(administrator)
+	if err != nil {
+		return err
+	}
+	if sess.Parent != "" || sess.CastTeam != "" || len(sess.RoleView) > 0 {
+		return fmt.Errorf("%w: a team's members are changed on a person's own session, never a cast or a role view", ErrForbidden)
+	}
+	s.mu.RLock()
+	caller, signedIn := s.people[sess.Person]
+	p, known := s.people[person]
+	s.mu.RUnlock()
+	// The person's roles now, not the session's snapshot of them.
+	if !signedIn || caller.Organization != sess.Organization || !slices.Contains(caller.Roles, AdminRole) {
+		return fmt.Errorf("%w: %s does not administer %s", ErrForbidden, sess.Person, sess.Organization)
+	}
+	if team == "" || person == "" {
+		return fmt.Errorf("%w: the call names a team and a person", ErrUnknown)
+	}
+	// Another organisation's person is as unknown here as one who does not exist.
+	if !known || p.Organization != sess.Organization {
+		return fmt.Errorf("%w: person %q of %s", ErrUnknown, person, sess.Organization)
+	}
+	if join {
+		return s.JoinTeam(ctx, person, team)
+	}
+	return s.LeaveTeam(ctx, person, team)
+}
+
+// DeleteTeam removes team from organization's directory and from every
+// member: what its grants gave ends at once (the core moves each member's
+// person epoch), and it is granted nothing more. Its grants stay listed and
+// revocable.
+func (s *State) DeleteTeam(ctx context.Context, organization, team string) error {
+	s.mu.Lock()
+	var members []string
+	for _, id := range s.order {
+		p := s.people[id]
+		if p.Organization != organization || !slices.Contains(p.Teams, team) {
+			continue
+		}
+		p.Teams = slices.DeleteFunc(slices.Clone(p.Teams), func(t string) bool { return t == team })
+		s.people[id] = p
+		s.store.PutPerson(domain.Person{ID: p.ID, Organization: p.Organization, Roles: slices.Clone(p.Roles), Teams: slices.Clone(p.Teams)})
+		members = append(members, id)
+	}
+	s.store.DeleteTeam(organization, team)
+	s.mu.Unlock()
+	for _, id := range members {
+		if err := s.svc.PersonChanged(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // LeaveOrganization removes person: they sign in no more, and every
@@ -798,7 +921,7 @@ func (s *State) VerifyWorkload(ctx context.Context, credential string) (Manifest
 
 // AdmitMethod applies what the module at audience declares for method to the
 // scopes a checked call holds: the core's decide.AdmitMethod.
-func (s *State) AdmitMethod(audience, method string, held []*basev0.WorkScopeV1) error {
+func (s *State) AdmitMethod(audience, method string, held []*basev1.WorkScopeV1) error {
 	m, err := s.ModuleByPrincipal(audience)
 	if err != nil {
 		return err

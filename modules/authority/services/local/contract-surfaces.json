@@ -2,9 +2,22 @@
   "grpc": [
     {
       "name": "LocalService",
-      "fullName": "api.LocalService",
+      "fullName": "authority.local.v1.LocalService",
       "procedures": [
-        "/api.LocalService/Version"
+        "/authority.local.v1.LocalService/Version"
+      ]
+    },
+    {
+      "name": "AccessService",
+      "fullName": "host.access.v1.AccessService",
+      "procedures": [
+        "/host.access.v1.AccessService/Grant",
+        "/host.access.v1.AccessService/Revoke",
+        "/host.access.v1.AccessService/ListGrants",
+        "/host.access.v1.AccessService/Forget",
+        "/host.access.v1.AccessService/Check",
+        "/host.access.v1.AccessService/CheckBatch",
+        "/host.access.v1.AccessService/ListViewerGrants"
       ]
     },
     {
@@ -72,7 +85,9 @@
         "/host.session.v1.SessionService/OpenRoleView",
         "/host.session.v1.SessionService/OpenTeamCast",
         "/host.session.v1.SessionService/ListCastableTeams",
-        "/host.session.v1.SessionService/ListFixturePeople"
+        "/host.session.v1.SessionService/ListFixturePeople",
+        "/host.session.v1.SessionService/AddFixtureTeamMember",
+        "/host.session.v1.SessionService/RemoveFixtureTeamMember"
       ]
     }
   ]

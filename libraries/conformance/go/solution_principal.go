@@ -25,7 +25,9 @@ import (
 // permission levels on U's data, and role names carry no rank: what a role
 // may do is the scopes it declares. Granting a person or a team a role
 // (GrantRole) is the access, revoking it (RevokeRole) ends it at once, both
-// idempotent, and ListRoleGrants answers who holds which. A new grant leaves
+// idempotent (a revoke answers whether it removed a grant, grant_removed, so
+// its success is never taken for a revocation), and ListRoleGrants answers
+// who holds which. A new grant leaves
 // every existing capability valid; only a revoke, leaving a team or the
 // organization, an uninstall or a withdrawn owner_aware invalidates, and that
 // is permanent: only fresh capabilities work afterwards. An uninstall clears
@@ -66,6 +68,9 @@ import (
 //   - UserHolder, Author, Member, AdminHolder, TeamMember, TeamLeaver, OrgLeaver:
 //     members with no role on A, B or C but what the suite grants; TeamMember
 //     and TeamLeaver belong to Team.
+//   - SecondTeam and TwoTeamMember: another team of Organization, and a
+//     member with no role on A, B or C but what the suite grants who belongs
+//     to both Team and SecondTeam.
 //   - EmptyTeam: a team of Organization in the host's team directory that
 //     nobody belongs to: a team exists because the host holds it, not because
 //     a member carries it.
@@ -78,8 +83,13 @@ import (
 //   - OtherAdmin and OtherMember: an administrator and a member of
 //     OtherOrganization; OtherTeam: a team of OtherOrganization.
 //   - Existing: a resource of Kind owned by Organization.
-//   - Uninstall, RemoveFromTeam, RemoveFromOrganization: the host's own paths
-//     (the interface has none). Install must converge for the suite's solutions.
+//   - Uninstall, RemoveFromOrganization, DeleteTeam: the host's own paths
+//     (the interface has none). RemoveFromTeam: the host's own path to take
+//     a member out of a team, for a host that does not serve the session
+//     interface's RemoveFixtureTeamMember; a host that serves it names none,
+//     and the suite calls it as Admin. The suite removes
+//     TwoTeamMember from Team and deletes SecondTeam, nothing else. Install
+//     must converge for the suite's solutions.
 type SolutionPrincipalCase struct {
 	Organization, OtherOrganization                string
 	A, B, C                                        SolutionUnderTest
@@ -89,14 +99,18 @@ type SolutionPrincipalCase struct {
 	Admin, UserHolder, Author, Member, AdminHolder string
 	Team, TeamMember, TeamLeaver, OrgLeaver        string
 	EmptyTeam                                      string
+	SecondTeam, TwoTeamMember                      string
 	Administrator, Reader, NoteReader              string
 	OtherAdmin, OtherMember, OtherTeam             string
 	Existing                                       string
 	Uninstall                                      func(ctx context.Context, installationID string) error
 	RemoveFromTeam                                 func(ctx context.Context, personID, team string) error
 	RemoveFromOrganization                         func(ctx context.Context, personID string) error
-	SignManifest, SignAuthority                    func(document []byte) ([]byte, error)
-	DeliveryCredential                             func(module string) string
+	// DeleteTeam deletes a team of Organization as the host does: nobody is
+	// a member of it afterwards and it is granted nothing more.
+	DeleteTeam                  func(ctx context.Context, team string) error
+	SignManifest, SignAuthority func(document []byte) ([]byte, error)
+	DeliveryCredential          func(module string) string
 	// InstallModule is Fixture.InstallModule, for the modules this suite delivers.
 	InstallModule              func(ctx context.Context, module string) error
 	HostCoordinate, HostDomain string
@@ -168,7 +182,10 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 	if problems := c.contractProblems(); len(problems) > 0 {
 		t.Fatalf("target: the published contract %s", strings.Join(problems, "; "))
 	}
-	if f.Uninstall == nil || f.RemoveFromTeam == nil || f.RemoveFromOrganization == nil || f.SignManifest == nil || f.SignAuthority == nil ||
+	if problem := membershipProblem(c, f.RemoveFromTeam); problem != "" {
+		t.Fatalf("required conformance fixture missing: %s", problem)
+	}
+	if f.Uninstall == nil || f.RemoveFromOrganization == nil || f.SignManifest == nil || f.SignAuthority == nil ||
 		f.DeliveryCredential == nil || f.Existing == "" || f.OtherOrganization == "" || f.LegacyStore == "" || f.Team == "" || f.EmptyTeam == "" || f.OtherTeam == "" || f.C.Solution == "" ||
 		slices.Contains([]string{f.Admin, f.UserHolder, f.Author, f.Member, f.AdminHolder, f.TeamMember, f.TeamLeaver, f.OrgLeaver, f.Administrator, f.Reader, f.NoteReader, f.OtherAdmin, f.OtherMember}, "") {
 		t.Fatal("required conformance fixture missing: solution principal case")
@@ -491,7 +508,7 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 		if !slices.Contains(sp.roleGrants(t, f.Admin, f.Organization, A), "user person "+sp.personID(t, f.UserHolder)) {
 			t.Fatalf("ListRoleGrants does not show the grant: %v", sp.roleGrants(t, f.Admin, f.Organization, A))
 		}
-		sp.revoke(t, A, "user", sp.person(t, f.UserHolder))
+		sp.revokeHeld(t, A, "user", sp.person(t, f.UserHolder))
 		refused(t, sp.check(before), codes.PermissionDenied, "revoked")
 		_, err := sp.hop(t, before)
 		refused(t, err, codes.PermissionDenied, "revoked")
@@ -515,7 +532,7 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 		}
 		before := sp.must(t)(sp.through(t, f.TeamMember, A, "store"))
 		exactOwnedScope(t, msg(before, "context"), f.Kind, []string{"read"}, U(t))
-		sp.revoke(t, A, "user", team)
+		sp.revokeHeld(t, A, "user", team)
 		refused(t, sp.check(before), codes.PermissionDenied, "revoked")
 		_, err := sp.root(t, f.TeamMember, A)
 		refused(t, err, codes.PermissionDenied, "holds no role")
@@ -532,16 +549,114 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 			sp.teamRemoval(t)
 		})
 	})
+	t.Run("a member of two teams granted different roles on one installation holds both roles and the union of their scopes at every audience; cast onto one team they hold that team's alone; revoking one team's role leaves the other's and ends the capabilities issued before", func(t *testing.T) {
+		if f.SecondTeam == "" || f.SecondTeam == f.Team || f.TwoTeamMember == "" {
+			t.Fatal("required conformance fixture missing: SecondTeam, another team than Team, and TwoTeamMember, a member of both")
+		}
+		note := A.Solution + ".note"
+		both := f.TwoTeamMember
+		user, admin := map[string]any{"team_id": f.Team}, map[string]any{"team_id": f.SecondTeam}
+		a := str(sp.ensure(t, f.Organization, A), "id")
+		// held is the roles ListHeld answers the person on A.
+		held := func(t *testing.T, as string) []string {
+			t.Helper()
+			out := sp.must(t)(sp.c.call(sp.as(t, as), "host.installation.v1.InstallationService", "ListHeld", map[string]any{"organization_id": f.Organization}))
+			for _, h := range listMsgs(out, "installations") {
+				if str(msg(h, "installation"), "id") == a {
+					return slices.Sorted(slices.Values(listStrings(h, "roles")))
+				}
+			}
+			return nil
+		}
+		sp.grant(t, A, "user", user)
+		t.Cleanup(func() { sp.revoke(t, A, "user", user); sp.revoke(t, A, "admin", admin) })
+		// One team's role alone: what user holds, at the solution and at the store.
+		exactOwnedScope(t, msg(sp.must(t)(sp.root(t, both, A)), "context"), note, []string{"read"}, U(t))
+		exactOwnedScope(t, msg(sp.must(t)(sp.through(t, both, A, "store")), "context"), f.Kind, []string{"read"}, U(t))
+		// Both teams' roles: both are held, and each audience carries the union.
+		sp.grant(t, A, "admin", admin)
+		if got := held(t, both); !slices.Equal(got, []string{"admin", "user"}) {
+			t.Fatalf("a member of two teams granted user and admin holds %v on the installation, want both roles", got)
+		}
+		atStore := sp.must(t)(sp.through(t, both, A, "store"))
+		exactOwnedScope(t, msg(sp.must(t)(sp.root(t, both, A)), "context"), note, []string{"read", "write"}, U(t))
+		exactOwnedScope(t, msg(atStore, "context"), f.Kind, []string{"create", "read", "write"}, U(t))
+		// Cast onto one team, the session holds that team's role and nothing
+		// of the other's.
+		asUser, err := sp.cast(t, both, f.Team)
+		if err != nil {
+			t.Fatalf("a member casts onto their own team: %v", err)
+		}
+		asAdmin, err := sp.cast(t, both, f.SecondTeam)
+		if err != nil {
+			t.Fatalf("a member casts onto their own team: %v", err)
+		}
+		exactOwnedScope(t, msg(sp.must(t)(sp.root(t, asUser, A)), "context"), note, []string{"read"}, U(t))
+		exactOwnedScope(t, msg(sp.must(t)(sp.through(t, asUser, A, "store")), "context"), f.Kind, []string{"read"}, U(t))
+		_, err = sp.through(t, asUser, A, "store", sp.owned(f.Kind, []string{"write"}, U(t)))
+		refused(t, err, codes.PermissionDenied, "widens")
+		exactOwnedScope(t, msg(sp.must(t)(sp.through(t, asAdmin, A, "store")), "context"), f.Kind, []string{"create", "read", "write"}, U(t))
+		// Revoking one team's role leaves the other's, and ends every
+		// capability issued while both stood.
+		sp.revokeHeld(t, A, "admin", admin)
+		refused(t, sp.check(atStore), codes.PermissionDenied, "revoked")
+		_, err = sp.hop(t, atStore)
+		refused(t, err, codes.PermissionDenied, "revoked")
+		exactOwnedScope(t, msg(sp.must(t)(sp.root(t, both, A)), "context"), note, []string{"read"}, U(t))
+		if got := held(t, both); !slices.Equal(got, []string{"user"}) {
+			t.Fatalf("after one team's role is revoked the member holds %v, want the other team's role alone", got)
+		}
+		exactOwnedScope(t, msg(sp.must(t)(sp.through(t, both, A, "store")), "context"), f.Kind, []string{"read"}, U(t))
+		grants := sp.roleGrants(t, f.Admin, f.Organization, A)
+		if !slices.Contains(grants, "user team "+f.Team) || slices.Contains(grants, "admin team "+f.SecondTeam) {
+			t.Fatalf("after revoking %s's role the installation's grants are %v", f.SecondTeam, grants)
+		}
+		_, err = sp.cast(t, both, f.SecondTeam)
+		refused(t, err, codes.NotFound, "nothing to act as")
+	})
+	t.Run("two teams' roles on one installation, either revoked: the member holds exactly the other's, at the store and at each of its methods, and what was issued before is refused there too", func(t *testing.T) {
+		sp.eitherTeamsRole(t)
+	})
+	t.Run("a role held directly and through a team survives losing either, the direct grant revoked or the member removed from the team: what was issued before is refused at the store and at its methods, and a fresh capability holds the role", func(t *testing.T) {
+		sp.roleHeldTwice(t)
+	})
+	t.Run("deleting a team ends, by the next check, what its role gave its members; it is granted nothing more, and its grant stays revocable", func(t *testing.T) {
+		sp.teamDeleted(t)
+	})
 	t.Run("a team nobody belongs to yet is granted a role, listed and revoked", func(t *testing.T) {
 		empty := map[string]any{"team_id": f.EmptyTeam}
 		sp.grant(t, A, "user", empty)
 		if !slices.Contains(sp.roleGrants(t, f.Admin, f.Organization, A), "user team "+f.EmptyTeam) {
 			t.Fatalf("ListRoleGrants does not show the empty team's grant: %v", sp.roleGrants(t, f.Admin, f.Organization, A))
 		}
-		sp.revoke(t, A, "user", empty)
+		sp.revokeHeld(t, A, "user", empty)
 		if slices.Contains(sp.roleGrants(t, f.Admin, f.Organization, A), "user team "+f.EmptyTeam) {
 			t.Fatal("ListRoleGrants still shows the empty team's revoked grant")
 		}
+	})
+	t.Run("revoking a role stays idempotent, and its answer says whether a grant was actually removed", func(t *testing.T) {
+		if !c.hasElement("host.installation.v1.Installation", "grant_removed") {
+			t.Fatal("the published contract lacks host.installation.v1.Installation.grant_removed: a revoke of nothing reads as a revocation")
+		}
+		subject := sp.person(t, f.NoteReader)
+		sp.revoke(t, B, "user", subject)
+		if removed, _ := sp.revokeReporting(t, B, "user", subject); removed {
+			t.Fatal("revoking a role nobody holds answered that a grant was removed")
+		}
+		sp.grant(t, B, "user", subject)
+		if removed, _ := sp.revokeReporting(t, B, "user", subject); !removed {
+			t.Fatal("revoking a standing grant answered that none was removed")
+		}
+		if removed, _ := sp.revokeReporting(t, B, "user", subject); removed {
+			t.Fatal("revoking it a second time answered that a grant was removed")
+		}
+		// No other answer sets it.
+		granted := sp.c.must(t, sp.as(t, f.Admin), "host.installation.v1.InstallationService", "GrantRole", map[string]any{
+			"organization_id": f.Organization, "installation_id": str(sp.ensure(t, f.Organization, B), "id"), "role": "user", "person_id": sp.personID(t, f.NoteReader)})
+		if bool_(granted, "grant_removed") {
+			t.Fatal("GrantRole answered grant_removed")
+		}
+		sp.revokeHeld(t, B, "user", subject)
 	})
 	t.Run("a member lists exactly the installations they hold a role on, directly or through a team; holding nothing is an empty list; a revoke or leaving the team drops one at once; another organization's never appear", func(t *testing.T) {
 		sp.heldInstallations(t)
@@ -765,6 +880,32 @@ func (sp *principalSuite) grant(t *testing.T, s SolutionUnderTest, role string, 
 func (sp *principalSuite) revoke(t *testing.T, s SolutionUnderTest, role string, subject map[string]any) {
 	t.Helper()
 	sp.roleAs(t, sp.f.Admin, "RevokeRole", sp.f.Organization, s, role, subject)
+}
+
+// revokeHeld is a revoke made on purpose, of a grant that stands: RevokeRole
+// is idempotent, so its success alone proves no revocation. Where the
+// contract answers whether a grant was removed (Installation.grant_removed),
+// the answer must say one was.
+func (sp *principalSuite) revokeHeld(t *testing.T, s SolutionUnderTest, role string, subject map[string]any) {
+	t.Helper()
+	if removed, reported := sp.revokeReporting(t, s, role, subject); reported && !removed {
+		t.Fatalf("RevokeRole of %s on %s removed no grant: the revoke this case rests on revoked nothing", role, s.Solution)
+	}
+}
+
+// revokeReporting revokes as the administrator and answers grant_removed,
+// and whether the published contract carries it.
+func (sp *principalSuite) revokeReporting(t *testing.T, s SolutionUnderTest, role string, subject map[string]any) (removed, reported bool) {
+	t.Helper()
+	request := map[string]any{"organization_id": sp.f.Organization, "installation_id": str(sp.ensure(t, sp.f.Organization, s), "id"), "role": role}
+	for k, v := range subject {
+		request[k] = v
+	}
+	out := sp.c.must(t, sp.as(t, sp.f.Admin), "host.installation.v1.InstallationService", "RevokeRole", request)
+	if !sp.c.hasElement("host.installation.v1.Installation", "grant_removed") {
+		return false, false
+	}
+	return bool_(out, "grant_removed"), true
 }
 
 // roleGrants reads ListRoleGrants, as caller, as "<role> person <id>" or

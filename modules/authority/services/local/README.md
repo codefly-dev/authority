@@ -2,8 +2,8 @@
 
 The development implementation of the host interfaces, one process: it signs
 fixture people in with their roles, issues and verifies Work Contexts, knows the
-composition from the manifests the run delivers, and answers the installation
-and artifact interfaces. The repository's [README](../../../../README.md) is the
+composition from the manifests the run delivers, and answers the installation,
+artifact and access interfaces. The repository's [README](../../../../README.md) is the
 story and the rules; this page is what the process keeps and where.
 
 **A host over the core.** Every decision and every signature is the generic
@@ -75,10 +75,12 @@ is served only where that is meant, and nothing turns it on by default:
   (`CODEFLY__FIXTURE`, which the environment's `fixture:` or `--fixture`
   delivers). An environment that selects none is refused by name rather than
   handed `local`;
-- the session plugin lists fixture people and signs them in by fixture token
-  only when it was told the run is one (`wiring.SetFixtureRun`, set after the
-  checks above); otherwise `ListFixturePeople` and `SignIn` answer
-  `FailedPrecondition`;
+- the session plugin lists fixture people, signs them in by fixture token and
+  lets an organisation's administrator put a person in a team or take them
+  out (`AddFixtureTeamMember`, `RemoveFixtureTeamMember`: what a scenario
+  does where a product calls its host's team administration) only when it was
+  told the run is one (`wiring.SetFixtureRun`, set after the checks above);
+  otherwise each of those calls answers `FailedPrecondition`;
 - an advisory `Check` is answered as advice in that run alone.
 
 The edge and the hop's HTTP face bind the host the run resolved for them
@@ -213,7 +215,14 @@ declare the group: declaring it would give it authority bindings of its own.
 ## What a composition adds to the fixture
 
 The embedded fixture (`code/fixtures/local.yaml`) says who exists and who
-administers each organisation, in the authority's own vocabulary only. It
+administers each organisation, in the authority's own vocabulary only: at
+`acme`, `dana` (its administrator, and every target's admin), `carol` (every
+target's user) and `bob` (no role anywhere); at `globex`, `zoe`, its one
+administrator and the admin of every target there, who holds nothing of
+Acme's and is the person a suite proves another organisation's refusal with.
+A fragment names those ids and no others, and seats a person only on an
+installation of their own organisation: a row seating `zoe` at `acme`, or
+`dana` at `globex`, is refused by name. It
 names no module's kinds, no solution and no stand-in module, and an
 organisation role in it is a name: it decides administration and grants
 nothing at any module. **A person reaches a module only through a role
@@ -230,7 +239,7 @@ part is a **fragment** of the workspace configuration document
   roles of its page.
 
 ```yaml
-schema: codefly.dev/authority/fixture-composition/v2
+schema: codefly.dev/authority/fixture-composition/v1
 installations:  # installations of a solution the run composes, the fixture's own path
   # role: the installation's own (its agent's) role, omitted for a target that
   # declares it (installation_role, `none` included: the authority refuses a
@@ -285,20 +294,18 @@ naming a target is kept, and that target is seated the same way; its own
 `members` join too. The boot log names each: `seats wiki at acme:
 wiki-admin [dana] wiki-user [carol]`.
 
-**The contract.** The `schema` line versions the document. Its sections, and
+**The contract.** The `schema` line names the document's one schema. Its sections, and
 the shipped fixture's organisation and person ids (`acme`, `dana`, `carol`,
 `bob`), are a contract with every composing repository. The larger matrix
 exists only in the test kit; a fragment naming a person or organisation absent
-from the shipped fixture is refused at boot. A breaking change is a new
-schema version, never an edit. Schema v1 carried a `roles` section granting a
-module's kinds to an organisation role; v2 has none
-([moving a fragment from v1](../../../../libraries/fixture-composition/go/README.md)).
+from the shipped fixture is refused at boot. The document has no `roles` section
+([a fragment that still has one](../../../../libraries/fixture-composition/go/README.md)).
 
 **What is refused.** Each of these refuses the merge or the boot by name and
 changes nothing:
 - an empty or null document, a section spelled `null`, an unknown field, or a
-  schema other than v2;
-- a `roles` section, and schema v1 whatever it carries: no organisation role
+  schema other than the one above (the refusal says which to state);
+- a `roles` section, whatever schema the document states: no organisation role
   is granted a module's kinds, and the refusal says where a person's reach is
   stated now (`installations: members`);
 - a stand-in module with no kind, a kind with no action, a wildcard kind or

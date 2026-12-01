@@ -5,7 +5,7 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 )
 
 // pageReachingTheStore is a module page whose roles reach the owner-aware
@@ -14,19 +14,19 @@ import (
 func pageReachingTheStore(t *testing.T, h *harness) {
 	t.Helper()
 	shared := domain.Module{Name: "profiles", Principal: "profiles", Kind: domain.KindModule, Generation: 1, OwnerAware: true,
-		SharedKinds: []string{"profiles.profile"}, ResourceKinds: []*basev0.WorkScopeV1{sc("profiles.profile", "read"), sc("profiles.secret", "read")}}
+		SharedKinds: []string{"profiles.profile"}, ResourceKinds: []*basev1.WorkScopeV1{sc("profiles.profile", "read"), sc("profiles.secret", "read")}}
 	if _, err := h.svc.ApplyModule(h.ctx, shared); err != nil {
 		t.Fatal(err)
 	}
 	m := pageModule(1, true)
 	m.Bindings = map[string]domain.Binding{
-		"store":    {ID: "store", Audience: "store", InvokeScopes: []*basev0.WorkScopeV1{sc(kind, "read", "write")}},
-		"legacy":   {ID: "legacy", Audience: "legacy-store", InvokeScopes: []*basev0.WorkScopeV1{sc(legacyKind, "read")}},
-		"profiles": {ID: "profiles", Audience: "profiles", InvokeScopes: []*basev0.WorkScopeV1{sc("profiles.profile", "read"), sc("profiles.secret", "read")}},
+		"store":    {ID: "store", Audience: "store", InvokeScopes: []*basev1.WorkScopeV1{sc(kind, "read", "write")}},
+		"legacy":   {ID: "legacy", Audience: "legacy-store", InvokeScopes: []*basev1.WorkScopeV1{sc(legacyKind, "read")}},
+		"profiles": {ID: "profiles", Audience: "profiles", InvokeScopes: []*basev1.WorkScopeV1{sc("profiles.profile", "read"), sc("profiles.secret", "read")}},
 	}
-	reach := []*basev0.WorkScopeV1{sc(kind, "read"), sc(legacyKind, "read"), sc("profiles.profile", "read"), sc("profiles.secret", "read")}
-	m.Roles[domain.AdminRole] = append([]*basev0.WorkScopeV1{sc("pages.note", "read", "write"), sc(kind, "read", "write")}, reach[1:]...)
-	m.Roles["user"] = append([]*basev0.WorkScopeV1{sc("pages.note", "read")}, reach...)
+	reach := []*basev1.WorkScopeV1{sc(kind, "read"), sc(legacyKind, "read"), sc("profiles.profile", "read"), sc("profiles.secret", "read")}
+	m.Roles[domain.AdminRole] = append([]*basev1.WorkScopeV1{sc("pages.note", "read", "write"), sc(kind, "read", "write")}, reach[1:]...)
+	m.Roles["user"] = append([]*basev1.WorkScopeV1{sc("pages.note", "read")}, reach...)
 	if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +44,7 @@ func pageReachingTheStore(t *testing.T, h *harness) {
 // a host records without a principal owns nothing, so its roles carry nothing
 // of an owner-aware module's kinds.
 func TestRBAC1AModulePageRoleReachesAnOwnerAwareModuleAsItsInstallationsData(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	pageReachingTheStore(t, h)
 	mine := h.principal(acme, "pages")
@@ -118,6 +119,7 @@ func TestRBAC1AModulePageRoleReachesAnOwnerAwareModuleAsItsInstallationsData(t *
 // at a revision above every capability sealed to it, so a capability that
 // carried the page's roles across every owner ends.
 func TestRBAC1AnInstallationWithoutAPrincipalIsGivenOneAndItsOldCapabilitiesEnd(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	pageReachingTheStore(t, h)
 	inst := h.pagesAt(acme)
@@ -158,6 +160,7 @@ func TestRBAC1AnInstallationWithoutAPrincipalIsGivenOneAndItsOldCapabilitiesEnd(
 // selects exactly that owner, so the row is visible again. Nobody else's
 // principal is a target, and a user (no write) cannot attach.
 func TestRBAC1AModulePageAttachesWhatItWroteBeforeItHeldAPrincipal(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	pageReachingTheStore(t, h)
 	mine := h.principal(acme, "pages")
@@ -195,10 +198,10 @@ const ledgerKind = "ledger.entry"
 
 func ledger() domain.Module {
 	return domain.Module{Name: "ledger", Principal: "ledger", Kind: domain.KindModule, Generation: 1,
-		ResourceKinds: []*basev0.WorkScopeV1{sc(ledgerKind, "read", "write")},
+		ResourceKinds: []*basev1.WorkScopeV1{sc(ledgerKind, "read", "write")},
 		Bindings: map[string]domain.Binding{
-			"self":   {ID: "self", Audience: "ledger", InvokeScopes: []*basev0.WorkScopeV1{sc(ledgerKind, "read", "write")}, HeadlessScopes: []*basev0.WorkScopeV1{sc(ledgerKind, "read")}},
-			"legacy": {ID: "legacy", Audience: "legacy-store", InvokeScopes: []*basev0.WorkScopeV1{sc(legacyKind, "read")}},
+			"self":   {ID: "self", Audience: "ledger", InvokeScopes: []*basev1.WorkScopeV1{sc(ledgerKind, "read", "write")}, HeadlessScopes: []*basev1.WorkScopeV1{sc(ledgerKind, "read")}},
+			"legacy": {ID: "legacy", Audience: "legacy-store", InvokeScopes: []*basev1.WorkScopeV1{sc(legacyKind, "read")}},
 		}}
 }
 
@@ -218,7 +221,7 @@ func ledgerWithRoles(t *testing.T, h *harness, users ...string) {
 // writes, each reaching the legacy store's read.
 func ledgerRoles(m *domain.Module) {
 	m.Page, m.InstallationRole = true, domain.NoInstallationRole
-	m.Roles = map[string][]*basev0.WorkScopeV1{
+	m.Roles = map[string][]*basev1.WorkScopeV1{
 		domain.AdminRole: {sc(ledgerKind, "read", "write"), sc(legacyKind, "read")},
 		domain.UserRole:  {sc(ledgerKind, "read"), sc(legacyKind, "read")},
 	}
@@ -241,11 +244,11 @@ func ledgerPage(t *testing.T, h *harness) {
 	t.Helper()
 	m := pageModule(1, true)
 	m.Bindings = map[string]domain.Binding{
-		"ledger": {ID: "ledger", Audience: "ledger", InvokeScopes: []*basev0.WorkScopeV1{sc(ledgerKind, "read", "write")}},
-		"store":  {ID: "store", Audience: "store", InvokeScopes: []*basev0.WorkScopeV1{sc(kind, "read", "write")}},
+		"ledger": {ID: "ledger", Audience: "ledger", InvokeScopes: []*basev1.WorkScopeV1{sc(ledgerKind, "read", "write")}},
+		"store":  {ID: "store", Audience: "store", InvokeScopes: []*basev1.WorkScopeV1{sc(kind, "read", "write")}},
 	}
-	m.Roles[domain.AdminRole] = []*basev0.WorkScopeV1{sc("pages.note", "read", "write"), sc(ledgerKind, "read", "write"), sc(kind, "read", "write")}
-	m.Roles["user"] = []*basev0.WorkScopeV1{sc("pages.note", "read"), sc(ledgerKind, "read"), sc(kind, "read")}
+	m.Roles[domain.AdminRole] = []*basev1.WorkScopeV1{sc("pages.note", "read", "write"), sc(ledgerKind, "read", "write"), sc(kind, "read", "write")}
+	m.Roles["user"] = []*basev1.WorkScopeV1{sc("pages.note", "read"), sc(ledgerKind, "read"), sc(kind, "read")}
 	if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
 		t.Fatal(err)
 	}
@@ -256,10 +259,11 @@ func ledgerPage(t *testing.T, h *harness) {
 // page's installation would take (squatting it) leaves the installation
 // without one, owning nothing, rather than sharing an identity with it.
 func TestRBAC1ACompositionPrincipalAnotherIdentityHoldsIsNotTaken(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	squatted := h.principal(acme, "pages")
 	if _, err := h.svc.ApplyModule(h.ctx, domain.Module{Name: "squatter", Principal: squatted, Kind: domain.KindModule, Generation: 1,
-		ResourceKinds: []*basev0.WorkScopeV1{sc("squatter.item", "read")}}); err != nil {
+		ResourceKinds: []*basev1.WorkScopeV1{sc("squatter.item", "read")}}); err != nil {
 		t.Fatal(err)
 	}
 	pageReachingTheStore(t, h)
@@ -278,6 +282,7 @@ func TestRBAC1ACompositionPrincipalAnotherIdentityHoldsIsNotTaken(t *testing.T) 
 // principal, and delivered again, is installed again AND given its
 // principal, at one raised revision.
 func TestRBAC1AWithdrawnModuleDeliveredAgainIsActiveWithItsPrincipal(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	pageReachingTheStore(t, h)
 	inst := h.pagesAt(acme)
@@ -293,7 +298,7 @@ func TestRBAC1AWithdrawnModuleDeliveredAgainIsActiveWithItsPrincipal(t *testing.
 		t.Fatal(err)
 	}
 	m := pageModule(2, true)
-	m.Bindings = map[string]domain.Binding{"store": {ID: "store", Audience: "store", InvokeScopes: []*basev0.WorkScopeV1{sc(kind, "read")}}}
+	m.Bindings = map[string]domain.Binding{"store": {ID: "store", Audience: "store", InvokeScopes: []*basev1.WorkScopeV1{sc(kind, "read")}}}
 	m.Roles["user"] = append(m.Roles["user"], sc(kind, "read"))
 	if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
 		t.Fatal(err)
@@ -311,6 +316,7 @@ func TestRBAC1AWithdrawnModuleDeliveredAgainIsActiveWithItsPrincipal(t *testing.
 // installation recorded without a principal its principal, without waiting
 // for its module to be delivered again.
 func TestRBAC1ReconcilingGivesARecordedInstallationItsPrincipal(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	pageReachingTheStore(t, h)
 	inst := h.pagesAt(acme)
@@ -335,13 +341,14 @@ func TestRBAC1ReconcilingGivesARecordedInstallationItsPrincipal(t *testing.T) {
 // installation recorded without a principal owns nothing, so nothing attaches
 // through it.
 func TestRBAC1AModulePageAttachesWhatItCreatesToItsInstallation(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	m := pageModule(1, true)
 	m.Bindings = map[string]domain.Binding{
-		"store": {ID: "store", Audience: "store", InvokeScopes: []*basev0.WorkScopeV1{sc(kind, "read", "write", "create")}},
+		"store": {ID: "store", Audience: "store", InvokeScopes: []*basev1.WorkScopeV1{sc(kind, "read", "write", "create")}},
 	}
-	m.Roles[domain.AdminRole] = []*basev0.WorkScopeV1{sc("pages.note", "read", "write"), sc(kind, "read", "write", "create")}
-	m.Roles["user"] = []*basev0.WorkScopeV1{sc("pages.note", "read"), sc(kind, "read")}
+	m.Roles[domain.AdminRole] = []*basev1.WorkScopeV1{sc("pages.note", "read", "write"), sc(kind, "read", "write", "create")}
+	m.Roles["user"] = []*basev1.WorkScopeV1{sc("pages.note", "read"), sc(kind, "read")}
 	if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +376,7 @@ func TestRBAC1AModulePageAttachesWhatItCreatesToItsInstallation(t *testing.T) {
 	}
 	store.Generation++
 	store.Page, store.InstallationRole = true, domain.NoInstallationRole
-	store.Roles = map[string][]*basev0.WorkScopeV1{domain.AdminRole: {sc(kind, "read")}, "user": {sc(kind, "read")}}
+	store.Roles = map[string][]*basev1.WorkScopeV1{domain.AdminRole: {sc(kind, "read")}, "user": {sc(kind, "read")}}
 	if _, err := h.svc.ApplyModule(h.ctx, store); err != nil {
 		t.Fatal(err)
 	}
@@ -399,6 +406,7 @@ func TestRBAC1AModulePageAttachesWhatItCreatesToItsInstallation(t *testing.T) {
 // capability another page's role brought is still attached to that page's
 // installation, never the store's.
 func TestAStorePagesOwnRoleReachesItsOwnInstallationsData(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	var store domain.Module
 	if err := h.store.Read(h.ctx, func(tx authority.Tx) (err error) { store, err = tx.ModuleNamed("store"); return err }); err != nil {
@@ -406,7 +414,7 @@ func TestAStorePagesOwnRoleReachesItsOwnInstallationsData(t *testing.T) {
 	}
 	store.Generation++
 	store.Page, store.InstallationRole = true, domain.NoInstallationRole
-	store.Roles = map[string][]*basev0.WorkScopeV1{
+	store.Roles = map[string][]*basev1.WorkScopeV1{
 		domain.AdminRole: {sc(kind, "read", "write", "create")},
 		"user":           {sc(kind, "read")},
 	}
@@ -450,6 +458,7 @@ func TestAStorePagesOwnRoleReachesItsOwnInstallationsData(t *testing.T) {
 // nor read what the page created, and a person with no role on the store was
 // refused as beyond its installation's approved reach.
 func TestAPageReachesARoleGatedStoreAsItsInstallationsData(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	var store domain.Module
 	if err := h.store.Read(h.ctx, func(tx authority.Tx) (err error) { store, err = tx.ModuleNamed("store"); return err }); err != nil {
@@ -457,17 +466,17 @@ func TestAPageReachesARoleGatedStoreAsItsInstallationsData(t *testing.T) {
 	}
 	store.Generation++
 	store.Page, store.InstallationRole = true, domain.NoInstallationRole
-	store.Roles = map[string][]*basev0.WorkScopeV1{domain.AdminRole: {sc(kind, "read", "write", "create")}, "user": {sc(kind, "read")}}
-	store.Methods = map[string]domain.MethodPolicy{storeRead: {Requires: []*basev0.WorkScopeV1{sc(kind, "read")}}}
+	store.Roles = map[string][]*basev1.WorkScopeV1{domain.AdminRole: {sc(kind, "read", "write", "create")}, "user": {sc(kind, "read")}}
+	store.Methods = map[string]domain.MethodPolicy{storeRead: {Requires: []*basev1.WorkScopeV1{sc(kind, "read")}}}
 	if _, err := h.svc.ApplyModule(h.ctx, store); err != nil {
 		t.Fatal(err)
 	}
 	m := pageModule(1, true)
 	m.Bindings = map[string]domain.Binding{
-		"store": {ID: "store", Audience: "store", InvokeScopes: []*basev0.WorkScopeV1{sc(kind, "read", "write", "create")}},
+		"store": {ID: "store", Audience: "store", InvokeScopes: []*basev1.WorkScopeV1{sc(kind, "read", "write", "create")}},
 	}
-	m.Roles[domain.AdminRole] = []*basev0.WorkScopeV1{sc("pages.note", "read", "write"), sc(kind, "read", "write", "create")}
-	m.Roles["user"] = []*basev0.WorkScopeV1{sc("pages.note", "read"), sc(kind, "read")}
+	m.Roles[domain.AdminRole] = []*basev1.WorkScopeV1{sc("pages.note", "read", "write"), sc(kind, "read", "write", "create")}
+	m.Roles["user"] = []*basev1.WorkScopeV1{sc("pages.note", "read"), sc(kind, "read")}
 	if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
 		t.Fatal(err)
 	}

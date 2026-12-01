@@ -9,7 +9,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/scope"
 	delivery "github.com/codefly-dev/authority/libraries/delivery/go"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -26,7 +26,7 @@ func ValidateModule(m domain.Module) error {
 		return err
 	}
 	for _, kind := range m.SharedKinds {
-		if !slices.ContainsFunc(Served(m), func(sc *basev0.WorkScopeV1) bool { return sc.GetResourceKind() == kind }) {
+		if !slices.ContainsFunc(Served(m), func(sc *basev1.WorkScopeV1) bool { return sc.GetResourceKind() == kind }) {
 			return domain.Refuse("%s declares %s shared, a kind it does not serve", m.Name, kind)
 		}
 	}
@@ -220,6 +220,14 @@ func validateModule(m domain.Module) error {
 		return &domain.Refusal{Code: domain.Denied, Cause: domain.ErrNoAdminRole,
 			Reason: fmt.Sprintf("%s declares %d role(s) and none is %q: a solution, or a module page declaring roles, declares an admin role", m.Name, len(m.Roles), domain.AdminRole)}
 	}
+	return ValidateRoleGrants(m)
+}
+
+// ValidateRoleGrants checks declared role scopes against the module's served
+// kinds and person bindings. A host reading an existing signed generation can
+// use this check without admitting its role names or page shape as a new
+// generation. Admission uses ValidateModule and PageRoles.
+func ValidateRoleGrants(m domain.Module) error {
 	// A role reaches through its target's bindings, a solution's and a
 	// module page's alike (a person's capability through either carries the
 	// role at each module it invokes, cut to the binding at each hop), so a
@@ -246,15 +254,42 @@ func validateModule(m domain.Module) error {
 				return domain.Refuse("role %q of %s names scopes through binding %q, which is addressed to %s itself; a scope on it is granted directly", name, m.Name, id, m.Name)
 			}
 			for _, sc := range m.Through[name][id] {
-				if slices.ContainsFunc(Served(m), func(own *basev0.WorkScopeV1) bool { return own.GetResourceKind() == sc.GetResourceKind() }) {
+				if slices.ContainsFunc(Served(m), func(own *basev1.WorkScopeV1) bool { return own.GetResourceKind() == sc.GetResourceKind() }) {
 					return domain.Refuse("role %q of %s names %s through binding %q, a kind %s serves itself; it is granted directly", name, m.Name, sc.GetResourceKind(), id, m.Name)
 				}
 			}
 		}
 	}
+	for _, role := range slices.Sorted(maps.Keys(m.AudienceRoles)) {
+		audiences := m.AudienceRoles[role]
+		if _, ok := m.Roles[role]; !ok {
+			return domain.Refuse("audience grant for undeclared role %q", role)
+		}
+		for _, audience := range slices.Sorted(maps.Keys(audiences)) {
+			scopes := audiences[audience]
+			var ceiling Scopes
+			for _, binding := range m.Bindings {
+				if binding.Audience == audience {
+					ceiling = append(ceiling, binding.InvokeScopes...)
+					ceiling = append(ceiling, binding.LookupScopes...)
+				}
+			}
+			for _, grant := range scopes {
+				if grant.GetResourceKind() == scope.AnyKind || slices.Contains(grant.GetActions(), scope.AnyAction) {
+					return domain.Refuse("role %q at %q must name specific kinds and actions", role, audience)
+				}
+				if grant.GetResourceKind() == "" || len(grant.GetActions()) == 0 || len(grant.GetResourceIds()) > 0 || grant.GetResourceOwnerId() != "" {
+					return domain.Refuse("role %q at %q must declare a kind and actions; resource selection belongs to the installation", role, audience)
+				}
+			}
+			if audience == "" || len(scopes) == 0 || !scope.Attenuates(scopes, ceiling) {
+				return domain.Refuse("role %q grants invalid scopes at audience %q", role, audience)
+			}
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(m.Roles)) {
 		scopes := m.Roles[name]
-		if len(scopes) == 0 && len(m.OwnedRoles[name]) == 0 {
+		if len(scopes) == 0 && len(m.OwnedRoles[name]) == 0 && len(m.AudienceRoles[name]) == 0 {
 			return domain.Refuse("role %q of %s grants nothing", name, m.Name)
 		}
 		if scope.HasOwner(scopes) {
@@ -306,11 +341,11 @@ func StandardRoles(m domain.Module) map[string]Scopes {
 				}
 			}
 			if len(held) > 0 {
-				out[role] = append(out[role], &basev0.WorkScopeV1{ResourceKind: kind.GetResourceKind(), Actions: held})
+				out[role] = append(out[role], &basev1.WorkScopeV1{ResourceKind: kind.GetResourceKind(), Actions: held})
 			}
 		}
 		grant(domain.UserRole, "read", "write")
-		out[domain.AdminRole] = append(out[domain.AdminRole], &basev0.WorkScopeV1{ResourceKind: kind.GetResourceKind(), Actions: slices.Clone(served)})
+		out[domain.AdminRole] = append(out[domain.AdminRole], &basev1.WorkScopeV1{ResourceKind: kind.GetResourceKind(), Actions: slices.Clone(served)})
 	}
 	for role, scopes := range out {
 		out[role] = scope.Normalize(scopes)
@@ -356,6 +391,13 @@ func Narrowed(previous, next domain.Module) bool {
 	}
 	if RoleGated(previous) != RoleGated(next) {
 		return true
+	}
+	for role, audiences := range previous.AudienceRoles {
+		for audience, grants := range audiences {
+			if !scope.Attenuates(grants, next.AudienceRoles[role][audience]) {
+				return true
+			}
+		}
 	}
 	for name, scopes := range previous.OwnedRoles {
 		if !scope.Attenuates(scopes, next.OwnedRoles[name]) {
@@ -419,7 +461,7 @@ func Served(m domain.Module) Scopes {
 	served := slices.Clone(m.ResourceKinds)
 	for _, method := range slices.Sorted(maps.Keys(m.Methods)) {
 		for _, required := range m.Methods[method].Requires {
-			served = append(served, &basev0.WorkScopeV1{ResourceKind: required.GetResourceKind(), Actions: slices.Clone(required.GetActions())})
+			served = append(served, &basev1.WorkScopeV1{ResourceKind: required.GetResourceKind(), Actions: slices.Clone(required.GetActions())})
 		}
 	}
 	return scope.Normalize(served)
@@ -446,7 +488,7 @@ func Unselect(audience domain.Module, scopes Scopes) Scopes {
 	out := make(Scopes, 0, len(scopes))
 	for _, sc := range scopes {
 		if sc.GetResourceOwnerId() != "" && slices.Contains(audience.SharedKinds, sc.GetResourceKind()) {
-			sc = proto.Clone(sc).(*basev0.WorkScopeV1)
+			sc = proto.Clone(sc).(*basev1.WorkScopeV1)
 			sc.ResourceOwnerId = ""
 		}
 		out = append(out, sc)

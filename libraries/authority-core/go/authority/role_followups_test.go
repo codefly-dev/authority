@@ -7,11 +7,11 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 )
 
 // at is solution name redelivered at generation, with the roles given.
-func at(name string, generation uint64, roles map[string][]*basev0.WorkScopeV1) domain.Module {
+func at(name string, generation uint64, roles map[string][]*basev1.WorkScopeV1) domain.Module {
 	m := solution(name, true)
 	m.Generation, m.Roles = generation, roles
 	return m
@@ -33,6 +33,7 @@ func (h *harness) roleGrants(target string) []domain.RoleGrant {
 // the target that drops them is a module page, which stops declaring roles
 // and declares them again.
 func TestARedeliveryDroppingARoleDropsItsGrants(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	svc, events := journaled(h)
 	if _, err := svc.ApplyModule(h.ctx, pageModule(1, true)); err != nil {
@@ -61,7 +62,7 @@ func TestARedeliveryDroppingARoleDropsItsGrants(t *testing.T) {
 	// Declared again, and wider: the old holders hold nothing, before the
 	// upgrade is approved and after it, until granted.
 	wider := pageModule(3, true)
-	wider.Roles["user"] = []*basev0.WorkScopeV1{sc("pages.note", "read", "write")}
+	wider.Roles["user"] = []*basev1.WorkScopeV1{sc("pages.note", "read", "write")}
 	if _, err := svc.ApplyModule(h.ctx, wider); err != nil {
 		t.Fatal(err)
 	}
@@ -89,24 +90,25 @@ func TestARedeliveryDroppingARoleDropsItsGrants(t *testing.T) {
 // binding carries the kind's write); never what nothing reaches, nor a kind
 // reached downstream it does not declare through its binding.
 func TestAModulePageRoleNamesWhatItServesOrConsumes(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	m := pageModule(1, true)
-	m.Bindings = map[string]domain.Binding{"store": {ID: "store", Audience: "store", InvokeScopes: []*basev0.WorkScopeV1{sc(kind, "read")}}}
-	m.Roles["user"] = []*basev0.WorkScopeV1{sc("pages.note", "read"), sc(kind, "read")}
+	m.Bindings = map[string]domain.Binding{"store": {ID: "store", Audience: "store", InvokeScopes: []*basev1.WorkScopeV1{sc(kind, "read")}}}
+	m.Roles["user"] = []*basev1.WorkScopeV1{sc("pages.note", "read"), sc(kind, "read")}
 	if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
 		t.Fatalf("a page role naming what its binding consumes is accepted: %v", err)
 	}
 	m.Generation = 2
-	m.Roles["user"] = []*basev0.WorkScopeV1{sc("pages.note", "read"), sc(kind, "read", "write")}
+	m.Roles["user"] = []*basev1.WorkScopeV1{sc("pages.note", "read"), sc(kind, "read", "write")}
 	_, err := h.svc.ApplyModule(h.ctx, m)
 	refused(t, err, "grants beyond what pages serves or explicitly consumes")
-	m.Through = map[string]map[string][]*basev0.WorkScopeV1{"user": {"store": {sc(kind, "write")}}}
+	m.Through = map[string]map[string][]*basev1.WorkScopeV1{"user": {"store": {sc(kind, "write")}}}
 	if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
 		t.Fatalf("the store's own binding reaches the kind's write, so a role may name it through the binding: %v", err)
 	}
 	m.Generation = 3
-	m.Roles["user"] = []*basev0.WorkScopeV1{sc("pages.note", "read"), sc(kind, "read"), sc("unreached.kind", "read")}
-	m.Through = map[string]map[string][]*basev0.WorkScopeV1{"user": {"store": {sc("unreached.kind", "read")}}}
+	m.Roles["user"] = []*basev1.WorkScopeV1{sc("pages.note", "read"), sc(kind, "read"), sc("unreached.kind", "read")}
+	m.Through = map[string]map[string][]*basev1.WorkScopeV1{"user": {"store": {sc("unreached.kind", "read")}}}
 	_, err = h.svc.ApplyModule(h.ctx, m)
 	refused(t, err, `names unreached.kind:read through binding "store", which reaches it nowhere`)
 }
@@ -119,6 +121,7 @@ func TestAModulePageRoleNamesWhatItServesOrConsumes(t *testing.T) {
 // module that checks owners the role reaches only the page installation's
 // own data (RBAC-1).
 func TestAModulePageRoleReachesThroughThePagesBinding(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	ledgerPage(t, h)
 	h.grant("pages", "user", "maya")
@@ -147,6 +150,7 @@ func TestAModulePageRoleReachesThroughThePagesBinding(t *testing.T) {
 // active record, which has no principal, never at a record the core retired
 // under its own id.
 func TestAModulePageOnAHostThatInstallsModulesIsGrantedAtTheHostsRecord(t *testing.T) {
+	t.Parallel()
 	h := newHostInstalled(t)
 	h.store.PutPerson(domain.Person{ID: "maya", Organization: acme})
 	if _, err := h.svc.ApplyModule(h.ctx, pageModule(1, true)); err != nil {
@@ -191,6 +195,7 @@ func TestAModulePageOnAHostThatInstallsModulesIsGrantedAtTheHostsRecord(t *testi
 // broke its invariant. Nothing chooses between them: issuance fails closed
 // rather than letting store order decide whose grants apply.
 func TestSeveralActiveInstallationsOfOneTargetFailClosed(t *testing.T) {
+	t.Parallel()
 	h := newHostInstalled(t)
 	h.record(acme, "host-1", domain.Active, 1)
 	if _, err := h.issue(authority.Workload{Module: "store"}, acme); err != nil {

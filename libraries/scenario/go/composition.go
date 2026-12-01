@@ -21,9 +21,10 @@
 //			Want: scenario.Want{"dana": scenario.Allow, "bob": scenario.Deny("holds no role on wiki")}})
 //	}
 //
-// What it cannot see: a host other than the local authority (the fixture's
-// people and the sign-in by fixture token are its own), and anything outside
-// the composition, which a scenario stubs where the module that calls it lets
+// The host is the local authority unless Options.Host names another service
+// that serves the same interfaces and the fixture sign-in (SaaS Accounts in a
+// local run). What it cannot see: a host with no fixture people (the
+// scenarios sign in by fixture token), and anything outside the composition, which a scenario stubs where the module that calls it lets
 // a composition configure a stand-in.
 package scenario
 
@@ -65,6 +66,14 @@ type Options struct {
 	// Without are dependencies ("<module>/<service>") the run leaves out, and
 	// WithoutConfigurations the workspace configuration groups that name them.
 	Without, WithoutConfigurations []string
+	// Roots are services ("<module>/<service>") the run starts as roots
+	// beside the anchor's dependencies: what the scenarios need running and
+	// nothing they call depends on, a worker that polls a store or a
+	// dispatcher that progresses it. The anchor names what the scenarios
+	// call; a service private to its module is never one of those, and is
+	// named here as `codefly run service` names it on a command line. A root
+	// hands the scenarios no address.
+	Roots []string
 	// Set are workspace configuration values of this run alone.
 	Set []Value
 	// Install are solutions the organisation's administrator installs before
@@ -94,25 +103,66 @@ type Options struct {
 	// role alone, and a refusal that depends on it never appears.
 	Seated []string
 	// Administrator installs and withdraws: a fixture person who administers their
-	// organisation. Empty is "alice".
+	// organisation. When omitted, it is the one administrator of the
+	// composition's own organisation, the one the fixture lists first (Acme,
+	// on the local authority's fixture); another organisation's administrator
+	// (Outsider) is never chosen for it.
 	Administrator string
+	// Host is the endpoint that serves the host interfaces (session,
+	// installation, authority) for this composition, dialled with gRPC: the
+	// local authority's (authority/local/grpc) when empty. A composition
+	// whose host is another service names it here, as SaaS Accounts'
+	// saas/accounts/connect, whose Connect endpoint answers gRPC too. The
+	// host must serve the fixture sign-in (ListFixturePeople, SignIn by
+	// fixture token): the scenarios act as fixture people.
+	Host Endpoint
+	// Edge is the http endpoint a page's calls go through: the authority's
+	// edge (authority/edge/http) when empty.
+	Edge Endpoint
 }
+
+// Endpoint names one endpoint of a composed service, as the anchor depends
+// on it.
+type Endpoint struct{ Module, Service, Endpoint string }
+
+// or is e, or fallback when e names nothing.
+func (e Endpoint) or(fallback Endpoint) Endpoint {
+	if e == (Endpoint{}) {
+		return fallback
+	}
+	return e
+}
+
+func (e Endpoint) String() string { return e.Module + "/" + e.Service + "/" + e.Endpoint }
+
+// LocalHost and LocalEdge are the host and the edge of a composition on the
+// local authority, what Options.Host and Options.Edge are when empty.
+var (
+	LocalHost = Endpoint{Module: "authority", Service: "local", Endpoint: "grpc"}
+	LocalEdge = Endpoint{Module: "authority", Service: "edge", Endpoint: "http"}
+)
 
 // Value is one workspace configuration value: group Name, Key, Value.
 type Value struct{ Name, Key, Value string }
 
 // Composition is a started composition and the fixture people signed in to it.
 type Composition struct {
-	deps    *sdk.Dependencies
-	anchor  string
-	conn    *grpc.ClientConn
-	origin  string
-	client  *http.Client
-	started time.Duration
+	deps *sdk.Dependencies
+	// delivered is what the run delivered to the anchor, by variable name:
+	// the dependency session's environment.
+	delivered func() map[string]string
+	anchor    string
+	conn      *grpc.ClientConn
+	origin    string
+	client    *http.Client
+	started   time.Duration
 
 	mu     sync.Mutex
 	people map[string]*sessionv1.FixturePerson
 	signed map[string]*Person
+	// home is the composition's own organisation: the administrator's, or
+	// the one the fixture lists first. Outsider is held against it.
+	home string
 
 	// seating is the seating the run asked for (Options.Seated), held before
 	// every call; nil when it asked for none.
@@ -165,23 +215,33 @@ func Start(ctx context.Context, options Options) (*Composition, error) {
 	if timeout == 0 {
 		timeout = 10 * time.Minute
 	}
-	opts := []sdk.OptionFunc{sdk.WithDirectory(anchor), sdk.WithNamingScope(scope), sdk.WithTimeout(timeout),
-		sdk.WithCommandScopedEnvironment(),
-		sdk.WithExcludedDependencies(options.Without...), sdk.WithExcludedWorkspaceConfigurations(options.WithoutConfigurations...)}
-	for _, v := range options.Set {
-		opts = append(opts, sdk.WithWorkspaceConfiguration(v.Name, v.Key, v.Value))
-	}
 	began := time.Now()
-	deps, err := sdk.WithDependencies(ctx, opts...)
+	deps, err := sdk.WithDependencies(ctx, sessionOptions(anchor, scope, timeout, options)...)
 	if err != nil {
 		return nil, err
 	}
-	c := &Composition{deps: deps, anchor: anchor, client: &http.Client{Timeout: 2 * time.Minute, Transport: host.HTTPTransport()}, signed: map[string]*Person{}, started: time.Since(began)}
+	c := &Composition{deps: deps, delivered: deps.EnvironmentVariables, anchor: anchor, client: &http.Client{Timeout: 2 * time.Minute, Transport: host.HTTPTransport()}, signed: map[string]*Person{}, started: time.Since(began)}
 	if err := c.connect(ctx, options); err != nil {
 		c.Close()
 		return nil, err
 	}
 	return c, nil
+}
+
+// sessionOptions is what the options say of the dependency session: the
+// anchor, the naming scope, what the run leaves out, the roots it starts
+// beside the anchor's dependencies and the values of this run alone.
+func sessionOptions(anchor, scope string, timeout time.Duration, options Options) []sdk.OptionFunc {
+	opts := []sdk.OptionFunc{sdk.WithDirectory(anchor), sdk.WithNamingScope(scope), sdk.WithTimeout(timeout),
+		sdk.WithCommandScopedEnvironment(),
+		sdk.WithExcludedDependencies(options.Without...), sdk.WithExcludedWorkspaceConfigurations(options.WithoutConfigurations...)}
+	if len(options.Roots) > 0 {
+		opts = append(opts, sdk.WithCoRoots(options.Roots...))
+	}
+	for _, v := range options.Set {
+		opts = append(opts, sdk.WithWorkspaceConfiguration(v.Name, v.Key, v.Value))
+	}
+	return opts
 }
 
 // Close stops the run and removes what it created.
@@ -201,11 +261,15 @@ func (c *Composition) Started() time.Duration { return c.started }
 // anchor, reads the fixture's people from the host and installs what the
 // options name.
 func (c *Composition) connect(ctx context.Context, options Options) error {
-	edge, err := c.address("authority", "edge", "http")
+	at, serving := options.Edge.or(LocalEdge), options.Host.or(LocalHost)
+	if at.Module == "" || at.Service == "" || at.Endpoint == "" || serving.Module == "" || serving.Service == "" || serving.Endpoint == "" {
+		return fmt.Errorf("the edge (%s) and the host (%s) each name a module, a service and an endpoint", at, serving)
+	}
+	edge, err := c.Address(at.Module, at.Service, at.Endpoint)
 	if err != nil {
 		return err
 	}
-	address, err := c.address("authority", "local", "grpc")
+	address, err := c.Address(serving.Module, serving.Service, serving.Endpoint)
 	if err != nil {
 		return err
 	}
@@ -215,22 +279,58 @@ func (c *Composition) connect(ctx context.Context, options Options) error {
 	}
 	listed, err := sessionv1.NewSessionServiceClient(c.conn).ListFixturePeople(ctx, &sessionv1.ListFixturePeopleRequest{})
 	if err != nil {
-		return fmt.Errorf("the host lists no fixture people: %w", err)
+		return fmt.Errorf("the host (%s) lists no fixture people: %w", serving, err)
 	}
 	c.people = map[string]*sessionv1.FixturePerson{}
 	for _, p := range listed.GetPeople() {
 		c.people[p.GetPersonId()] = p
 	}
-	administrator := options.Administrator
-	if administrator == "" {
-		administrator = "alice"
+	administrator, err := fixtureAdministrator(options, listed.GetPeople())
+	if err != nil {
+		return err
 	}
+	c.home = homeOrganization(administrator, listed.GetPeople())
 	for _, target := range options.Install {
 		if err := c.install(ctx, administrator, target); err != nil {
 			return fmt.Errorf("install %s as %s: %w", target, administrator, err)
 		}
 	}
 	return c.seat(ctx, options, administrator)
+}
+
+// fixtureAdministrator is who installs and withdraws: the one the options
+// name, or the one administrator of the composition's own organisation, the
+// one the fixture lists first. A fixture with a second organisation (the
+// outsider's) still names one administrator for setup.
+func fixtureAdministrator(options Options, people []*sessionv1.FixturePerson) (string, error) {
+	if options.Administrator != "" || (len(options.Install) == 0 && len(options.Seated) == 0) {
+		return options.Administrator, nil
+	}
+	home := homeOrganization("", people)
+	var admins []string
+	for _, person := range people {
+		if person.GetOrganizationId() == home && slices.Contains(person.GetRoles(), "admin") {
+			admins = append(admins, person.GetPersonId())
+		}
+	}
+	if len(admins) != 1 {
+		return "", fmt.Errorf("fixture lists %d administrators of its first organization %q; specify Options.Administrator", len(admins), home)
+	}
+	return admins[0], nil
+}
+
+// homeOrganization is the composition's own organisation: administrator's,
+// when the fixture lists them, or the one of the first person it lists.
+func homeOrganization(administrator string, people []*sessionv1.FixturePerson) string {
+	for _, person := range people {
+		if person.GetPersonId() == administrator {
+			return person.GetOrganizationId()
+		}
+	}
+	if len(people) == 0 {
+		return ""
+	}
+	return people[0].GetOrganizationId()
 }
 
 // seat keeps the fixture's people on options.Seated alone, when it names any
@@ -333,11 +433,14 @@ func (c *Composition) seatOnly(ctx context.Context, s *seating) ([]string, error
 	return withdrawn, nil
 }
 
-// address is the address the run delivered to the anchor for a dependency's
-// endpoint; the anchor declares the dependency, so the run resolves it.
-func (c *Composition) address(module, service, endpoint string) (string, error) {
+// Address is the address the run delivered to the anchor for one endpoint
+// of a composed service, host and port: where a scenario sends what the
+// harness has no verb for (a held Work Context replayed at a hop, a module's
+// own endpoint). The anchor must depend on the service; nothing else is
+// resolved, and no address is ever guessed.
+func (c *Composition) Address(module, service, endpoint string) (string, error) {
 	prefix := "CODEFLY__ENDPOINT__" + key(module) + "__" + key(service) + "__" + key(endpoint) + "__"
-	for name, value := range c.deps.EnvironmentVariables() {
+	for name, value := range c.delivered() {
 		if strings.HasPrefix(name, prefix) && value != "" {
 			return strings.TrimPrefix(strings.TrimPrefix(value, "http://"), "https://"), nil
 		}
@@ -396,6 +499,61 @@ func (c *Composition) Install(t testing.TB, administrator, target string) {
 	if err := c.holdSeats(context.Background()); err != nil {
 		t.Fatalf("after installing %s: %v", target, err)
 	}
+}
+
+// Leave takes person out of team, as administrator: the organisation's
+// administrator, signed in for the call. From the host's next decision the
+// person holds nothing through the team, and what they were issued through
+// it is refused. The test's cleanup puts them back, so a scenario leaves the
+// composition's teams as it found them.
+//
+// It is the session interface's RemoveFixtureTeamMember, which a host run on
+// its fixture serves (the local authority). A host that changes membership
+// only through its own product surface answers unimplemented, and the
+// scenario fails saying so rather than passing on a member who never left.
+func (c *Composition) Leave(t testing.TB, administrator, team, person string) {
+	t.Helper()
+	if err := c.member(administrator, team, person, false); err != nil {
+		t.Fatalf("take %s out of %s as %s: %v", person, team, administrator, err)
+	}
+	t.Cleanup(func() {
+		if err := c.member(administrator, team, person, true); err != nil {
+			t.Errorf("put %s back in %s as %s: %v", person, team, administrator, err)
+		}
+	})
+}
+
+// Join puts person in team, as administrator (AddFixtureTeamMember, under
+// Leave's conditions): from the host's next decision they hold what the team
+// is granted. The test's cleanup takes them out again.
+func (c *Composition) Join(t testing.TB, administrator, team, person string) {
+	t.Helper()
+	if err := c.member(administrator, team, person, true); err != nil {
+		t.Fatalf("put %s in %s as %s: %v", person, team, administrator, err)
+	}
+	t.Cleanup(func() {
+		if err := c.member(administrator, team, person, false); err != nil {
+			t.Errorf("take %s out of %s again as %s: %v", person, team, administrator, err)
+		}
+	})
+}
+
+// member changes one membership on the host, as administrator.
+func (c *Composition) member(administrator, team, person string, join bool) error {
+	ctx, _, err := c.administer(context.Background(), administrator)
+	if err != nil {
+		return err
+	}
+	sessions := sessionv1.NewSessionServiceClient(c.conn)
+	if join {
+		_, err = sessions.AddFixtureTeamMember(ctx, &sessionv1.AddFixtureTeamMemberRequest{TeamId: team, PersonId: person})
+	} else {
+		_, err = sessions.RemoveFixtureTeamMember(ctx, &sessionv1.RemoveFixtureTeamMemberRequest{TeamId: team, PersonId: person})
+	}
+	if status.Code(err) == codes.Unimplemented {
+		return fmt.Errorf("the host does not serve the session interface's fixture membership calls, so this composition cannot change a team's members: %w", err)
+	}
+	return err
 }
 
 // Grant grants role on target's installation to person, as administrator. On

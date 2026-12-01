@@ -67,7 +67,7 @@ import (
 	solutionhost "github.com/codefly-dev/authority/libraries/solutionhost/go"
 	"github.com/codefly-dev/core/configurations"
 	modulecontract "github.com/codefly-dev/core/contracts/module"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/workcontext"
 	"github.com/google/uuid"
 )
@@ -327,6 +327,15 @@ func Coverage(m domain.Module, declared map[string]Policy, rows []Row) []string 
 		}
 	}
 	for _, role := range slices.Sorted(maps.Keys(used)) {
+		for _, audience := range slices.Sorted(maps.Keys(m.AudienceRoles[role])) {
+			for _, permission := range permissions(m.AudienceRoles[role][audience]) {
+				if !slices.ContainsFunc(slices.Sorted(maps.Keys(m.Bindings)), func(id string) bool {
+					return m.Bindings[id].Audience == audience && used[role]["ask "+id+" "+permission]
+				}) {
+					out = append(out, fmt.Sprintf("role %s grants unused %s at %s", role, permission, audience))
+				}
+			}
+		}
 		for _, p := range permissions(append(slices.Clone(m.Roles[role]), m.OwnedRoles[role]...)) {
 			if !slices.ContainsFunc(grantedWays(m, role, p), func(way string) bool { return used[role][way+" "+p] }) {
 				out = append(out, fmt.Sprintf("role %s grants %s, which no row its holder is allowed uses the way it is granted: least privilege grants nothing unused", role, p))
@@ -596,17 +605,17 @@ func (h *harness) carries(issued authority.Issued, row Row) (Verdict, error) {
 }
 
 // Scopes reads permissions "<kind>:<action>" as scopes, one per kind.
-func Scopes(permissions []string) []*basev0.WorkScopeV1 {
-	var out []*basev0.WorkScopeV1
+func Scopes(permissions []string) []*basev1.WorkScopeV1 {
+	var out []*basev1.WorkScopeV1
 	for _, p := range permissions {
 		kind, action, _ := strings.Cut(p, ":")
-		out = append(out, &basev0.WorkScopeV1{ResourceKind: kind, Actions: []string{action}})
+		out = append(out, &basev1.WorkScopeV1{ResourceKind: kind, Actions: []string{action}})
 	}
 	return scope.Normalize(out)
 }
 
 // permissions spells scopes as "<kind>:<action>", sorted, each once.
-func permissions(scopes []*basev0.WorkScopeV1) []string {
+func permissions(scopes []*basev1.WorkScopeV1) []string {
 	var out []string
 	for _, sc := range scope.Normalize(scopes) {
 		for _, a := range sc.GetActions() {
