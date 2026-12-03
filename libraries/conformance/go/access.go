@@ -168,9 +168,8 @@ func (as *accessSuite) deliver(t *testing.T) {
 	f := as.f
 	documents, collections := []string{"admin", "read", "share", "write"}, []string{"admin", "read", "share"}
 	if _, err := as.c.deliver(as.ctx, as.delivery(), f.Store, "module", f.Generation, []string{f.Kind, f.CollectionKind}, map[string]any{
-		"installation_role": "solution",
-		"owner_aware":       true,
-		"scope_ceilings":    []any{scopeAsk(f.Kind, documents, nil), scopeAsk(f.CollectionKind, collections, nil)},
+		"owner_aware":    true,
+		"scope_ceilings": []any{scopeAsk(f.Kind, documents, nil), scopeAsk(f.CollectionKind, collections, nil)},
 	}, 0); err != nil {
 		t.Fatalf("deliver %s: %v", f.Store, err)
 	}
@@ -193,8 +192,9 @@ func (as *accessSuite) deliverSolution(t *testing.T, s SolutionUnderTest, genera
 		bindings = append(bindings, solutionhost.AuthorityBinding{ID: "reader", Audience: f.Store, Operations: map[string][]string{"invoke": {f.Kind + ":read"}}})
 	}
 	if _, err := as.c.deliver(as.ctx, as.delivery(), s.Solution, "solution", generation, []string{own}, map[string]any{
-		"owner_aware":    true,
-		"scope_ceilings": []any{scopeAsk(own, []string{"read", "write"}, nil)},
+		"installation_role": "solution",
+		"owner_aware":       true,
+		"scope_ceilings":    []any{scopeAsk(own, []string{"read", "write"}, nil)},
 		"roles": []any{
 			map[string]any{"name": "solution", "scopes": []any{scopeAsk(f.Kind, []string{"read"}, nil)}},
 			map[string]any{"name": "admin", "scopes": []any{scopeAsk(own, []string{"read", "write"}, nil), scopeAsk(f.Kind, documents, nil), scopeAsk(f.CollectionKind, collections, nil)}},
