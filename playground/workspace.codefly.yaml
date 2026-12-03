@@ -33,7 +33,15 @@ modules:
     - name: org-directory
       source: obin-ai/module-directory
       module: modules/org-directory
-      version: bf5fea5d007a2db6c3913fb04f55ca169cf68329
+      version: 45ffc9e40a0b8166066adea5442efbbba354c2be
+# Every store of this run shares its one PostgreSQL server, and each version of
+# the postgres agent keeps its own record of that server, so the CLI refuses a
+# mix. The authority's, the console's and the directory's stores pin 0.0.160;
+# documents and records stay at the commits the directory's page bundles their
+# clients from, whose stores pin older releases. One version for the run, until
+# the directory bundles clients built at commits whose stores pin 0.0.160.
+agent-overrides:
+    codefly.dev/postgres: 0.0.160
 environments:
     - name: local
       description: The local authority on a laptop, the authority of its own run
