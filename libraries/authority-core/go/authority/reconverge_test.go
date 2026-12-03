@@ -118,7 +118,7 @@ func TestARedeliveryAskingNothingNewReconvergesAnActiveInstallation(t *testing.T
 	}
 	// A fresh approval of the offer the consent already stands on is not an
 	// upgrade: the installation is already installed, and its grants stay.
-	_, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "alex", h.approval(acme, "a"), nil)
+	_, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "", "alex", h.approval(acme, "a"), nil)
 	if !errors.Is(err, domain.ErrAlreadyInstalled) {
 		t.Fatalf("want already installed, got %v", err)
 	}
@@ -194,13 +194,13 @@ func TestARedeliveryAskingMoreOffersAnUpgradeThatKeepsGrants(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "remi", approval, step); !errors.Is(err, failing) {
+	if _, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "", "remi", approval, step); !errors.Is(err, failing) {
 		t.Fatalf("a failed step: %v", err)
 	}
 	if again := h.stored(acme, "a"); again.Consent != held.Consent || again.Revision != held.Revision {
 		t.Fatalf("a failed step moved the consent: %+v", again)
 	}
-	upgraded, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "remi", approval, step)
+	upgraded, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "", "remi", approval, step)
 	if err != nil || steps != 2 || upgraded.Status != domain.Active || upgraded.Consent.Generation != 2 || upgraded.Revision != held.Revision+1 || upgraded.PrincipalID != held.PrincipalID {
 		t.Fatalf("upgrade: %+v %v, steps %d", upgraded, err, steps)
 	}
@@ -226,11 +226,11 @@ func TestARedeliveryAskingMoreOffersAnUpgradeThatKeepsGrants(t *testing.T) {
 	exactly(t, h.must(h.root("remi", "a")), "a.note", h.principal(acme, "a"), []string{"read", "write"})
 	// The same approval again is the unchanged retry, which runs no step;
 	// another fresh one is already installed.
-	again, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "remi", approval, step)
+	again, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "", "remi", approval, step)
 	if err != nil || again.Revision != upgraded.Revision || steps != 2 {
 		t.Fatalf("retry: %+v %v, steps %d", again, err, steps)
 	}
-	_, err = svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "alex", h.approval(acme, "a"), nil)
+	_, err = svc.Install(h.ctx, h.admin(acme), acme, "a", "", "alex", h.approval(acme, "a"), nil)
 	if !errors.Is(err, domain.ErrAlreadyInstalled) {
 		t.Fatalf("want already installed, got %v", err)
 	}
@@ -265,7 +265,7 @@ func TestAnInstallationBehindTheDeliveryStaysBehindUntilUpgraded(t *testing.T) {
 	if e, ok := lastEvent(*events, domain.InstallationUpgradeAvailable); !ok || !strings.Contains(e.Detail["widened"], "approved generation 1 is behind") {
 		t.Fatalf("the lag is not named: %+v %v", e, ok)
 	}
-	if up, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "alex", h.approval(acme, "a"), nil); err != nil || up.Consent.Generation != 3 {
+	if up, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "", "alex", h.approval(acme, "a"), nil); err != nil || up.Consent.Generation != 3 {
 		t.Fatalf("upgrade: %+v %v", up, err)
 	}
 }
@@ -303,7 +303,7 @@ func TestAConsentOfUnknownGenerationOffersOneUpgrade(t *testing.T) {
 		t.Fatalf("the unknown generation is not named: %+v %v", e, ok)
 	}
 	exactly(t, h.must(h.root("maya", "a")), "a.note", h.principal(acme, "a"), []string{"read"})
-	if up, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "alex", h.approval(acme, "a"), nil); err != nil || up.Consent.Generation != 2 || decide.UpgradeAvailable(up, same) {
+	if up, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "", "alex", h.approval(acme, "a"), nil); err != nil || up.Consent.Generation != 2 || decide.UpgradeAvailable(up, same) {
 		t.Fatalf("upgrade: %+v %v", up, err)
 	}
 	if grants := h.roleGrants("a"); len(grants) != 1 {
@@ -372,7 +372,7 @@ func TestARedeliveryAddingAnAudienceGrantOffersAnUpgrade(t *testing.T) {
 	d := func(generation uint64) domain.Module {
 		m := solution("d", true)
 		m.Generation = generation
-		m.Roles = map[string][]*basev1.WorkScopeV1{domain.AdminRole: {sc("d.note", "read", "write")}, domain.UserRole: {sc("d.note", "read")}}
+		m.Roles = map[string][]*basev1.WorkScopeV1{domain.SolutionRole: nil, domain.AdminRole: {sc("d.note", "read", "write")}, domain.UserRole: {sc("d.note", "read")}}
 		return m
 	}
 	for _, legacy := range []bool{false, true} {
@@ -432,7 +432,7 @@ func TestARedeliveryAddingAnAudienceGrantOffersAnUpgrade(t *testing.T) {
 			if got, err := h.addressed("maya", "d", "store"); err == nil {
 				t.Fatalf("the audience grant is held before the upgrade is approved: %s", scopeText(effective(got)))
 			}
-			if up, err := svc.Install(h.ctx, h.admin(acme), acme, "d", "admin", "alex", h.approval(acme, "d"), nil); err != nil || up.Consent.Generation != 2 {
+			if up, err := svc.Install(h.ctx, h.admin(acme), acme, "d", "", "alex", h.approval(acme, "d"), nil); err != nil || up.Consent.Generation != 2 {
 				t.Fatalf("upgrade: %+v %v", up, err)
 			}
 			exactly(t, h.must(h.addressed("maya", "d", "store")), kind, h.principal(acme, "d"), []string{"read"})

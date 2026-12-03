@@ -72,7 +72,7 @@ func TestATombstonedPrincipalIsNeverClaimed(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := h.admin(globex)
-	_, err = svc.Install(h.ctx, admin, globex, "b", "admin", admin.ID, h.approval(globex, "b"), nil)
+	_, err = svc.Install(h.ctx, admin, globex, "b", "", admin.ID, h.approval(globex, "b"), nil)
 	code(t, err, domain.Denied)
 }
 

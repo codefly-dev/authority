@@ -108,13 +108,14 @@ func TestARoleIncludingABundleThatIncludesAnotherModulesHolds(t *testing.T) {
 	c := `schema: codefly/module-contract/v1
 principal: notebook
 owner_aware: true
-installation_role: none
+installation_role: solution
 namespaces: []
 queues: []
 scope_ceilings:
     - resource_kind: notebook.note
       actions: [read]
 roles:
+    - name: solution
     - name: admin
       includes:
           - {module: robin, bundle: run}

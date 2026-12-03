@@ -18,13 +18,14 @@ import (
 const contract = `schema: codefly/module-contract/v1
 principal: notebook
 owner_aware: true
-installation_role: none
+installation_role: solution
 namespaces: []
 queues: []
 scope_ceilings:
     - resource_kind: notebook.note
       actions: [read, write]
 roles:
+    - name: solution
     - name: admin
       scopes:
           - resource_kind: notebook.note
@@ -104,8 +105,7 @@ func TestAPlanTheAuthorityFollowsHolds(t *testing.T) {
 // A solution with no autonomous operations keeps both human roles; declaring
 // its machine role lets no person or team hold it and issues no standing token.
 func TestAPlanExercisesAnInstallationOnlyRole(t *testing.T) {
-	c := strings.Replace(contract, "installation_role: none", "installation_role: solution", 1)
-	c = strings.Replace(c, "roles:\n", "roles:\n    - name: solution\n", 1)
+	c := contract
 	roleplan.Assert(t, roleplan.Plan{Product: product(t, c), Rows: rows()})
 }
 
@@ -237,6 +237,8 @@ func TestARefusalThatIsNoDenialIsNoStage(t *testing.T) {
 // administrator's consent.
 func page(t *testing.T, c string) roleplan.Product {
 	t.Helper()
+	c = strings.Replace(c, "installation_role: solution", "installation_role: none", 1)
+	c = strings.Replace(c, "    - name: solution\n", "", 1)
 	p := product(t, c)
 	p.Kind = domain.KindModule
 	return p

@@ -30,7 +30,9 @@ func (h *harness) grantAs(caller, role, person string) error {
 func withRoles(name string, generation uint64, source string, roles map[string][]*basev1.WorkScopeV1) domain.Module {
 	m := solution(name, true)
 	m.Generation, m.Source, m.Roles = generation, source, roles
-	m.InstallationRole = domain.NoInstallationRole
+	if roles != nil {
+		m.Roles[domain.SolutionRole] = nil
+	}
 	return m
 }
 
@@ -46,11 +48,27 @@ func (h *harness) oldNames() domain.Module {
 		"installer": {own, sc(kind, "admin", "create", "read", "write")}, "editor": {own, sc(kind, "read", "write")},
 		"viewer": {read, sc(kind, "read")}, "steward": {own},
 	})
+	delete(m.Roles, domain.SolutionRole)
+	m.InstallationRole = domain.NoInstallationRole
 	if err := h.store.Write(h.ctx, func(tx authority.Tx) error { return tx.PutModule(m) }); err != nil {
 		h.t.Fatal(err)
 	}
-	inst := h.installAs(acme, "old", "")
+	inst := h.inst(acme, "old")
+	inst.AgentRole = domain.NoInstallationRole
+	inst.Target = "old"
+	inst.Organization = acme
+	inst.Status = domain.Active
+	inst.Revision = 1
+	inst.InstalledBy = "alex"
+	a := h.approval(acme, "old")
+	inst.Consent = domain.ConsentReceipt{OperationID: a.OperationID, Generation: a.Generation, Digest: a.Digest, ReachDigest: a.ReachDigest, Revision: inst.Revision}
 	if err := h.store.Write(h.ctx, func(tx authority.Tx) error {
+		if err := tx.PutApprovedModule(m); err != nil {
+			return err
+		}
+		if err := tx.PutInstallation(inst); err != nil {
+			return err
+		}
 		for _, g := range []domain.RoleGrant{
 			{InstallationID: inst.ID, Role: "installer", PersonID: "remi"}, {InstallationID: inst.ID, Role: "editor", PersonID: "ines"},
 			{InstallationID: inst.ID, Role: "viewer", PersonID: "maya"}, {InstallationID: inst.ID, Role: "steward", TeamID: "team"},
@@ -248,7 +266,8 @@ func TestAGenerationHeldUnderOldRoleNamesIsRefusedByNameWhenReadAgain(t *testing
 		}
 		next := c.held
 		next.Generation, next.Source = 2, "new-2"
-		next.Roles = map[string][]*basev1.WorkScopeV1{domain.AdminRole: {own}, domain.UserRole: {own}}
+		next.InstallationRole = domain.SolutionRole
+		next.Roles = map[string][]*basev1.WorkScopeV1{domain.SolutionRole: nil, domain.AdminRole: {own}, domain.UserRole: {own}}
 		if name == "a third name beside the two" {
 			next.ResourceKinds = []*basev1.WorkScopeV1{own}
 		}

@@ -198,9 +198,10 @@ func OrgDirectory(generation uint64) state.Manifest {
 
 // Wiki is a solution.
 func Wiki(generation uint64) state.Manifest {
-	return state.Manifest{Name: "wiki", Principal: "wiki", Kind: "solution", Generation: generation, OwnerAware: true,
+	return state.Manifest{Name: "wiki", Principal: "wiki", Kind: "solution", InstallationRole: "solution", Generation: generation, OwnerAware: true,
 		ResourceKinds: []*basev1.WorkScopeV1{Scope("wiki.page", "read", "write", "publish")},
 		Roles: map[string][]*basev1.WorkScopeV1{
+			"solution":      nil,
 			state.AdminRole: {Scope("wiki.page", "read", "write", "publish")},
 			state.UserRole:  {Scope("wiki.page", "read")},
 		}}
@@ -295,9 +296,10 @@ func (k *Kit) CarrierAuthority(ctx context.Context, credential, module string) e
 
 // Proposals is a second solution, composed by tests that install one.
 func Proposals(generation uint64) state.Manifest {
-	return state.Manifest{Name: "proposals", Principal: "proposals", Kind: "solution", Generation: generation, OwnerAware: true,
+	return state.Manifest{Name: "proposals", Principal: "proposals", Kind: "solution", InstallationRole: "solution", Generation: generation, OwnerAware: true,
 		ResourceKinds: []*basev1.WorkScopeV1{Scope("proposals.item", "read", "write")},
 		Roles: map[string][]*basev1.WorkScopeV1{
+			"solution":      nil,
 			state.AdminRole: {Scope("proposals.item", "read", "write")},
 			state.UserRole:  {Scope("proposals.item", "read")},
 		}}

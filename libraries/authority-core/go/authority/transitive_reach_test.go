@@ -57,17 +57,17 @@ func reachSolutions() (wiki, builder domain.Module) {
 	chat := []*basev1.WorkScopeV1{sc("agent.intents", "read", "run"), sc("agent.tasks", "execute")}
 	chatThrough := []*basev1.WorkScopeV1{sc("model.profiles", "read", "invoke"), sc("docs.doc", "read")}
 	wiki = domain.Module{Name: "wiki", Principal: "wiki", Kind: domain.KindSolution, Generation: 1, OwnerAware: true, Page: true,
-		InstallationRole: domain.NoInstallationRole, ResourceKinds: []*basev1.WorkScopeV1{sc("wiki.page", "read")},
+		InstallationRole: domain.SolutionRole, ResourceKinds: []*basev1.WorkScopeV1{sc("wiki.page", "read")},
 		Bindings: map[string]domain.Binding{"agent": {ID: "agent", Audience: "agent", InvokeScopes: []*basev1.WorkScopeV1{sc("agent.intents", "read", "run"), sc("agent.tasks", "execute")}}},
-		Roles:    map[string][]*basev1.WorkScopeV1{domain.AdminRole: {sc("wiki.page", "read")}, "user": append([]*basev1.WorkScopeV1{sc("wiki.page", "read")}, chat...)}}
+		Roles:    map[string][]*basev1.WorkScopeV1{domain.SolutionRole: nil, domain.AdminRole: {sc("wiki.page", "read")}, "user": append([]*basev1.WorkScopeV1{sc("wiki.page", "read")}, chat...)}}
 	through(&wiki, "user", "agent", chatThrough...)
 	admin := []*basev1.WorkScopeV1{sc("builder.assistant", "read", "write"), sc("agent.intents", "read", "configure", "activate", "run"), sc("agent.tasks", "execute")}
 	authorThrough := []*basev1.WorkScopeV1{sc("model.profiles", "read", "invoke"), sc("docs.doc", "read", "write")}
 	builder = domain.Module{Name: "builder", Principal: "builder", Kind: domain.KindSolution, Generation: 1, OwnerAware: true, Page: true,
-		InstallationRole: domain.NoInstallationRole, ResourceKinds: []*basev1.WorkScopeV1{sc("builder.assistant", "read", "write")},
+		InstallationRole: domain.SolutionRole, ResourceKinds: []*basev1.WorkScopeV1{sc("builder.assistant", "read", "write")},
 		Bindings: map[string]domain.Binding{"agent": {ID: "agent", Audience: "agent", InvokeScopes: []*basev1.WorkScopeV1{
 			sc("agent.intents", "read", "configure", "activate", "run"), sc("agent.tasks", "execute")}}},
-		Roles: map[string][]*basev1.WorkScopeV1{domain.AdminRole: slices.Clone(admin),
+		Roles: map[string][]*basev1.WorkScopeV1{domain.SolutionRole: nil, domain.AdminRole: slices.Clone(admin),
 			"user": append([]*basev1.WorkScopeV1{sc("builder.assistant", "read")}, chat...)}}
 	through(&builder, domain.AdminRole, "agent", authorThrough...)
 	through(&builder, "user", "agent", chatThrough...)

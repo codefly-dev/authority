@@ -52,7 +52,7 @@ func TestMissingCallerCannotSelectHostPower(t *testing.T) {
 	if !reflect.DeepEqual(h.inst(acme, "store"), before) {
 		t.Fatal("empty caller retired module")
 	}
-	_, err := h.svc.Install(h.ctx, authority.Person{}, globex, "b", "admin", h.admin(globex).ID, h.approval(globex, "b"), nil)
+	_, err := h.svc.Install(h.ctx, authority.Person{}, globex, "b", "", h.admin(globex).ID, h.approval(globex, "b"), nil)
 	code(t, err, domain.Denied)
 	if err := h.store.Read(h.ctx, func(tx authority.Tx) error {
 		_, err := tx.Installation(authority.StableInstallationID(globex, "b"))
@@ -67,7 +67,7 @@ func TestMissingCallerCannotSelectHostPower(t *testing.T) {
 	if err := h.svc.UninstallAsHost(h.ctx, acme, before.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.svc.InstallAsHost(h.ctx, globex, "b", "admin", h.admin(globex).ID, nil); err != nil {
+	if _, err := h.svc.InstallAsHost(h.ctx, globex, "b", "", h.admin(globex).ID, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -132,7 +132,7 @@ func TestLifecycleStoreFailuresAreReturnedWithoutMutation(t *testing.T) {
 			if !reflect.DeepEqual(h.inst(acme, "store"), before) {
 				t.Fatal("outage mutated installation")
 			}
-			_, err = svc.Install(h.ctx, h.admin(globex), globex, "b", "admin", h.admin(globex).ID, h.approval(globex, "b"), nil)
+			_, err = svc.Install(h.ctx, h.admin(globex), globex, "b", "", h.admin(globex).ID, h.approval(globex, "b"), nil)
 			if !errors.Is(err, outage) {
 				t.Fatalf("install hid outage: %v", err)
 			}

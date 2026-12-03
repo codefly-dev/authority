@@ -38,25 +38,25 @@ func TestInstallationConsentBindsReviewedStateAndOperation(t *testing.T) {
 	if steps != 0 {
 		t.Fatal("a refused approval ran the install step")
 	}
-	first, err := install(a, "admin")
+	first, err := install(a, domain.SolutionRole)
 	if err != nil {
 		t.Fatal(err)
 	}
-	retry, err := install(a, "admin")
+	retry, err := install(a, domain.SolutionRole)
 	if err != nil || !reflect.DeepEqual(first, retry) || steps != 1 {
 		t.Fatalf("unchanged retry: %+v, steps=%d, err=%v", retry, steps, err)
 	}
 	_, err = install(a, "user")
 	refused(t, err, "INSTALLATION_APPROVAL_OPERATION_CONFLICT")
-	_, err = h.svc.Install(h.ctx, admin, globex, "b", "admin", "", a, step)
+	_, err = h.svc.Install(h.ctx, admin, globex, "b", "", "", a, step)
 	refused(t, err, "INSTALLATION_APPROVAL_OPERATION_CONFLICT")
 	if err := h.svc.Uninstall(h.ctx, admin, globex, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = install(a, "admin")
+	_, err = install(a, domain.SolutionRole)
 	refused(t, err, "INSTALLATION_APPROVAL_REVISION_CHANGED")
 	fresh := h.approval(globex, "b")
-	again, err := install(fresh, "admin")
+	again, err := install(fresh, domain.SolutionRole)
 	if err != nil || again.PrincipalID != first.PrincipalID || again.Revision <= first.Revision {
 		t.Fatalf("fresh reinstall: %+v %v", again, err)
 	}
@@ -65,7 +65,7 @@ func TestInstallationConsentBindsReviewedStateAndOperation(t *testing.T) {
 	if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
 		t.Fatal(err)
 	}
-	_, err = install(fresh, "admin")
+	_, err = install(fresh, domain.SolutionRole)
 	refused(t, err, "INSTALLATION_APPROVAL_GENERATION_CHANGED")
 }
 
@@ -90,7 +90,7 @@ func TestInstallationConsentIsRecheckedAtAcknowledgement(t *testing.T) {
 					return nil
 				}
 			}
-			_, err := h.svc.Install(h.ctx, admin, globex, "b", "admin", admin.ID, a, step)
+			_, err := h.svc.Install(h.ctx, admin, globex, "b", "", admin.ID, a, step)
 			if err == nil {
 				t.Fatal("changed approval activated at acknowledgement")
 			}
@@ -121,18 +121,18 @@ func TestAFreshApprovalSupersedesAPendingAttemptAfterRedelivery(t *testing.T) {
 		_, err := h.svc.ApplyModule(ctx, m)
 		return err
 	}
-	if _, err := h.svc.Install(h.ctx, admin, globex, "b", "admin", admin.ID, stale, redeliver); err == nil {
+	if _, err := h.svc.Install(h.ctx, admin, globex, "b", "", admin.ID, stale, redeliver); err == nil {
 		t.Fatal("a redelivery during the step activated the stale approval")
 	}
 	ok := func(context.Context, domain.Installation) error { return nil }
-	_, err := h.svc.Install(h.ctx, admin, globex, "b", "admin", admin.ID, stale, ok)
+	_, err := h.svc.Install(h.ctx, admin, globex, "b", "", admin.ID, stale, ok)
 	refused(t, err, "INSTALLATION_APPROVAL_GENERATION_CHANGED")
 	fresh := h.approval(globex, "b")
-	inst, err := h.svc.Install(h.ctx, admin, globex, "b", "admin", admin.ID, fresh, ok)
+	inst, err := h.svc.Install(h.ctx, admin, globex, "b", "", admin.ID, fresh, ok)
 	if err != nil || inst.Status != domain.Active || inst.Consent.OperationID != fresh.OperationID {
 		t.Fatalf("fresh approval after redelivery: %+v %v", inst, err)
 	}
-	_, err = h.svc.Install(h.ctx, admin, globex, "b", "admin", admin.ID, stale, ok)
+	_, err = h.svc.Install(h.ctx, admin, globex, "b", "", admin.ID, stale, ok)
 	if err == nil {
 		t.Fatal("the superseded operation was accepted")
 	}

@@ -375,6 +375,8 @@ func grantedWays(m domain.Module, role, p string) []string {
 type harness struct {
 	ctx     context.Context
 	svc     *authority.Service
+	public  ed25519.PublicKey
+	now     time.Time
 	product domain.Module
 	inst    domain.Installation
 }
@@ -388,12 +390,12 @@ func compose(m domain.Module) (*harness, error) {
 	replay := workcontext.NewMemoryReplayStore()
 	replay.Now = func() time.Time { return now }
 	store := memstore.New()
-	svc, err := authority.New(store, authority.Config{Issuer: "https://authority.roleplan", KeyID: "k1", Signer: private,
+	svc, err := authority.New(store, authority.Config{Issuer: fixtureIssuer, KeyID: fixtureKeyID, Signer: private,
 		Keys: keys{public}, Replay: replay, Clock: func() time.Time { return now }})
 	if err != nil {
 		return nil, err
 	}
-	h := &harness{ctx: context.Background(), svc: svc, product: m}
+	h := &harness{ctx: context.Background(), svc: svc, product: m, public: public, now: now}
 	store.PutOrganization(domain.Organization{ID: organization, Name: organization})
 	store.PutTeam(organization, "operators")
 	store.PutPerson(domain.Person{ID: installer, Organization: organization, Roles: []string{"admin"}})
@@ -676,5 +678,5 @@ func person(id string) authority.Person {
 type keys struct{ public ed25519.PublicKey }
 
 func (k keys) PublicKeys(context.Context) (map[string]ed25519.PublicKey, error) {
-	return map[string]ed25519.PublicKey{"k1": k.public}, nil
+	return map[string]ed25519.PublicKey{fixtureKeyID: k.public}, nil
 }

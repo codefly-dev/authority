@@ -1,6 +1,7 @@
 package authority_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
@@ -100,6 +101,64 @@ func TestSolutionRoleIsHeldOnlyByItsInstallation(t *testing.T) {
 				t.Fatal("revoked installation issued another capability")
 			}
 
+		})
+	}
+}
+
+func TestLegacyInstallationsRequireReviewedMachineUpgrade(t *testing.T) {
+	for _, legacy := range []string{"", domain.AdminRole, domain.UserRole, domain.NoInstallationRole} {
+		t.Run("selector="+legacy, func(t *testing.T) {
+			h := newHarness(t)
+			old := h.stored(acme, "a")
+			issued := h.must(h.agent("a", "store"))
+			// A stored consent and its human grants predate the new admission rule.
+			m := solution("a", true)
+			delete(m.Roles, domain.SolutionRole)
+			m.InstallationRole = legacy
+			fresh := m
+			fresh.Generation++
+			if err := h.svc.Admit(h.ctx, fresh); err == nil || !strings.Contains(err.Error(), "must declare and select") {
+				t.Fatal("admitted legacy selector for a new solution")
+			}
+			if err := h.store.Write(h.ctx, func(tx authority.Tx) error {
+				if err := tx.PutModule(m); err != nil {
+					return err
+				}
+				return tx.PutApprovedModule(m)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			review := h.approval(acme, "a")
+			old.Consent.Generation, old.Consent.Digest = review.Generation, review.Digest
+			old.AgentRole = legacy
+			if err := h.store.Write(h.ctx, func(tx authority.Tx) error { return tx.PutInstallation(old) }); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.check(issued); err == nil {
+				t.Fatal("old standing machine token still verifies")
+			}
+			h.grant("a", domain.UserRole, "maya")
+			assertLegacy := func() {
+				t.Helper()
+				h.must(h.through("maya", "a", "store"))
+				if got, err := h.agent("a", "store"); err == nil || got.Token != "" {
+					t.Fatal("legacy installation issued authority")
+				}
+			}
+			assertLegacy()
+			next := solution("a", true)
+			next.Generation++
+			if _, err := h.svc.ApplyModule(h.ctx, next); err != nil {
+				t.Fatal(err)
+			}
+			assertLegacy()
+			admin := h.admin(acme)
+			current, err := h.svc.Install(h.ctx, admin, acme, "a", "", admin.ID, h.approval(acme, "a"), nil)
+			if err != nil || current.AgentRole != domain.SolutionRole || current.PrincipalID != old.PrincipalID {
+				t.Fatalf("migration: %+v %v", current, err)
+			}
+			h.must(h.agent("a", "store"))
+			h.must(h.through("maya", "a", "store"))
 		})
 	}
 }

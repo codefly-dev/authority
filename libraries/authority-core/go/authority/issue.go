@@ -466,7 +466,7 @@ func (s *Service) issueForWorkload(ctx context.Context, w Workload, r IssueReque
 		if err != nil || inst.Status != domain.Active {
 			return domain.NotNow("%s is not installed at %s", module.Name, org)
 		}
-		if module.Kind == domain.KindSolution && inst.AgentRole == domain.SolutionRole {
+		if module.Kind == domain.KindSolution {
 			// A dedicated headless binding carries organization-wide work such as
 			// release publication. Installation data and invoke/lookup bindings
 			// belong to the installation principal, even on a workload call.
@@ -574,8 +574,8 @@ func (s *Service) issueForInstallation(ctx context.Context, w Workload, installa
 		if inst.Status != domain.Active {
 			return domain.NotNow("installation %s is %s: %s is not installed", inst.ID, inst.Status, inst.Target)
 		}
-		if inst.AgentRole == domain.NoInstallationRole {
-			return domain.Refuse("installation %s declares no standing machine authority", inst.ID)
+		if inst.AgentRole != domain.SolutionRole {
+			return domain.Refuse("installation %s requires the reviewed solution role for standing machine authority", inst.ID)
 		}
 		if err = s.audienceOf(tx, &r, w.Module); err != nil {
 			return err
@@ -774,6 +774,9 @@ func (s *Service) issueChild(ctx context.Context, parent string, actor Workload,
 			inst, err := tx.InstallationByPrincipal(claims.GetOwnerPrincipalId())
 			if err != nil || inst.Status != domain.Active {
 				return domain.Refuse("the installation %s acts for is not installed", claims.GetOwnerPrincipalId())
+			}
+			if inst.AgentRole != domain.SolutionRole {
+				return domain.Refuse("installation %s requires the reviewed solution role for standing machine authority", inst.ID)
 			}
 			solution, err := tx.ModuleNamed(inst.Target)
 			if err != nil {

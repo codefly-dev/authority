@@ -48,13 +48,16 @@ func relayAt(generation uint64, toVault bool) domain.Module {
 // a declaration consented to before the vault serves write.
 func relayConsumer(page bool) domain.Module {
 	m := domain.Module{Name: "app", Principal: "app", Kind: domain.KindSolution, Generation: 1, OwnerAware: true, Page: true,
-		InstallationRole: domain.NoInstallationRole, ResourceKinds: []*basev1.WorkScopeV1{sc("app.note", "read")}}
+		InstallationRole: domain.SolutionRole, ResourceKinds: []*basev1.WorkScopeV1{sc("app.note", "read")}}
 	if page {
 		m = pageModule(1, true)
 	}
 	m.Bindings = map[string]domain.Binding{"relay": {ID: "relay", Audience: "relay", InvokeScopes: []*basev1.WorkScopeV1{sc("relay.turn", "run")}}}
 	own := m.ResourceKinds[0].GetResourceKind()
 	m.Roles = map[string][]*basev1.WorkScopeV1{domain.AdminRole: {sc(own, "read")}, "user": {sc(own, "read"), sc("relay.turn", "run")}}
+	if !page {
+		m.Roles[domain.SolutionRole] = nil
+	}
 	through(&m, "user", "relay", sc(vaultKind, "read", "write"))
 	return m
 }
@@ -254,7 +257,7 @@ func TestRolesHeldTogetherKeepAnAudienceGrantAtAModuleWhosePrincipalIsNotItsName
 	}
 	e := solution("e", true)
 	e.Bindings = map[string]domain.Binding{"relay": {ID: "relay", Audience: principal, InvokeScopes: turn}}
-	e.Roles = map[string][]*basev1.WorkScopeV1{domain.AdminRole: {sc("e.note", "read", "write")}, domain.UserRole: {sc("e.note", "read")}}
+	e.Roles = map[string][]*basev1.WorkScopeV1{domain.SolutionRole: nil, domain.AdminRole: {sc("e.note", "read", "write")}, domain.UserRole: {sc("e.note", "read")}}
 	e.AudienceRoles = map[string]map[string][]*basev1.WorkScopeV1{domain.AdminRole: {principal: turn}, domain.UserRole: {principal: turn}}
 	if _, err := h.svc.ApplyModule(h.ctx, e); err != nil {
 		t.Fatal(err)

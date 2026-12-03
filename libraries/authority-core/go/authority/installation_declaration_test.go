@@ -18,7 +18,15 @@ func declaration(t *testing.T, h *harness, selector string) domain.Module {
 	m := solution("b", true)
 	m.Generation++
 	m.InstallationRole = selector
-	if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
+	if selector != domain.SolutionRole {
+		delete(m.Roles, domain.SolutionRole)
+	}
+	if selector != domain.SolutionRole {
+		// Persisted declarations predate three-role admission.
+		if err := h.store.Write(h.ctx, func(tx authority.Tx) error { return tx.PutModule(m) }); err != nil {
+			t.Fatal(err)
+		}
+	} else if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
 		t.Fatal(err)
 	}
 	return m
@@ -30,13 +38,14 @@ func TestInstallationDeclarationSelection(t *testing.T) {
 		name, selector, requested, want string
 		refused                         bool
 	}{
-		{"legacy", "", "admin", "admin", false},
+		{"machine", "solution", "", "solution", false},
+		{"legacy", "", "admin", "", true},
 		{"legacy missing", "", "", "", true},
 		{"legacy caller none", "", "none", "", true},
-		{"named default", "user", "", "user", false},
-		{"named same", "user", "user", "user", false},
+		{"named default", "user", "", "", true},
+		{"named same", "user", "user", "", true},
 		{"named override", "user", "admin", "", true},
-		{"declared none", "none", "", "none", false},
+		{"declared none", "none", "", "", true},
 		{"none caller none", "none", "none", "", true},
 		{"none override", "none", "admin", "", true},
 	} {
@@ -66,6 +75,7 @@ func TestAnInstallationRoleNamingNoDeclaredRoleIsRefusedOnApply(t *testing.T) {
 	h := newHarness(t)
 	m := solution("b", true)
 	m.Generation++
+	delete(m.Roles, domain.SolutionRole)
 	m.InstallationRole = "missing"
 	if _, err := h.svc.ApplyModule(h.ctx, m); err == nil || !strings.Contains(err.Error(), "not one of its roles") {
 		t.Fatalf("applied a declaration naming no declared role: %v", err)
@@ -75,14 +85,19 @@ func TestAnInstallationRoleNamingNoDeclaredRoleIsRefusedOnApply(t *testing.T) {
 func TestNoStandingAuthorityStillHasFencedSetup(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	m := declaration(t, h, "none")
+	m := solution("b", true)
+	m.Generation++
+	m.Roles[domain.SolutionRole] = nil
+	if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
+		t.Fatal(err)
+	}
 	if _, exists := m.Roles["none"]; exists {
 		t.Fatal("fixture contains a synthetic role")
 	}
 	admin := h.admin(globex)
 	approval := h.approval(globex, "b")
 	inst, err := h.svc.Install(h.ctx, admin, globex, "b", "", admin.ID, approval, func(context.Context, domain.Installation) error { return awaitingStep })
-	if !errors.Is(err, awaitingStep) || inst.AgentRole != "none" || inst.Status != domain.Pending {
+	if !errors.Is(err, awaitingStep) || inst.AgentRole != domain.SolutionRole || inst.Status != domain.Pending {
 		t.Fatalf("pending: %+v %v", inst, err)
 	}
 	attempt := authority.InstallationStepAttempt{InstallationID: inst.ID, Organization: globex, Target: "b", TargetID: approval.TargetID, Revision: inst.Revision, Generation: approval.Generation, Consent: inst.Consent, Digest: approval.Digest}
@@ -207,7 +222,7 @@ func TestInstallationDeclarationLegacyDigestBytes(t *testing.T) {
 func TestNamedInstallationDeclarationRetryPreservesOriginalRequest(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	declaration(t, h, "user")
+	declaration(t, h, domain.SolutionRole)
 	admin := h.admin(globex)
 	approval := h.approval(globex, "b")
 	step := func(context.Context, domain.Installation) error { return awaitingStep }
@@ -217,10 +232,10 @@ func TestNamedInstallationDeclarationRetryPreservesOriginalRequest(t *testing.T)
 	}
 	// Equal effective authority does not make two different requests the same
 	// reviewed operation. Retain the original empty request on retries.
-	_, err = h.svc.Install(h.ctx, admin, globex, "b", "user", admin.ID, approval, step)
+	_, err = h.svc.Install(h.ctx, admin, globex, "b", domain.SolutionRole, admin.ID, approval, step)
 	refused(t, err, "INSTALLATION_APPROVAL_OPERATION_CONFLICT")
 	again, err := h.svc.Install(h.ctx, admin, globex, "b", "", admin.ID, approval, step)
-	if !errors.Is(err, awaitingStep) || again.Consent != first.Consent || again.AgentRole != "user" {
+	if !errors.Is(err, awaitingStep) || again.Consent != first.Consent || again.AgentRole != domain.SolutionRole {
 		t.Fatalf("retry: %+v %v", again, err)
 	}
 }
@@ -230,7 +245,6 @@ func TestInstallationDeclarationStoreSnapshotsDoNotAlias(t *testing.T) {
 	h := newHarness(t)
 	m := solution("b", true)
 	m.Generation++
-	m.InstallationRole = "none"
 	m.EdgeDependencies = []domain.EdgeDependency{{Module: "store", Presence: "required"}}
 	if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
 		t.Fatal(err)

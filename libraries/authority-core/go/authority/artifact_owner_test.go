@@ -25,10 +25,10 @@ func TestAnOwnersArtifactIsInItsOwnersNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	builder := domain.Module{Name: "builder", Principal: "builder", Kind: domain.KindSolution, Generation: 1, OwnerAware: true, Page: true,
-		InstallationRole: domain.NoInstallationRole,
+		InstallationRole: domain.SolutionRole,
 		ResourceKinds:    []*basev1.WorkScopeV1{sc("builder.note", "read", "write")},
 		Bindings:         map[string]domain.Binding{"agent": {ID: "agent", Audience: "agent", InvokeScopes: []*basev1.WorkScopeV1{sc("agent.intents", "read", "activate", "run")}}},
-		Roles: map[string][]*basev1.WorkScopeV1{
+		Roles: map[string][]*basev1.WorkScopeV1{domain.SolutionRole: nil,
 			domain.AdminRole: {sc("builder.note", "read", "write"), sc("agent.intents", "read", "activate", "run")},
 			"user":           {sc("builder.note", "read"), sc("agent.intents", "read", "run")},
 		}}
@@ -95,9 +95,9 @@ func TestTheParentAuthorsInItsOwnersNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	builder := domain.Module{Name: "builder", Principal: "builder", Kind: domain.KindSolution, Generation: 1, OwnerAware: true, Page: true,
-		InstallationRole: domain.NoInstallationRole, ResourceKinds: []*basev1.WorkScopeV1{sc("builder.note", "read")},
+		InstallationRole: domain.SolutionRole, ResourceKinds: []*basev1.WorkScopeV1{sc("builder.note", "read")},
 		Bindings: map[string]domain.Binding{"agent": {ID: "agent", Audience: "agent", InvokeScopes: []*basev1.WorkScopeV1{sc("agent.intents", "read", "run"), sc("agent.profiles", "read")}}},
-		Roles:    map[string][]*basev1.WorkScopeV1{domain.AdminRole: {sc("builder.note", "read")}, "user": {sc("builder.note", "read"), sc("agent.intents", "read", "run"), sc("agent.profiles", "read")}}}
+		Roles:    map[string][]*basev1.WorkScopeV1{domain.SolutionRole: nil, domain.AdminRole: {sc("builder.note", "read")}, "user": {sc("builder.note", "read"), sc("agent.intents", "read", "run"), sc("agent.profiles", "read")}}}
 	if _, err := h.svc.ApplyModule(h.ctx, builder); err != nil {
 		t.Fatal(err)
 	}

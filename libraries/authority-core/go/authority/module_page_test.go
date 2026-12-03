@@ -383,7 +383,8 @@ func TestACompositionInstallationGovernsNoSourceAfterItsTargetBecomesASolution(t
 	}
 	solution := pageModule(2, true)
 	solution.Kind, solution.OwnerAware = domain.KindSolution, true
-	solution.InstallationRole = ""
+	solution.InstallationRole = domain.SolutionRole
+	solution.Roles[domain.SolutionRole] = nil
 	solution.SourceGovernance = []*basev1.WorkScopeV1{sc("pages.note", "write")}
 	if _, err := h.svc.ApplyModule(h.ctx, solution); err != nil {
 		t.Fatalf("the kind change is refused (which would close this path too; update the test): %v", err)
@@ -396,7 +397,7 @@ func TestACompositionInstallationGovernsNoSourceAfterItsTargetBecomesASolution(t
 		t.Fatalf("a composition installation governs by %v, which no administrator approved", m.SourceGovernance)
 	}
 	// An administrator's review of the promoted installation approves it.
-	if _, err := h.svc.Install(h.ctx, h.admin(acme), acme, "pages", "user", "remi", h.approval(acme, "pages"), nil); err != nil {
+	if _, err := h.svc.Install(h.ctx, h.admin(acme), acme, "pages", "", "remi", h.approval(acme, "pages"), nil); err != nil {
 		t.Fatal(err)
 	}
 	reviewed := h.pagesAt(acme)

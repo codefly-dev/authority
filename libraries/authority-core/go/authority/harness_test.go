@@ -58,7 +58,7 @@ func owned(k, owner string, actions []string, ids ...string) *basev1.WorkScopeV1
 
 func solution(name string, ownerAware bool) domain.Module {
 	own := name + ".note"
-	return domain.Module{Name: name, Principal: name, Kind: domain.KindSolution, Generation: 1, OwnerAware: ownerAware,
+	return domain.Module{Name: name, Principal: name, Kind: domain.KindSolution, Generation: 1, OwnerAware: ownerAware, InstallationRole: domain.SolutionRole,
 		ResourceKinds: []*basev1.WorkScopeV1{sc(own, "read", "write")},
 		Bindings: map[string]domain.Binding{
 			"store":  {ID: "store", Audience: "store", InvokeScopes: []*basev1.WorkScopeV1{sc(kind, "admin", "create", "read", "write")}},
@@ -68,8 +68,9 @@ func solution(name string, ownerAware bool) domain.Module {
 		// action, which the store binding offers: what no role names is
 		// beyond every person and the installation's agent.
 		Roles: map[string][]*basev1.WorkScopeV1{
-			domain.AdminRole: {sc(own, "read", "write"), sc(kind, "create", "read", "write")},
-			domain.UserRole:  {sc(own, "read"), sc(kind, "read"), sc(legacyKind, "read")},
+			domain.SolutionRole: {sc(own, "read", "write"), sc(kind, "create", "read", "write")},
+			domain.AdminRole:    {sc(own, "read", "write"), sc(kind, "create", "read", "write")},
+			domain.UserRole:     {sc(own, "read"), sc(kind, "read"), sc(legacyKind, "read")},
 		}}
 }
 
@@ -161,7 +162,7 @@ func (h *harness) admin(org string) authority.Person {
 }
 
 func (h *harness) install(org, target string) domain.Installation {
-	return h.installAs(org, target, "admin")
+	return h.installAs(org, target, "")
 }
 
 // installAs installs target at org through the administrator's review, with
