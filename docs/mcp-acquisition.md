@@ -9,6 +9,32 @@
 > `oauthwire` and the core's client arm (`RegisterClient`, `ClientScopes`,
 > `DelegateToClient`, `IssueForClientDelegation`) have no caller.
 
+## Proposed library cleanup, 3 December 2026
+
+Retire `libraries/authority-core/go/oauthwire` and the four exported client
+methods named above in a separately versioned authority-core change. The
+decision requested is whether to retire these Go APIs. The host's external
+sign-in and the module delegation interface both have active consumers.
+
+A source search on the current main branches of authority, the SaaS host,
+the solution runtime and template, platform, Robin, runtime, model gateway
+and record store found the definitions and authority's own tests. GitHub
+code search across `codefly-dev` and `obin-ai` found no outside import of
+`oauthwire` and no call to these methods on the authority service. The
+`RegisterClient` matches in generated gRPC registration code are a
+different API. Search covers accessible, indexed source. An unindexed or
+external consumer may still use these exported symbols.
+
+There **is** a downstream dependency on the storage types. Accounts'
+[Postgres adapter](https://github.com/codefly-dev/module-platform-host/blob/e61cf9a48c94849524c4e138b8739587e453ee9e/module/services/accounts/code/pkg/infra/postgres_authority_clients.go)
+implements `Tx.Client` and `Tx.PutClient` using `domain.Client`. Scope
+the first removal to the unused public surface. Before changing storage
+types, coordinate a compatible pin and adapter update with Accounts and
+account for existing rows. Preserve ordinary module delegations, expiry,
+revocation, and the host's independent OAuth registry, consent, redemption
+and refresh paths. Verify the authority suite and Accounts conformance
+against the candidate revision before publishing it.
+
 Tracking: [authority #52](https://github.com/codefly-dev/authority/issues/52).
 Acquisition is **not enabled**: an ordinary MCP client still cannot complete the
 flow against the local edge. The `oauthwire` package prepares stateless protocol
