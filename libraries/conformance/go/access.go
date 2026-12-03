@@ -195,6 +195,7 @@ func (as *accessSuite) deliverSolution(t *testing.T, s SolutionUnderTest, genera
 		"owner_aware":    true,
 		"scope_ceilings": []any{scopeAsk(own, []string{"read", "write"}, nil)},
 		"roles": []any{
+			map[string]any{"name": "solution", "scopes": []any{scopeAsk(f.Kind, []string{"read"}, nil)}},
 			map[string]any{"name": "admin", "scopes": []any{scopeAsk(own, []string{"read", "write"}, nil), scopeAsk(f.Kind, documents, nil), scopeAsk(f.CollectionKind, collections, nil)}},
 			map[string]any{"name": "user", "scopes": []any{scopeAsk(own, []string{"read"}, nil), scopeAsk(f.Kind, user, nil)}},
 		},

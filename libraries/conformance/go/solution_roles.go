@@ -55,6 +55,7 @@ func (c *client) solutionRoleCases(t *testing.T, ctx context.Context, f Fixture)
 			doc := map[string]any{
 				"scope_ceilings": []any{own},
 				"roles": []any{
+					map[string]any{"name": "solution", "scopes": []any{reads}},
 					map[string]any{"name": "admin", "scopes": []any{own, consumed}},
 					map[string]any{"name": "user", "scopes": []any{reads, consumed}},
 				},

@@ -216,7 +216,7 @@ func (c *client) applyManifest(ctx context.Context, f Fixture, alias, kind strin
 			all = append(all, map[string]any{"resource_kind": k, "actions": []any{"read", "write"}})
 			reads = append(reads, map[string]any{"resource_kind": k, "actions": []any{"read"}})
 		}
-		roles = []any{map[string]any{"name": "admin", "scopes": all}, map[string]any{"name": "user", "scopes": reads}}
+		roles = []any{map[string]any{"name": "admin", "scopes": all}, map[string]any{"name": "user", "scopes": reads}, map[string]any{"name": "solution", "scopes": reads}}
 		ceilings = all
 	}
 	if roles == nil {
