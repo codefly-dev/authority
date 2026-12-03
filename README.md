@@ -1785,8 +1785,9 @@ installations keep their declared selector or the no-standing-authority marker.
 Hosts persist the original request separately from the effective machine role:
 retry the original empty role request, never the stored `none` marker. Consent
 intent, pending retry, revocation and final acknowledgement fences still apply.
-This does not implement active installation re-consent or migrate existing active
-installations to a new role selector.
+An administrator migrates an active legacy solution installation by reviewing
+the new delivery and approving its upgrade through Install. The installation
+keeps its principal and human grants across that upgrade.
 
 The new fields and reserved setup-method comments are exported through maintained
 Codefly generation into local bindings, contracts and Go/Python/TypeScript clients.
