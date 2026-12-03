@@ -71,7 +71,7 @@ func (c *client) installationReread(t *testing.T, ctx context.Context, f Fixture
 		install := func(t *testing.T) string {
 			t.Helper()
 			return str(c.must(t, adminCtx, "host.installation.v1.InstallationService", "Install", map[string]any{"organization_id": f.Organization, "target": rereadSolution,
-				"role": "admin", "owner_person_id": str(admin, "person_id"), "approval": c.reviewInstallation(t, adminCtx, f.Organization, rereadSolution)}), "id")
+				"owner_person_id": str(admin, "person_id"), "approval": c.reviewInstallation(t, adminCtx, f.Organization, rereadSolution)}), "id")
 		}
 		id := install(t)
 		c.must(t, adminCtx, "host.installation.v1.InstallationService", "GrantRole", map[string]any{"organization_id": f.Organization, "installation_id": id, "role": "user", "person_id": str(holder, "person_id")})

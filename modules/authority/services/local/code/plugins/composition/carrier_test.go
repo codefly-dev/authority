@@ -31,6 +31,15 @@ func carrier(t *testing.T, k *testkit.Kit, alias string, kind solutionhost.Kind,
 		Workloads: []solutionhost.Workload{{Service: "api", Container: "app"}},
 		Authority: &solutionhost.Authority{Principal: alias, ResourceKinds: kinds},
 	}
+	// Current solution deliveries sign the independent, empty machine role by
+	// default. Explicit selector fixtures exercise wire disagreement below.
+	if kind == solutionhost.KindSolution && authority != nil && len(authority.Roles) > 0 && authority.InstallationRole == "" {
+		authority.InstallationRole = "solution"
+		authority.Roles = append(authority.Roles, &compositionv1.RoleV1{Name: "solution"})
+	}
+	if authority != nil {
+		manifest.Authority.InstallationRole = authority.InstallationRole
+	}
 	for _, change := range configure {
 		change(manifest)
 	}
@@ -165,7 +174,7 @@ func TestRolesInTheDocumentAreHeldToTheRoleContract(t *testing.T) {
 	if _, err := p.ApplyManifest(context.Background(), carrier(t, k, "conformance-solution", solutionhost.KindSolution, 1, []string{"conformance.page"}, doc)); err != nil {
 		t.Fatal(err)
 	}
-	inst, err := k.State.InstallAsHost(context.Background(), "acme", "conformance-solution", "user", "alex")
+	inst, err := k.State.InstallAsHost(context.Background(), "acme", "conformance-solution", "", "alex")
 	if err != nil {
 		t.Fatal(err)
 	}

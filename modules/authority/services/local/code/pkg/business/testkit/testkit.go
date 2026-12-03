@@ -201,7 +201,7 @@ func Wiki(generation uint64) state.Manifest {
 	return state.Manifest{Name: "wiki", Principal: "wiki", Kind: "solution", InstallationRole: "solution", Generation: generation, OwnerAware: true,
 		ResourceKinds: []*basev1.WorkScopeV1{Scope("wiki.page", "read", "write", "publish")},
 		Roles: map[string][]*basev1.WorkScopeV1{
-			"solution":      nil,
+			"solution":      {Scope("wiki.page", "read")},
 			state.AdminRole: {Scope("wiki.page", "read", "write", "publish")},
 			state.UserRole:  {Scope("wiki.page", "read")},
 		}}

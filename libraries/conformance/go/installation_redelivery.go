@@ -61,7 +61,7 @@ func (c *client) installationSurvivesDelivery(t *testing.T, ctx context.Context,
 		install := func(t *testing.T) (protoreflect.Message, error) {
 			t.Helper()
 			return c.call(adminCtx, "host.installation.v1.InstallationService", "Install", map[string]any{"organization_id": f.Organization, "target": redeliveredSolution,
-				"role": "user", "owner_person_id": str(admin, "person_id"), "approval": c.reviewInstallation(t, adminCtx, f.Organization, redeliveredSolution)})
+				"owner_person_id": str(admin, "person_id"), "approval": c.reviewInstallation(t, adminCtx, f.Organization, redeliveredSolution)})
 		}
 		grants := func(t *testing.T, id string) int {
 			t.Helper()

@@ -8,6 +8,7 @@ package conformance
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"crypto/sha256"
@@ -282,6 +283,15 @@ func (c *client) deliverPage(ctx context.Context, f Fixture, page *solutionhost.
 	}
 	if document != nil && f.SignAuthority == nil {
 		return nil, fmt.Errorf("composition with an authority document requires its release signer")
+	}
+	// Every positive solution fixture includes an independent machine role.
+	// Fixtures that exercise machine permissions declare their scopes explicitly.
+	if kind == "solution" && document != nil && document["installation_role"] == nil {
+		if roles, ok := document["roles"].([]any); ok && len(roles) != 0 {
+			document = maps.Clone(document)
+			document["installation_role"] = "solution"
+			document["roles"] = append(slices.Clone(roles), map[string]any{"name": "solution"})
+		}
 	}
 	manifest := &solutionhost.ModuleManifest{
 		Schema: solutionhost.SchemaModuleManifestV1, Binding: alias, Alias: alias, Kind: solutionhost.Kind(kind), Generation: generation,

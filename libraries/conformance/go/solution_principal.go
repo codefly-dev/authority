@@ -732,10 +732,11 @@ func (sp *principalSuite) deliverAll(t *testing.T) {
 	for _, s := range []SolutionUnderTest{f.A, f.B, f.C} {
 		own := s.Solution + ".note"
 		doc := map[string]any{
-			"scope_ceilings": []any{scopeAsk(own, []string{"read", "write"}, nil)},
-			// Exactly the two roles: admin writes, user only reads. What a role
+			"scope_ceilings": []any{scopeAsk(own, []string{"read", "write"}, nil)}, "installation_role": "solution",
+			// The two human roles: admin writes, user only reads. What a role
 			// may do is its scopes: neither holds the store's "admin" action.
 			"roles": []any{
+				map[string]any{"name": "solution", "scopes": []any{scopeAsk(own, []string{"read", "write"}, nil), scopeAsk(f.Kind, []string{"create", "read", "write"}, nil)}},
 				map[string]any{"name": "admin", "scopes": []any{scopeAsk(own, []string{"read", "write"}, nil), scopeAsk(f.Kind, []string{"create", "read", "write"}, nil)}},
 				map[string]any{"name": "user", "scopes": []any{scopeAsk(own, []string{"read"}, nil), scopeAsk(f.Kind, []string{"read"}, nil), scopeAsk(f.LegacyKind, []string{"read"}, nil)}},
 			},
@@ -829,7 +830,7 @@ func (sp *principalSuite) admin(org string) string {
 	return sp.f.Admin
 }
 
-// ensure installs s at org once, with the agent's role admin.
+// ensure installs s at org once, with the declared installation role.
 func (sp *principalSuite) ensure(t *testing.T, org string, s SolutionUnderTest) protoreflect.Message {
 	t.Helper()
 	if inst, ok := sp.installed[org+"/"+s.Solution]; ok {
@@ -837,7 +838,7 @@ func (sp *principalSuite) ensure(t *testing.T, org string, s SolutionUnderTest) 
 	}
 	admin := sp.admin(org)
 	out := sp.c.must(t, sp.as(t, admin), "host.installation.v1.InstallationService", "Install", map[string]any{
-		"organization_id": org, "target": s.Solution, "role": "admin", "owner_person_id": sp.personID(t, admin), "approval": sp.c.reviewInstallation(t, sp.as(t, admin), org, s.Solution)})
+		"organization_id": org, "target": s.Solution, "owner_person_id": sp.personID(t, admin), "approval": sp.c.reviewInstallation(t, sp.as(t, admin), org, s.Solution)})
 	if enumName(out, "status") != "STATUS_ACTIVE" {
 		t.Fatalf("%s at %s is %s; the host's install step must converge for the suite's solutions", s.Solution, org, enumName(out, "status"))
 	}

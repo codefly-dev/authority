@@ -37,7 +37,7 @@ func TestPersonIssueDistinguishesInstallationAndEntitlement(t *testing.T) {
 				k.State.OnInstall(func(context.Context, state.Installation) error { return errors.New("install not acknowledged") })
 			}
 			if tc.state != "absent" {
-				inst, err := k.State.InstallAsHost(t.Context(), "acme", m.Name, "user", "alex")
+				inst, err := k.State.InstallAsHost(t.Context(), "acme", m.Name, "", "alex")
 				if tc.state != "pending" && err != nil {
 					t.Fatal(err)
 				}

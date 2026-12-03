@@ -146,9 +146,9 @@ func reviewSignedProposals(t *testing.T, k *testkit.Kit) *compositionv1.ApplyMan
 		Host:      solutionhost.HostTarget{Coordinate: "local", Domain: "local"},
 		Release:   solutionhost.Release{Publisher: "test", Name: m.Name, Version: "0.1.0"},
 		Workloads: []solutionhost.Workload{{Service: m.Name, Container: m.Name}},
-		Authority: &solutionhost.Authority{Principal: m.Principal},
+		Authority: &solutionhost.Authority{Principal: m.Principal, InstallationRole: m.InstallationRole},
 	}
-	doc := &compositionv1.AuthorityManifestV1{Module: m.Name, Generation: m.Generation, OwnerAware: true, Roles: reviewWire(m).Roles}
+	doc := &compositionv1.AuthorityManifestV1{Module: m.Name, Generation: m.Generation, InstallationRole: m.InstallationRole, OwnerAware: true, Roles: reviewWire(m).Roles}
 	for _, sc := range m.ResourceKinds {
 		manifest.Authority.ResourceKinds = append(manifest.Authority.ResourceKinds, sc.ResourceKind)
 		doc.ScopeCeilings = append(doc.ScopeCeilings, &authorityv1.WorkScopeV1{ResourceKind: sc.ResourceKind, Actions: sc.Actions})
@@ -264,7 +264,7 @@ func TestReviewArtifactCannotEscapeScopeOwner(t *testing.T) {
 				if _, err := k.State.ApplyManifest(m); err != nil {
 					t.Fatal(err)
 				}
-				own, err := k.State.InstallAsHost(t.Context(), "acme", m.Name, "user", "alex")
+				own, err := k.State.InstallAsHost(t.Context(), "acme", m.Name, "", "alex")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -471,7 +471,7 @@ func TestReviewRevokeFenceThroughWrapper(t *testing.T) {
 			if err := st.LoadFixture(t.Context(), data); err != nil {
 				t.Fatal(err)
 			}
-			inst, err := st.InstallAsHost(t.Context(), "acme", "wiki", "user", "alex")
+			inst, err := st.InstallAsHost(t.Context(), "acme", "wiki", "", "alex")
 			if err != nil {
 				t.Fatal(err)
 			}

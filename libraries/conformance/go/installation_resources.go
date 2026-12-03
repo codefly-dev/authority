@@ -55,8 +55,9 @@ func (c *client) installationResources(t *testing.T, ctx context.Context, fixtur
 		own := scopeAsk(s.Solution+".note", []string{"read"}, nil)
 		doc := map[string]any{
 			"owner_aware":    true,
-			"scope_ceilings": []any{own},
+			"scope_ceilings": []any{own}, "installation_role": "solution",
 			"roles": []any{
+				map[string]any{"name": "solution", "scopes": []any{own, create, read, admin, write}},
 				map[string]any{"name": "admin", "scopes": []any{own, create, read, admin, write}},
 				map[string]any{"name": "user", "scopes": []any{own}, "installation_owned_scopes": []any{read}},
 			},

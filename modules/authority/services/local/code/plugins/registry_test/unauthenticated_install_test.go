@@ -34,7 +34,7 @@ func TestUnauthenticatedRequestCannotReachHostInstallation(t *testing.T) {
 	t.Cleanup(web.Close)
 	t.Cleanup(server.Stop)
 	client := installationv1connect.NewInstallationServiceClient(web.Client(), web.URL)
-	req := &installationv1.InstallRequest{OrganizationId: "acme", Target: "proposals", Role: "user", OwnerPersonId: "alex"}
+	req := &installationv1.InstallRequest{OrganizationId: "acme", Target: "proposals", OwnerPersonId: "alex"}
 	for _, bearer := range []string{"", "not-a-session"} {
 		request := connect.NewRequest(req)
 		if bearer != "" {
