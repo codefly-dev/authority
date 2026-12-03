@@ -61,6 +61,9 @@ func RoleNames(m domain.Module) error {
 		return nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.Roles)) {
+		if name == domain.SolutionRole && m.Kind == domain.KindSolution && m.InstallationRole == name {
+			continue
+		}
 		if !domain.IsRole(name) {
 			return domain.Refuse("%s declares role %q, which is neither %q nor %q: a solution, or a module page declaring roles, declares exactly those two", m.Name, name, domain.AdminRole, domain.UserRole)
 		}
@@ -289,7 +292,7 @@ func ValidateRoleGrants(m domain.Module) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.Roles)) {
 		scopes := m.Roles[name]
-		if len(scopes) == 0 && len(m.OwnedRoles[name]) == 0 && len(m.AudienceRoles[name]) == 0 {
+		if name != domain.SolutionRole && len(scopes) == 0 && len(m.OwnedRoles[name]) == 0 && len(m.AudienceRoles[name]) == 0 {
 			return domain.Refuse("role %q of %s grants nothing", name, m.Name)
 		}
 		if scope.HasOwner(scopes) {
@@ -506,6 +509,9 @@ func validateInstallationRole(m domain.Module) error {
 		return domain.Refuse("%s declares a role named %s, which is reserved for the installation_role declaration of no standing grant", m.Name, domain.NoInstallationRole)
 	}
 	selected := m.InstallationRole
+	if _, declared := m.Roles[domain.SolutionRole]; declared && (m.Kind != domain.KindSolution || selected != domain.SolutionRole) {
+		return domain.Refuse("%s: the solution role is reserved for a solution that selects it as its installation_role", m.Name)
+	}
 	if strings.TrimSpace(selected) != selected {
 		return domain.Refuse("%s declares installation_role %q with surrounding whitespace; declare the exact role name or none", m.Name, selected)
 	}

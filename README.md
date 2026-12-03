@@ -394,14 +394,19 @@ whoever installs the solution holds it on that installation, which is the
 install-and-configure surface, and its holder administers the installation's
 role grants and approves a module page's pending update. `user` reads and
 writes the target's own content; like any role, it holds only the scopes it
-declares. The two names are the only two (`domain.IsRole`), and the authority
-holds every path to them at run time, beside core's module contract rule,
-which holds a contract to them when it is rendered:
+declares. The two human roles are the only ones offered to people and teams.
 
-- **A delivery declaring any other role is refused by that name**
-  (`decide.RoleNames`, `decide.PageRoles`), for a solution and for a module
-  page, admitted or applied, beside the two or in place of one. A declaration
-  with no `admin`, or no `user`, is refused saying which is missing.
+A solution may declare a third role named `solution` and select it with
+`installation_role: solution`. The installation principal alone exercises
+this role through its solution workload. An entry `- name: solution` with
+no scopes grants no standing operation. A scoped entry grants only the
+declared operations at the approved installation and binding. Review shows
+these scopes before consent. Each installation has its own principal.
+Existing declarations with `installation_role: none` keep their meaning.
+
+- **The machine role belongs only to a solution installation.** Module
+  pages cannot declare it. An installation whose signed selector names
+  another role cannot acquire it through an install request.
 - **Nobody is granted another name** (`decide.ChangeRole`): the organisation's
   administrator is refused `role "<name>" is neither "admin" nor "user"`.
 - **A grant of another name that a store still holds is held as nothing**

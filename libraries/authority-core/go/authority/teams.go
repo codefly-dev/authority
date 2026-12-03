@@ -25,7 +25,7 @@ func RoleTeams(m domain.Module) map[string]string {
 		return nil
 	}
 	teams := make(map[string]string, len(m.Roles))
-	for role := range m.Roles {
+	for _, role := range m.HumanRoleNames() {
 		teams[role] = ConventionalTeamName(m.Name, role)
 	}
 	return teams

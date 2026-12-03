@@ -207,6 +207,9 @@ func Problems(plan Plan) []string {
 	if err != nil {
 		return append(out, fmt.Sprintf("roleplan: %v", err))
 	}
+	if m.InstallationRole == domain.SolutionRole {
+		out = append(out, h.checkMachineRole()...)
+	}
 	for _, row := range plan.Rows {
 		want := []Verdict{row.Admin, row.User, row.None}
 		for i, s := range subjects {
@@ -392,6 +395,7 @@ func compose(m domain.Module) (*harness, error) {
 	}
 	h := &harness{ctx: context.Background(), svc: svc, product: m}
 	store.PutOrganization(domain.Organization{ID: organization, Name: organization})
+	store.PutTeam(organization, "operators")
 	store.PutPerson(domain.Person{ID: installer, Organization: organization, Roles: []string{"admin"}})
 	store.PutPerson(domain.Person{ID: newcomer, Organization: organization})
 	for _, s := range subjects {
@@ -420,6 +424,45 @@ func compose(m domain.Module) (*harness, error) {
 		}
 	}
 	return h, nil
+}
+
+// checkMachineRole exercises the installed product's declared machine role using
+// the same issuance and grant entry points as its host. The human role plan
+// drives its own grants separately.
+func (h *harness) checkMachineRole() []string {
+	var out []string
+	if h.inst.AgentRole != domain.SolutionRole {
+		return []string{fmt.Sprintf("installation selected %q instead of solution", h.inst.AgentRole)}
+	}
+	admin := person(installer)
+	for _, subject := range []authority.RoleRequest{{PersonID: newcomer}, {TeamID: "operators"}} {
+		subject.InstallationID = h.inst.ID
+		subject.Organization = organization
+		subject.Role = domain.SolutionRole
+		_, err := h.svc.GrantRole(h.ctx, admin, subject)
+		if code, ok := domain.CodeOf(err); !ok || code != domain.Denied {
+			out = append(out, fmt.Sprintf("the installation-only role on %s must refuse a human grant: %v", h.product.Name, err))
+		}
+	}
+	if len(h.product.Roles[domain.SolutionRole])+len(h.product.OwnedRoles[domain.SolutionRole])+len(h.product.AudienceRoles[domain.SolutionRole]) == 0 {
+		asks := []authority.IssueRequest{{Audience: h.product.Principal}}
+		for _, id := range slices.Sorted(maps.Keys(h.product.Bindings)) {
+			b := h.product.Bindings[id]
+			if len(b.InvokeScopes) > 0 {
+				asks = append(asks, authority.IssueRequest{Audience: b.Audience, Binding: id, Operation: "invoke"})
+			}
+			if len(b.LookupScopes) > 0 {
+				asks = append(asks, authority.IssueRequest{Audience: b.Audience, Binding: id, Operation: "lookup"})
+			}
+		}
+		for _, ask := range asks {
+			issued, err := h.svc.IssueForInstallation(h.ctx, authority.Workload{Module: h.product.Name, Organization: organization}, h.inst.ID, ask)
+			if code, ok := domain.CodeOf(err); !ok || code != domain.Denied || issued.Token != "" {
+				out = append(out, fmt.Sprintf("zero standing scopes must refuse installation issuance at %s through %q: %v", ask.Audience, ask.Binding, err))
+			}
+		}
+	}
+	return out
 }
 
 // install answers the product's installation at the organization. A solution

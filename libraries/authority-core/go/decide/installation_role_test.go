@@ -1,6 +1,7 @@
 package decide_test
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/decide"
@@ -33,4 +34,27 @@ func TestTheInstallationRoleNamesADeclaredRole(t *testing.T) {
 	}
 	reserved.Roles[domain.NoInstallationRole] = solution.Roles[domain.AdminRole]
 	refused(t, decide.ValidateModule(reserved), domain.Denied, "reserved")
+}
+
+func TestOnlyTheSignedSolutionSelectorAdmitsTheMachineRole(t *testing.T) {
+	for _, tc := range []struct {
+		kind, selector string
+		declare        bool
+	}{
+		{domain.KindSolution, "", true},
+		{domain.KindSolution, domain.AdminRole, true},
+		{domain.KindSolution, domain.NoInstallationRole, true},
+		{domain.KindSolution, domain.SolutionRole, false},
+		{domain.KindModule, domain.SolutionRole, true},
+	} {
+		m := solution
+		m.Kind, m.Page, m.InstallationRole = tc.kind, true, tc.selector
+		m.Roles = maps.Clone(solution.Roles)
+		if tc.declare {
+			m.Roles[domain.SolutionRole] = nil
+		}
+		if err := decide.ValidateModule(m); err == nil {
+			t.Errorf("admitted kind=%s selector=%q declared=%t", tc.kind, tc.selector, tc.declare)
+		}
+	}
 }

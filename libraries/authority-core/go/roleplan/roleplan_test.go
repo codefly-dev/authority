@@ -101,6 +101,14 @@ func TestAPlanTheAuthorityFollowsHolds(t *testing.T) {
 	roleplan.Assert(t, roleplan.Plan{Product: product(t, contract), Rows: rows()})
 }
 
+// A solution with no autonomous operations keeps both human roles; declaring
+// its machine role lets no person or team hold it and issues no standing token.
+func TestAPlanExercisesAnInstallationOnlyRole(t *testing.T) {
+	c := strings.Replace(contract, "installation_role: none", "installation_role: solution", 1)
+	c = strings.Replace(c, "roles:\n", "roles:\n    - name: solution\n", 1)
+	roleplan.Assert(t, roleplan.Plan{Product: product(t, c), Rows: rows()})
+}
+
 // problems runs a plan expected to fail and requires each of want among its
 // problems.
 func problems(t *testing.T, plan roleplan.Plan, want ...string) {

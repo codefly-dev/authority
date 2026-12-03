@@ -466,6 +466,19 @@ func (s *Service) issueForWorkload(ctx context.Context, w Workload, r IssueReque
 		if err != nil || inst.Status != domain.Active {
 			return domain.NotNow("%s is not installed at %s", module.Name, org)
 		}
+		if module.Kind == domain.KindSolution && inst.AgentRole == domain.SolutionRole {
+			// A dedicated headless binding carries organization-wide work such as
+			// release publication. Installation data and invoke/lookup bindings
+			// belong to the installation principal, even on a workload call.
+			if len(binding.InvokeScopes) != 0 || len(binding.LookupScopes) != 0 || (r.Operation != "" && r.Operation != "headless") {
+				return domain.Refuse("solution %s uses installation issuance for binding %s; only a dedicated headless binding issues a service capability", module.Name, binding.ID)
+			}
+			for _, sc := range through {
+				if audience.OwnerAware && !slices.Contains(audience.SharedKinds, sc.GetResourceKind()) {
+					return domain.Refuse("solution %s uses installation issuance for owned kind %s at %s", module.Name, sc.GetResourceKind(), audience.Name)
+				}
+			}
+		}
 		// What a module creates at a module that checks owners is born owned by
 		// its installation, the rule its page's roles already follow
 		// (decide.ModuleRoleAt); a read it is declared is left as declared.
@@ -543,11 +556,17 @@ func (s *Service) issueForInstallation(ctx context.Context, w Workload, installa
 			return notFound(err)
 		}
 		inst, err = tx.Installation(installationID)
-		if errors.Is(err, domain.ErrNotFound) || (err == nil && r.Organization != "" && r.Organization != inst.Organization) {
-			return decide.ForeignInstallation(installationID, r.Organization)
+		if errors.Is(err, domain.ErrNotFound) {
+			return decide.ForeignInstallation(installationID, cmp.Or(w.Organization, r.Organization))
 		}
 		if err != nil {
 			return err
+		}
+		if w.Organization != "" && w.Organization != inst.Organization {
+			return decide.ForeignInstallation(installationID, w.Organization)
+		}
+		if r.Organization != "" && r.Organization != inst.Organization {
+			return decide.ForeignInstallation(installationID, r.Organization)
 		}
 		if solution.Kind != domain.KindSolution || solution.Name != inst.Target {
 			return domain.Refuse("installation issuance requires the installed solution's workload")

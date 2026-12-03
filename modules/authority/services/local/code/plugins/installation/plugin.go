@@ -204,10 +204,7 @@ func (p *Plugin) wire(ctx context.Context, i state.Installation) *installationv1
 	var roles, unreached []string
 	upgrade := false
 	if m, ok := p.State.Module(i.Target); ok {
-		for name := range m.Roles {
-			roles = append(roles, name)
-		}
-		slices.Sort(roles)
+		roles = m.HumanRoleNames()
 		upgrade, _ = p.State.Service().UpgradeAvailable(ctx, i)
 		unreached, _ = p.State.Service().Unreached(ctx, i)
 	}

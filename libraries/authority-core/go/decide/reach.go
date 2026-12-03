@@ -305,6 +305,10 @@ func ReachOf(target domain.Module, modules []domain.Module) (map[string][]domain
 			return nil, err
 		}
 		out[role] = rows
+		// Joint roles describe permissions that one person can hold together.
+		if role == domain.SolutionRole {
+			continue
+		}
 		literal = append(literal, target.Roles[role]...)
 		owned = append(owned, target.OwnedRoles[role]...)
 		for audience, scopes := range target.AudienceRoles[role] {
