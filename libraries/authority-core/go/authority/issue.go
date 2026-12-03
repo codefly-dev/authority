@@ -727,6 +727,12 @@ func (s *Service) issueChild(ctx context.Context, parent string, actor Workload,
 	}
 	claims = verified.Context()
 	seen.onParent(claims)
+	if actor.Organization != "" && actor.Organization != claims.GetTenantId() {
+		return Issued{}, domain.Refuse("workload %s is bound to organization %s", actor.Module, actor.Organization)
+	}
+	if r.Organization != "" && r.Organization != claims.GetTenantId() {
+		return Issued{}, domain.Refuse("the child organization must match its parent")
+	}
 	if claims.GetAudience() != am.Principal {
 		return Issued{}, domain.Refuse("%s hops only on a token addressed to it; this one is addressed to %s", am.Name, claims.GetAudience())
 	}

@@ -43,6 +43,15 @@ func TestAChildHoldsOnlyWhatTheBindingAndTheOwnersGrantsShare(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct{ credentialOrg, requestedOrg string }{
+		{globex, ""}, {globex, acme}, {acme, globex},
+	} {
+		child, err := h.svc.IssueChild(h.ctx, parent.Token, authority.Workload{Module: "page", Organization: tc.credentialOrg},
+			authority.IssueRequest{Binding: "ledger", Organization: tc.requestedOrg})
+		if err == nil || child.Token != "" {
+			t.Fatalf("child issued across organizations: credential %q, request %q, parent %q", tc.credentialOrg, tc.requestedOrg, acme)
+		}
+	}
 	t.Run("a scope outside the binding", func(t *testing.T) {
 		_, err := h.svc.IssueChild(h.ctx, parent.Token, authority.Workload{Module: "page"}, authority.IssueRequest{Binding: "ledger", Scopes: []*basev1.WorkScopeV1{sc("profiles", "read")}})
 		refused(t, err, "widens")
