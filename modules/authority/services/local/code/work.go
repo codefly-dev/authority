@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
+	"crypto/sha256"
 	"embed"
 	"errors"
 	"fmt"
@@ -16,6 +19,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity/native"
 	"github.com/codefly-dev/core/resources"
 	"github.com/codefly-dev/core/wool"
+	"github.com/codefly-dev/core/workcontext"
 	codefly "github.com/codefly-dev/sdk-go"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -77,10 +81,24 @@ func selectedFixture() (string, error) {
 // coreConfig is the core's configuration for this run's signing key. Advice
 // (an advisory Check answered with the capability and the refusal it did not
 // make) is served in a local run only; any other run enforces every check.
-func coreConfig(keyID string, signing ed25519.PrivateKey) authority.Config {
+func coreConfig(keyID string, signing crypto.Signer) authority.Config {
 	cfg := issuer.Config(issuerName, keyID, signing, time.Now)
 	cfg.Advisory = localRun()
 	return cfg
+}
+
+// runSigner creates an ephemeral Work Context signing key for the selected
+// local profile. An invalid or unavailable algorithm prevents issuer startup.
+func runSigner(algorithm string) (crypto.Signer, error) {
+	switch algorithm {
+	case workcontext.Algorithm:
+		_, signer, err := ed25519.GenerateKey(rand.Reader)
+		return signer, err
+	case workcontext.AlgorithmMLDSA87:
+		return mldsa.GenerateKey(mldsa.MLDSA87())
+	default:
+		return nil, fmt.Errorf("unsupported Work Context signing algorithm %q", algorithm)
+	}
 }
 
 // configureLocalAuthority builds the whole authority before the listeners start:
@@ -101,11 +119,19 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	if err != nil {
 		return nil, fmt.Errorf("launcher anchor: %w", err)
 	}
-	_, signing, err := ed25519.GenerateKey(rand.Reader)
+	algorithm, err := codefly.For(ctx).Configuration("work-context-signing", "algorithm")
+	if err != nil {
+		return nil, fmt.Errorf("read Work Context signing configuration: %w", err)
+	}
+	signing, err := runSigner(algorithm)
 	if err != nil {
 		return nil, err
 	}
-	keyID := "run-" + time.Now().UTC().Format("20060102T150405Z")
+	_, publicBytes, err := workcontext.MarshalVerificationKey(signing.Public())
+	if err != nil {
+		return nil, err
+	}
+	keyID := fmt.Sprintf("run-%x", sha256.Sum256(publicBytes))
 	st, err := state.New(anchor, Audience, coreConfig(keyID, signing))
 	if err != nil {
 		return nil, err
@@ -135,7 +161,11 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	}
 	// Keys publishes the hop's admission key once the hop registers it
 	// (RegisterAdmissionKey): nothing about the hop is configured here.
-	wiring.Set(st, issuer.New(st, issuerName, keyID, signing.Public().(ed25519.PublicKey)))
+	issuedBy, err := issuer.NewWithSigningKey(st, issuerName, keyID, signing.Public())
+	if err != nil {
+		return nil, err
+	}
+	wiring.Set(st, issuedBy)
 	// The run selected this fixture, in a local run (selectedFixture): its
 	// people are listed and signed in by their fixture tokens.
 	wiring.SetFixtureRun(true)

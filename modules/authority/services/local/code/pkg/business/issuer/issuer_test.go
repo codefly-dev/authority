@@ -2,7 +2,9 @@ package issuer_test
 
 import (
 	"context"
+	"crypto"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"errors"
 	"slices"
@@ -427,26 +429,52 @@ func TestAChildHopAttenuatesAndNamesItsActorAndItsBinding(t *testing.T) {
 }
 
 func TestKeysLetAnIndependentVerifierCheckWhatWasIssued(t *testing.T) {
-	k := testkit.New(t)
-	ctx := context.Background()
-	keys := k.Issuer.Keys()
-	if len(keys.GetKeys()) != 1 || keys.GetKeys()[0].GetAlgorithm() != "Ed25519" || len(keys.GetKeys()[0].GetPublicKey()) != ed25519.PublicKeySize {
-		t.Fatalf("keys = %v", keys)
-	}
-	maya := person(t, k, "fixture-maya")
-	out, err := k.Issuer.Issue(maya, &authorityv1.IssueRequest{
-		As: &authorityv1.IssueRequest_Person{Person: &authorityv1.PersonSession{}}, Audience: "records"})
+	_, ed, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A module's verifier: core's, pinned to what Keys published and to its own audience.
-	verifier := &workcontext.Verifier{
-		Issuer: keys.GetIssuer(), Audience: "records",
-		Keys:      map[string]ed25519.PublicKey{keys.GetKeys()[0].GetKeyId(): ed25519.PublicKey(keys.GetKeys()[0].GetPublicKey())},
-		Revisions: k.State.Service().Revisions(), Seals: k.State.Service().Seals(), Grants: noGrants{}, Replay: workcontext.NewMemoryReplayStore(), Now: func() time.Time { return k.Now },
+	pq, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := verifier.Verify(ctx, out.GetToken()); err != nil {
-		t.Fatalf("an independent core verifier refused what we issued: %v", err)
+	for _, tc := range []struct {
+		algorithm, typ string
+		key            crypto.Signer
+	}{
+		{workcontext.Algorithm, workcontext.Typ, ed}, {workcontext.AlgorithmMLDSA87, workcontext.TypV2, pq},
+	} {
+		t.Run(tc.algorithm, func(t *testing.T) {
+			k := testkit.NewWithSigner(t, tc.key)
+			maya := person(t, k, "fixture-maya")
+			out, err := k.Issuer.Issue(maya, &authorityv1.IssueRequest{As: &authorityv1.IssueRequest_Person{Person: &authorityv1.PersonSession{}}, Audience: "records"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wc := out.GetContext()
+			if wc.GetTyp() != tc.typ || wc.GetAlgorithm() != tc.algorithm || wc.GetOwnerPrincipalId() != "maya" {
+				t.Fatal("issuer lost the signing profile or person owner")
+			}
+			keys := k.Issuer.Keys()
+			if len(keys.GetKeys()) != 1 {
+				t.Fatalf("published %d Work Context keys", len(keys.GetKeys()))
+			}
+			published := keys.GetKeys()[0]
+			if published.GetAlgorithm() != tc.algorithm || published.GetPurpose() != "work-context" || published.GetKeyId() != wc.GetKeyId() {
+				t.Fatal("published key doesn't match the signed claims")
+			}
+			public, err := workcontext.ParseVerificationKey(published.GetAlgorithm(), published.GetPublicKey())
+			if err != nil {
+				t.Fatal(err)
+			}
+			verifier := &workcontext.Verifier{Issuer: keys.GetIssuer(), Audience: "records", VerificationKeys: workcontext.VerificationKeys{published.GetKeyId(): public}, Revisions: k.State.Service().Revisions(), Seals: k.State.Service().Seals(), Grants: noGrants{}, Replay: workcontext.NewMemoryReplayStore()}
+			if _, err = verifier.Verify(t.Context(), out.GetToken()); err != nil {
+				t.Fatalf("independent verification: %v", err)
+			}
+			checked, err := k.Issuer.Check(t.Context(), out.GetToken(), "records", "")
+			if err != nil || !proto.Equal(checked.GetContext(), wc) {
+				t.Fatalf("local issuer check did not return the issued claims: %v", err)
+			}
+		})
 	}
 }
 

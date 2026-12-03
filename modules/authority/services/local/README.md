@@ -460,3 +460,22 @@ The policy resource id is not established by the opaque identity subject or an
 approval id. Resource-limited scopes are therefore refused with that reason;
 consent requires the policy action over the installation owner's whole kind.
 The shared scope algebra enforces both owner and resource restrictions.
+
+### Local Work Context signature profile
+
+The local service reads `work-context-signing.algorithm` from its Codefly
+configuration. The shipped local profile selects `Ed25519` (Work Context v1).
+For a local composition using v2-capable consumers, select `ML-DSA-87` in
+that profile. The issuer creates an ephemeral signing key on startup and
+publishes its public key through Authority.Keys. V2 signs the canonical Work
+Context claims and identifies the algorithm in those signed claims. Go hop
+consumers obtain the verification keys from their trusted host. The current
+Python and TypeScript Work Context verifiers require v1 Ed25519. The separate
+hop admission keys, access tokens and workload credentials retain their
+existing profiles. An unknown Work Context signing algorithm prevents startup.
+
+A local gRPC fixture rejected a signed v2 Work Context with an 8 KiB request
+header-list limit and accepted that same call with a 16 KiB limit. Before
+enabling v2, test the largest expected signed context and its companion
+metadata through every client, proxy and server on the request path. The
+required limit depends on the claims and other headers that travel with them.

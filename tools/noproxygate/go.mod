@@ -3,7 +3,7 @@ module github.com/codefly-dev/authority/tools/noproxygate
 go 1.27.4
 
 require (
-	github.com/codefly-dev/authority/libraries/authority-client/go v0.2.1-0.20261129221315-a99d7c853884
+	github.com/codefly-dev/authority/libraries/authority-client/go v0.4.0
 	golang.org/x/tools v0.52.1-0.20261106145633-d407941a339a
 	google.golang.org/grpc v1.85.0
 )

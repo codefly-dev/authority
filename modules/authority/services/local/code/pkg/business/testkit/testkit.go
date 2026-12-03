@@ -423,6 +423,15 @@ func Bare(t *testing.T) *Kit {
 
 func bareWithClock(t *testing.T, clock func() time.Time) *Kit {
 	t.Helper()
+	_, signing, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bareWithSigner(t, clock, signing)
+}
+
+func bareWithSigner(t *testing.T, clock func() time.Time, signing crypto.Signer) *Kit {
+	t.Helper()
 	launcher, err := native.NewIssuer()
 	if err != nil {
 		t.Fatal(err)
@@ -438,10 +447,6 @@ func bareWithClock(t *testing.T, clock func() time.Time) *Kit {
 	}
 	launcher.Declare(HopWorkload())
 	launcher.Declare(EdgeWorkload())
-	_, signing, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// The kit is a local run: it serves advice, as the local authority does
 	// when the composition names its run "local".
 	cfg := issuer.Config(Audience, "local-1", signing, clock)
@@ -450,7 +455,11 @@ func bareWithClock(t *testing.T, clock func() time.Time) *Kit {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Kit{State: st, Launcher: launcher, Now: clock(), Issuer: issuer.New(st, Audience, "local-1", signing.Public().(ed25519.PublicKey))}
+	is, err := issuer.NewWithSigningKey(st, Audience, "local-1", signing.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Kit{State: st, Launcher: launcher, Now: clock(), Issuer: is}
 }
 
 // New composes the suite's modules, loads the fixture, applies the test
@@ -459,6 +468,12 @@ func bareWithClock(t *testing.T, clock func() time.Time) *Kit {
 func New(t *testing.T) *Kit {
 	t.Helper()
 	return compose(t, Bare(t), whole)
+}
+
+// NewWithSigner composes the same fixture with the requested Work Context signer.
+func NewWithSigner(t *testing.T, signing crypto.Signer) *Kit {
+	t.Helper()
+	return compose(t, bareWithSigner(t, time.Now, signing), whole)
 }
 
 // NewWithClock composes an isolated host using the caller's issuance/check clock.
