@@ -42,6 +42,8 @@ github.com/codefly-dev/authority/libraries/authority-client/go v0.4.0 h1:ycXpmYa
 github.com/codefly-dev/authority/libraries/authority-client/go v0.4.0/go.mod h1:Umz++OzxElVsUKAAqzHBntiTFbNo+LgMb//KGrKYPJk=
 github.com/codefly-dev/authority/libraries/authority-core/go v0.1.2-0.20261129221315-a99d7c853884 h1:L6MNyKbR/FlW8VU0fe0QuTrWZo7SKHCJl1rh8XDzg+Y=
 github.com/codefly-dev/authority/libraries/authority-core/go v0.1.2-0.20261129221315-a99d7c853884/go.mod h1:bsR0BXDvMS0ZNheBjIf305v+NdbkXm/OB6R15/+YygE=
+github.com/codefly-dev/authority/libraries/authority-core/go v0.3.0 h1:oo2f/0yfLOjb6rkS2UT1+EsyRJjpNWyDtLu4XAarixw=
+github.com/codefly-dev/authority/libraries/authority-core/go v0.3.0/go.mod h1:aFlnrGu21IudGMZDQxoS40PO9EvgO+FHJVzpgUvTz+c=
 github.com/codefly-dev/authority/libraries/delivery/go v0.0.0-20261129221315-a99d7c853884 h1:rfC9GzslXsJMS0Kl83MyIsOGXPETgc0hhJuT9ZKXjI4=
 github.com/codefly-dev/authority/libraries/delivery/go v0.0.0-20261129221315-a99d7c853884/go.mod h1:XsOFnO2MQdr37vM3ULa0Uwi8ZWptyVx7hRSUyIdaZ1Q=
 github.com/codefly-dev/authority/libraries/hop/go v0.2.1-0.20261129221315-a99d7c853884 h1:2R6bEVBbAtu6oRpJPVPfjWPa8BCxTY+shTHx17GxCHc=
