@@ -12,7 +12,7 @@ require (
 	github.com/codefly-dev/authority/libraries/conformance/go v0.0.0-20261129221315-a99d7c853884
 	github.com/codefly-dev/authority/libraries/delivery/go v0.0.0-20261129221315-a99d7c853884
 	github.com/codefly-dev/authority/libraries/fixture-composition/go v0.0.0-20261129221315-a99d7c853884
-	github.com/codefly-dev/authority/libraries/hop/go v0.2.1-0.20261129221315-a99d7c853884
+	github.com/codefly-dev/authority/libraries/hop/go v0.4.0
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884
 	github.com/codefly-dev/authority/libraries/solutionhost/go v0.0.0-20261129221315-a99d7c853884
 	github.com/codefly-dev/core v0.19.42

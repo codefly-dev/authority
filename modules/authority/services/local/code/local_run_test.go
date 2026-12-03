@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/codefly-dev/core/resources"
+	"github.com/codefly-dev/core/workcontext"
 )
 
 // The local authority answers an advisory check as advice only in the run
@@ -56,5 +57,23 @@ func TestTheFixtureIsServedOnlyWhenSelectedInALocalRun(t *testing.T) {
 				t.Fatalf("fixture %q, error %v; want a refusal naming %s", got, err, tc.refusal)
 			}
 		})
+	}
+}
+
+func TestRunSignerSelectsTheConfiguredAlgorithm(t *testing.T) {
+	for _, algorithm := range []string{workcontext.Algorithm, workcontext.AlgorithmMLDSA87} {
+		signing, err := runSigner(algorithm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := workcontext.MarshalVerificationKey(signing.Public())
+		if err != nil || got != algorithm {
+			t.Fatalf("%s produced algorithm %q: %v", algorithm, got, err)
+		}
+	}
+	for _, unsupported := range []string{"", "ML-DSA-44"} {
+		if _, err := runSigner(unsupported); err == nil {
+			t.Fatalf("accepted unsupported algorithm %q", unsupported)
+		}
 	}
 }

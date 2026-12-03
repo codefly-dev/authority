@@ -8,9 +8,11 @@ package issuer
 
 import (
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -63,12 +65,13 @@ func classify(err error) error {
 
 // Issuer is the wire over one host and its core.
 type Issuer struct {
-	state  *state.State
-	svc    *authority.Service
-	issuer string
-	keyID  string
-	public ed25519.PublicKey
-	now    func() time.Time
+	state     *state.State
+	svc       *authority.Service
+	issuer    string
+	keyID     string
+	public    []byte
+	algorithm string
+	now       func() time.Time
 
 	mu sync.Mutex
 	// admission are the hop admission keys registered and not yet lapsed, by
@@ -87,14 +90,27 @@ type Issuer struct {
 // New builds the issuer for a host whose core signs as issuer with keyID, its
 // public half published by Keys.
 func New(st *state.State, issuer, keyID string, public ed25519.PublicKey) *Issuer {
-	return &Issuer{state: st, svc: st.Service(), issuer: issuer, keyID: keyID, public: public, now: time.Now,
+	return newIssuer(st, issuer, keyID, workcontext.Algorithm, slices.Clone(public))
+}
+
+// NewWithSigningKey publishes the exact public key the Work Context signer uses.
+func NewWithSigningKey(st *state.State, issuer, keyID string, public crypto.PublicKey) (*Issuer, error) {
+	algorithm, encoded, err := workcontext.MarshalVerificationKey(public)
+	if err != nil {
+		return nil, err
+	}
+	return newIssuer(st, issuer, keyID, algorithm, encoded), nil
+}
+
+func newIssuer(st *state.State, issuer, keyID, algorithm string, public []byte) *Issuer {
+	return &Issuer{state: st, svc: st.Service(), issuer: issuer, keyID: keyID, public: public, algorithm: algorithm, now: time.Now,
 		admission: map[string]admission{}, nonces: map[string]time.Time{}, pins: map[string]pin{}, trustDomain: st.TrustDomain()}
 }
 
 // Config is the core configuration for one signing key: what state.New
 // takes. The local authority is one process on a laptop, so its replay store
 // is in memory, chosen here by name rather than defaulted.
-func Config(issuer, keyID string, key ed25519.PrivateKey, now func() time.Time) authority.Config {
+func Config(issuer, keyID string, key crypto.Signer, now func() time.Time) authority.Config {
 	replay := workcontext.NewMemoryReplayStore()
 	replay.Now = now
 	return authority.Config{Issuer: issuer, KeyID: keyID, Signer: key, Clock: now, MaxTTL: MaxTTL, Replay: replay}
@@ -104,7 +120,7 @@ func Config(issuer, keyID string, key ed25519.PrivateKey, now func() time.Time) 
 // admission keys the hop registered (RegisterAdmissionKey).
 func (i *Issuer) Keys() *authorityv1.KeysResponse {
 	return &authorityv1.KeysResponse{Issuer: i.issuer, Keys: []*authorityv1.PublicKey{{
-		KeyId: i.keyID, Algorithm: workcontext.Algorithm, PublicKey: []byte(i.public), Purpose: "work-context",
+		KeyId: i.keyID, Algorithm: i.algorithm, PublicKey: slices.Clone(i.public), Purpose: "work-context",
 	}}, AdmissionKeys: i.admissionKeys()}
 }
 

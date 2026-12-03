@@ -8,7 +8,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"slices"
@@ -25,6 +24,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity/native"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
+	"github.com/codefly-dev/core/workcontext"
 	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 )
@@ -227,9 +227,11 @@ type State struct {
 	Approvals Approvals
 }
 
-type keySet map[string]ed25519.PublicKey
+type keySet workcontext.VerificationKeys
 
-func (k keySet) PublicKeys(context.Context) (map[string]ed25519.PublicKey, error) { return k, nil }
+func (k keySet) VerificationKeys(context.Context) (workcontext.VerificationKeys, error) {
+	return workcontext.VerificationKeys(k), nil
+}
 
 // New returns an empty host that attests workloads against one launcher
 // anchor, issuing through the core with cfg's issuer, key id, signer and
@@ -239,12 +241,12 @@ func New(anchor native.Anchor, audience string, cfg authority.Config) (*State, e
 	if err != nil {
 		return nil, fmt.Errorf("launcher anchor: %w", err)
 	}
-	if cfg.Keys == nil && cfg.Signer != nil {
-		public, ok := cfg.Signer.Public().(ed25519.PublicKey)
-		if !ok {
-			return nil, errors.New("the local authority signs with an Ed25519 key")
+	if cfg.Keys == nil && cfg.VerificationKeys == nil && cfg.Signer != nil {
+		public := cfg.Signer.Public()
+		if _, _, err := workcontext.MarshalVerificationKey(public); err != nil {
+			return nil, fmt.Errorf("local authority signing key: %w", err)
 		}
-		cfg.Keys = keySet{cfg.KeyID: public}
+		cfg.VerificationKeys = keySet{cfg.KeyID: public}
 	}
 	store := memstore.New()
 	var state *State

@@ -67,13 +67,14 @@ func (p *Plugin) RegisterREST(ctx context.Context, mux *runtime.ServeMux, endpoi
 // authority-jwks-url). The same keys as Keys, in the standard format.
 const KeySetPath = "/.well-known/jwks.json"
 
-// KeySet renders Keys as a JSON Web Key Set: Ed25519 keys as OKP, by key id.
+// KeySet renders Keys as a JSON Web Key Set: Ed25519 as OKP and ML-DSA as AKP (RFC 9964).
 func KeySet(keys *authorityv1.KeysResponse) ([]byte, error) {
 	type jwk struct {
 		KeyType string `json:"kty"`
-		Curve   string `json:"crv"`
+		Curve   string `json:"crv,omitempty"`
 		KeyID   string `json:"kid"`
-		X       string `json:"x"`
+		X       string `json:"x,omitempty"`
+		Pub     string `json:"pub,omitempty"`
 		Use     string `json:"use"`
 		Alg     string `json:"alg"`
 	}
@@ -81,11 +82,16 @@ func KeySet(keys *authorityv1.KeysResponse) ([]byte, error) {
 		Keys []jwk `json:"keys"`
 	}{Keys: []jwk{}}
 	for _, k := range keys.GetKeys() {
-		if k.GetAlgorithm() != workcontext.Algorithm {
+		if purpose := k.GetPurpose(); purpose != "" && purpose != "work-context" {
 			continue
 		}
-		set.Keys = append(set.Keys, jwk{KeyType: "OKP", Curve: "Ed25519", KeyID: k.GetKeyId(),
-			X: base64.RawURLEncoding.EncodeToString(k.GetPublicKey()), Use: "sig", Alg: "EdDSA"})
+		encoded := base64.RawURLEncoding.EncodeToString(k.GetPublicKey())
+		switch k.GetAlgorithm() {
+		case workcontext.Algorithm:
+			set.Keys = append(set.Keys, jwk{KeyType: "OKP", Curve: "Ed25519", KeyID: k.GetKeyId(), X: encoded, Use: "sig", Alg: "EdDSA"})
+		case workcontext.AlgorithmMLDSA87:
+			set.Keys = append(set.Keys, jwk{KeyType: "AKP", KeyID: k.GetKeyId(), Pub: encoded, Use: "sig", Alg: workcontext.AlgorithmMLDSA87})
+		}
 	}
 	return json.Marshal(set)
 }

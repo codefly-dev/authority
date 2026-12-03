@@ -7,12 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	"gateway/pkg/business/delivery"
 	"gateway/pkg/business/state"
 	"gateway/pkg/business/testkit"
+	"gateway/pkg/wiring"
 
+	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity/native"
 	"github.com/codefly-dev/core/configurations"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/resources"
+	"github.com/codefly-dev/core/workcontext"
 	codefly "github.com/codefly-dev/sdk-go"
 )
 
@@ -82,5 +86,57 @@ func TestCompositionReachesBootThroughCodefly(t *testing.T) {
 				t.Fatalf("alex, who administers acme, holds %v at ledger (%v)", held, err)
 			}
 		})
+	}
+}
+
+func TestConfiguredLocalAuthorityPublishesSelectedSigningKey(t *testing.T) {
+	ctx := context.Background()
+	launcher := testkit.New(t).Launcher
+	anchorPath := filepath.Join(t.TempDir(), "anchor.json")
+	if err := launcher.Anchor().WriteFile(anchorPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(native.AnchorEnvironment, anchorPath)
+	t.Setenv(resources.EnvironmentPrefix, "local")
+	t.Setenv(resources.FixturePrefix, "local")
+	t.Setenv(resources.ModulePrefix, "authority")
+	t.Setenv(resources.ServicePrefix, "local")
+	t.Setenv(delivery.TrustAnchorEnvironment, "")
+	oldState, oldIssuer, oldFixture := wiring.State(), wiring.Issuer(), wiring.FixtureRun()
+	t.Cleanup(func() {
+		wiring.Set(oldState, oldIssuer)
+		wiring.SetFixtureRun(oldFixture)
+		_ = codefly.InjectConfigurations()
+	})
+	infos, err := configurations.LoadConfigurationInformationsFromFiles(ctx, filepath.Dir(testkit.DefaultCompositionPath()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codefly.InjectConfigurations(&basev1.Configuration{Origin: resources.ConfigurationWorkspace, Infos: infos}); err != nil {
+		t.Fatal(err)
+	}
+	configKey := resources.ServiceConfigurationKeyFromUnique(resources.ServiceUnique("authority", "local"), "work-context-signing", "algorithm")
+	seen := map[string]bool{}
+	for _, algorithm := range []string{workcontext.Algorithm, workcontext.AlgorithmMLDSA87, workcontext.AlgorithmMLDSA87} {
+		t.Setenv(configKey, algorithm)
+		clean, err := configureLocalAuthority(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if clean != nil {
+			t.Cleanup(clean)
+		}
+		keys := wiring.Issuer().Keys().GetKeys()
+		if len(keys) != 1 || keys[0].GetAlgorithm() != algorithm || keys[0].GetPurpose() != "work-context" {
+			t.Fatalf("unexpected published algorithm or purpose for %s", algorithm)
+		}
+		id := keys[0].GetKeyId()
+		if id == "" || seen[id] {
+			t.Fatal("issuer reused a verification key id across ephemeral keys")
+		}
+		seen[id] = true
+		if _, err := workcontext.ParseVerificationKey(algorithm, keys[0].GetPublicKey()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

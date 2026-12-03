@@ -34,6 +34,12 @@ type KeySource interface {
 	PublicKeys(ctx context.Context) (map[string]ed25519.PublicKey, error)
 }
 
+// VerificationKeySource supplies algorithm-bound Work Context keys. A host may
+// overlap keys during rotation; the live source is consulted on each verification.
+type VerificationKeySource interface {
+	VerificationKeys(context.Context) (workcontext.VerificationKeys, error)
+}
+
 // Config is what the host injects: the issuer name, the signer and its key
 // id (the core never holds a key), the verification keys, the clock and the
 // id sources, replay and approval-grant state.
@@ -44,9 +50,10 @@ type Config struct {
 	// Any lookup failure refuses verification and issuance.
 	CheckSession func(context.Context, string) error
 
-	Issuer, KeyID string
-	Signer        crypto.Signer
-	Keys          KeySource
+	Issuer, KeyID    string
+	Signer           crypto.Signer
+	Keys             KeySource // Ed25519 hosts. Use one key source per host.
+	VerificationKeys VerificationKeySource
 	// Clock is now; nil means time.Now.
 	Clock func() time.Time
 	// NewID names tasks and delegations; nil means a random UUID.
@@ -136,8 +143,8 @@ type Service struct {
 
 // New builds the service.
 func New(store Store, cfg Config) (*Service, error) {
-	if store == nil || cfg.Signer == nil || cfg.Keys == nil || cfg.Issuer == "" || cfg.KeyID == "" || cfg.Replay == nil {
-		return nil, errors.New("authority: a store, an issuer, a key id, a signer, a key source and a replay store are required")
+	if store == nil || cfg.Signer == nil || (cfg.Keys == nil) == (cfg.VerificationKeys == nil) || cfg.Issuer == "" || cfg.KeyID == "" || cfg.Replay == nil {
+		return nil, errors.New("authority: a store, an issuer, a key id, a signer, exactly one key source and a replay store are required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = time.Now
@@ -199,7 +206,14 @@ type Workload struct {
 }
 
 func (s *Service) verifier(ctx context.Context, audience string) (*workcontext.Verifier, error) {
-	keys, err := s.cfg.Keys.PublicKeys(ctx)
+	var keys map[string]ed25519.PublicKey
+	var typed workcontext.VerificationKeys
+	var err error
+	if s.cfg.VerificationKeys != nil {
+		typed, err = s.cfg.VerificationKeys.VerificationKeys(ctx)
+	} else {
+		keys, err = s.cfg.Keys.PublicKeys(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +221,7 @@ func (s *Service) verifier(ctx context.Context, audience string) (*workcontext.V
 	if grants == nil {
 		grants = noGrants{}
 	}
-	return &workcontext.Verifier{Issuer: s.cfg.Issuer, Audience: audience, Keys: keys, Revisions: s.src, Replay: s.cfg.Replay, Seals: s.src, Grants: grants, Now: s.cfg.Clock}, nil
+	return &workcontext.Verifier{Issuer: s.cfg.Issuer, Audience: audience, Keys: keys, VerificationKeys: typed, Revisions: s.src, Replay: s.cfg.Replay, Seals: s.src, Grants: grants, Now: s.cfg.Clock}, nil
 }
 
 // Verify checks a capability for the audience the caller is.
