@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/codefly-dev/authority/libraries/hop/go v0.2.1-0.20261129221315-a99d7c853884
-	github.com/codefly-dev/core v0.19.40
+	github.com/codefly-dev/core v0.19.42
 	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
@@ -18,6 +18,7 @@ require (
 	github.com/Masterminds/semver v1.5.0 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
+	github.com/codefly-dev/authority/libraries/authority-client/go v0.4.0 // indirect
 	github.com/go-openapi/analysis v1.0.1 // indirect
 	github.com/go-openapi/errors v0.22.9 // indirect
 	github.com/go-openapi/jsonpointer v1.0.2 // indirect

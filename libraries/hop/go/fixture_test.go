@@ -36,6 +36,8 @@ type signer struct {
 	issuer string
 }
 
+const workContextPurpose = "work-context"
+
 func newSigner(seed string) signer {
 	sum := sha256.Sum256([]byte(seed))
 	return signer{id: "hop-" + seed, key: ed25519.NewKeyFromSeed(sum[:]), issuer: "https://authority.hop.test"}

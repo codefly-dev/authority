@@ -41,6 +41,7 @@ import (
 	"time"
 
 	authorityv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/authority/v1"
+	"github.com/codefly-dev/authority/libraries/authority-client/go/keyset"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/refusal"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/stamp"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/workcontext"
@@ -536,7 +537,7 @@ func (v *Verifier) VerifyToken(ctx context.Context, token string) (Identity, err
 func (v *Verifier) trustFor(ctx context.Context, keyID string) (workcontext.Trust, error) {
 	v.mu.Lock()
 	now := v.now()
-	_, held := v.trust.Keys[keyID]
+	_, held := v.trust.VerificationKeys[keyID]
 	if (!held || now.Sub(v.fetched) > keyMaxAge) && v.inflight == nil && now.Sub(v.tried) >= keyRetry {
 		v.refresh()
 	}
@@ -552,7 +553,9 @@ func (v *Verifier) trustFor(ctx context.Context, keyID string) (workcontext.Trus
 	if err := v.trusted(); err != nil {
 		return workcontext.Trust{}, err
 	}
-	return workcontext.Trust{Issuer: v.trust.Issuer, Keys: v.trust.Keys, Now: v.now}, nil
+	trust := v.trust
+	trust.Now = v.now
+	return trust, nil
 }
 
 // admissionKey is the published hop admission key the admission md carries is
@@ -718,18 +721,9 @@ func (v *Verifier) read(ctx context.Context) (workcontext.Trust, []string, error
 	if err != nil {
 		return workcontext.Trust{}, nil, fmt.Errorf("hop: the authority's published keys cannot be read: %w", err)
 	}
-	trust := workcontext.Trust{Issuer: response.GetIssuer(), Keys: map[string]ed25519.PublicKey{}}
-	for _, key := range response.GetKeys() {
-		if key.GetAlgorithm() != core.Algorithm || (key.GetPurpose() != "" && key.GetPurpose() != workContextPurpose) {
-			continue
-		}
-		if key.GetKeyId() == "" || len(key.GetPublicKey()) != ed25519.PublicKeySize || trust.Keys[key.GetKeyId()] != nil {
-			return workcontext.Trust{}, nil, refusal.InvalidKey
-		}
-		trust.Keys[key.GetKeyId()] = ed25519.PublicKey(slices.Clone(key.GetPublicKey()))
-	}
-	if trust.Issuer == "" || len(trust.Keys) == 0 {
-		return workcontext.Trust{}, nil, refusal.InvalidKey
+	trust, err := keyset.TrustFromKeys(response)
+	if err != nil {
+		return workcontext.Trust{}, nil, err
 	}
 	var admission []string
 	for _, key := range response.GetAdmissionKeys() {
@@ -745,10 +739,6 @@ func (v *Verifier) read(ctx context.Context) (workcontext.Trust, []string, error
 	}
 	return trust, admission, nil
 }
-
-// workContextPurpose is a Work Context key's purpose in Keys. A key published
-// with no purpose, by a host older than admission_keys, is one too.
-const workContextPurpose = "work-context"
 
 // keyIDOf is the key a token names, read only to choose the keys it is judged
 // by; "" when it does not decode, which Authenticate then refuses.
