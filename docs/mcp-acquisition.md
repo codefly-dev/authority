@@ -1,5 +1,14 @@
 # MCP acquisition: settled decisions and remaining integration
 
+> **Decision, 3 December 2026: this is not being built.** The local authority
+> gets no sign-in for external clients, and
+> [authority #52](https://github.com/codefly-dev/authority/issues/52) is closed.
+> The saas host signs an MCP client in to a solution, and a solution that has to
+> be tried with one is composed on that host locally. Everything below records
+> the work as it stood; its "remaining" and "next" steps are not planned.
+> `oauthwire` and the core's client arm (`RegisterClient`, `ClientScopes`,
+> `DelegateToClient`, `IssueForClientDelegation`) have no caller.
+
 Tracking: [authority #52](https://github.com/codefly-dev/authority/issues/52).
 Acquisition is **not enabled**: an ordinary MCP client still cannot complete the
 flow against the local edge. The `oauthwire` package prepares stateless protocol
