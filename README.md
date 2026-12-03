@@ -1268,18 +1268,14 @@ before this bound was introduced retain their original signed expiry. The edge
 requires a lifetime of a
 delegation made from a page ([services/edge](modules/authority/services/edge/README.md#a-page-delegates-a-run-2026-10-28)).
 
-MCP client acquisition is still incomplete. The owner settled a distinct client
-identity registered by a Client ID Metadata Document only (no dynamic client
-registration, RFC 7591: corrected 17 November 2026 to follow the handbook's
-registered-clients decision), explicit background-client consent, and a
-resource declared per solution and resolved by the SDK (issuer: the edge origin).
-The shared core now records scope-free client identities and extends the same
-delegation to them, preserving the client actor through downstream module hops.
-The [acquisition work and owner decisions](docs/mcp-acquisition.md) record the
-tested core path, the host OAuth reuse boundary and the exact continuation point.
-Admission of metadata-document clients, consent, code/refresh exchange and the
-live proof are not yet wired; the new core operations are not exposed through
-the public interface, and no registration endpoint is to be built.
+The local authority signs no external client in, and will not (decided 3 December
+2026): an MCP client that connects to a solution is signed in by the saas host,
+and is tried locally by composing the solution on that host. The shared core
+does record scope-free client identities and extends the same delegation to
+them, preserving the client actor through downstream module hops; nothing calls
+those operations and the public interface does not expose them.
+[The acquisition note](docs/mcp-acquisition.md) keeps the work and the owner's
+decisions behind them.
 
 Revoking a delegation advances the organization's authorization revision in the
 same state update. Previously issued capabilities, including descendants, then
