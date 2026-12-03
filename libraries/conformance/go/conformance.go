@@ -224,7 +224,7 @@ func (c *client) applyManifest(ctx context.Context, f Fixture, alias, kind strin
 	}
 	// A solution receives owner-selected scopes, so it declares owner-aware
 	// checking.
-	document := map[string]any{"scope_ceilings": ceilings, "roles": roles, "owner_aware": true}
+	document := map[string]any{"installation_role": "solution", "scope_ceilings": ceilings, "roles": roles, "owner_aware": true}
 	return c.deliver(ctx, f, alias, kind, generation, kinds, document, 0)
 }
 

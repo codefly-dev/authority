@@ -168,8 +168,9 @@ func (as *accessSuite) deliver(t *testing.T) {
 	f := as.f
 	documents, collections := []string{"admin", "read", "share", "write"}, []string{"admin", "read", "share"}
 	if _, err := as.c.deliver(as.ctx, as.delivery(), f.Store, "module", f.Generation, []string{f.Kind, f.CollectionKind}, map[string]any{
-		"owner_aware":    true,
-		"scope_ceilings": []any{scopeAsk(f.Kind, documents, nil), scopeAsk(f.CollectionKind, collections, nil)},
+		"installation_role": "solution",
+		"owner_aware":       true,
+		"scope_ceilings":    []any{scopeAsk(f.Kind, documents, nil), scopeAsk(f.CollectionKind, collections, nil)},
 	}, 0); err != nil {
 		t.Fatalf("deliver %s: %v", f.Store, err)
 	}
