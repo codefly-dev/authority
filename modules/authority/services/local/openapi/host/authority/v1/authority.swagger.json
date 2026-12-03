@@ -320,11 +320,11 @@
       "properties": {
         "typ": {
           "type": "string",
-          "description": "typ is fixed to \"codefly.work-context/v1\"."
+          "description": "typ is the signature envelope version. The claims fields are shared."
         },
         "algorithm": {
           "type": "string",
-          "description": "algorithm is fixed to \"Ed25519\"."
+          "description": "algorithm names the signature suite bound to typ and the trusted verification key."
         },
         "keyId": {
           "type": "string",

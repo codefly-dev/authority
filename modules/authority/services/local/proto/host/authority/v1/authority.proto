@@ -339,7 +339,8 @@ message KeysResponse {
 message PublicKey {
   // The key id a capability names.
   string key_id = 1;
-  // The signature algorithm; Ed25519.
+  // The signature algorithm for the key purpose. Work Context keys support
+  // Ed25519 and ML-DSA-87; hop admission keys use Ed25519.
   string algorithm = 2;
   // The raw public key bytes.
   bytes public_key = 3;

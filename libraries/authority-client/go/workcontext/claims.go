@@ -9,10 +9,10 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
-	"github.com/codefly-dev/authority/libraries/authority-client/go/refusal"
 	"strings"
 	"time"
 
+	"github.com/codefly-dev/authority/libraries/authority-client/go/refusal"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	core "github.com/codefly-dev/core/workcontext"
 	"google.golang.org/protobuf/proto"
@@ -28,8 +28,9 @@ var ErrUnauthenticated = errors.New("authority: the forwarded Work Context is no
 // the authority interface's Keys answers them. It is resolved from the host,
 // never typed in.
 type Trust struct {
-	Issuer string
-	Keys   map[string]ed25519.PublicKey
+	Issuer           string
+	Keys             map[string]ed25519.PublicKey
+	VerificationKeys core.VerificationKeys
 	// Now is the clock the window is judged at; nil means time.Now.
 	Now func() time.Time
 }
@@ -43,7 +44,7 @@ type Claims struct {
 }
 
 // AuthenticateToken authenticates one Work Context with Core's Inspector:
-// canonical decode, the issuer pin, the Ed25519 signature under the published
+// canonical decode, the issuer pin, the signature under the published
 // key the token names, the audience is this module, not-before and expiry
 // within Core's skew, and the chain's structure and attenuation. It returns the
 // claims, or a caller-safe refusal.Reason naming why they must not be believed.
@@ -65,10 +66,10 @@ func AuthenticateToken(token, audience string, trust Trust) (*Claims, error) {
 	if audience == "" {
 		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, refusal.Configuration)
 	}
-	if trust.Issuer == "" || len(trust.Keys) == 0 {
+	if trust.Issuer == "" || (len(trust.Keys) == 0 && len(trust.VerificationKeys) == 0) {
 		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, refusal.InvalidKey)
 	}
-	inspector := core.Inspector{Issuer: trust.Issuer, Keys: trust.Keys, Now: trust.Now}
+	inspector := core.Inspector{Issuer: trust.Issuer, Keys: trust.Keys, VerificationKeys: trust.VerificationKeys, Now: trust.Now}
 	if _, err := inspector.Inspect(token, audience); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, safeReason(err))
 	}
