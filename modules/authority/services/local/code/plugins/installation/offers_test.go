@@ -279,3 +279,30 @@ func TestReviewedInstallationRolesStayInTheReviewedSnapshot(t *testing.T) {
 		t.Fatalf("the reviewed user role carries no wiki.page scope: %v", got.GetRoles())
 	}
 }
+
+func TestInstallationRoleIsReviewedAndKeptOutOfGrantChoices(t *testing.T) {
+	k := testkit.New(t)
+	m := testkit.Wiki(2)
+	m.InstallationRole = "solution"
+	m.Roles["solution"] = []*basev1.WorkScopeV1{testkit.Scope("wiki.page", "publish")}
+	if _, err := k.State.ApplyManifest(m); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := k.State.Service().ReviewOffer(context.Background(), mustCaller(t, k, "fixture-alex"), "acme", "wiki")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := (&Plugin{State: k.State}).review(offer, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetInstallationRole() != "solution" || !slices.Equal(got.GetInstallation().GetRoles(), []string{"admin", "user"}) {
+		t.Fatalf("machine selector %q, grant choices %v", got.GetInstallationRole(), got.GetInstallation().GetRoles())
+	}
+	for _, role := range got.GetRoles() {
+		if role.GetName() == "solution" && len(role.GetScopes()) == 1 && slices.Equal(role.GetScopes()[0].GetActions(), []string{"publish"}) {
+			return
+		}
+	}
+	t.Fatalf("machine scope missing from consent: %v", got.GetRoles())
+}

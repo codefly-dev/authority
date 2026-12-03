@@ -47,11 +47,11 @@ func sc(kind string, actions ...string) *basev1.WorkScopeV1 {
 
 func solution(name string) domain.Module {
 	note := name + ".note"
-	return domain.Module{Name: name, Principal: name, Kind: domain.KindSolution, Generation: 1, OwnerAware: true,
+	return domain.Module{Name: name, Principal: name, Kind: domain.KindSolution, InstallationRole: domain.SolutionRole, Generation: 1, OwnerAware: true,
 		ResourceKinds: []*basev1.WorkScopeV1{sc(note, "read", "write")},
 		Bindings: map[string]domain.Binding{"store": {ID: "store", Audience: "store",
 			InvokeScopes: []*basev1.WorkScopeV1{sc(docKind, "admin", "read", "share", "write"), sc(collectionKind, "admin", "read", "share")}}},
-		Roles: map[string][]*basev1.WorkScopeV1{
+		Roles: map[string][]*basev1.WorkScopeV1{domain.SolutionRole: {sc(note, "read", "write"), sc(docKind, "admin", "read", "share", "write"), sc(collectionKind, "admin", "read", "share")},
 			domain.AdminRole: {sc(note, "read", "write"), sc(docKind, "admin", "read", "share", "write"), sc(collectionKind, "admin", "read", "share")},
 			domain.UserRole:  {sc(note, "read"), sc(docKind, "read", "share")},
 		}}
@@ -124,7 +124,7 @@ func (w *world) install(org, admin, target string) domain.Installation {
 		w.t.Fatal(err)
 	}
 	approval.OperationID = uuid.NewString()
-	inst, err := w.auth.Install(w.ctx, w.person(admin), org, target, domain.AdminRole, admin, &approval, nil)
+	inst, err := w.auth.Install(w.ctx, w.person(admin), org, target, "", admin, &approval, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}

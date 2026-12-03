@@ -52,7 +52,7 @@ func TestTheExportedApprovedDeclarationIsIssuancesChoice(t *testing.T) {
 	// Issuance holds the user to exactly what the rule answers.
 	exactly(t, h.must(h.root("maya", "a")), "a.note", h.principal(acme, "a"), []string{"read"})
 
-	if _, err := h.svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "remi", h.approval(acme, "a"), nil); err != nil {
+	if _, err := h.svc.Install(h.ctx, h.admin(acme), acme, "a", "", "remi", h.approval(acme, "a"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if m := declared(); m.Generation != 2 || !slices.Equal(m.Roles["user"][0].GetActions(), []string{"read", "write"}) {
@@ -118,7 +118,7 @@ func TestAGoverningScopeAddedByARedeliveryWaitsForApproval(t *testing.T) {
 	if m.Generation != 1 || len(m.SourceGovernance) != 0 {
 		t.Fatalf("before approval the declaration at generation %d governs by %v", m.Generation, m.SourceGovernance)
 	}
-	if _, err := h.svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "remi", h.approval(acme, "a"), nil); err != nil {
+	if _, err := h.svc.Install(h.ctx, h.admin(acme), acme, "a", "", "remi", h.approval(acme, "a"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if m, err = h.svc.ApprovedDeclaration(h.ctx, h.stored(acme, "a")); err != nil || m.Generation != 2 || len(m.SourceGovernance) != 1 {
@@ -153,7 +153,7 @@ func TestALegacyConsentApprovesNoGoverningScope(t *testing.T) {
 	if len(m.SourceGovernance) != 0 {
 		t.Fatalf("a legacy consent approves the governing scopes %v it never saw", m.SourceGovernance)
 	}
-	if _, err := h.svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "remi", h.approval(acme, "a"), nil); err != nil {
+	if _, err := h.svc.Install(h.ctx, h.admin(acme), acme, "a", "", "remi", h.approval(acme, "a"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if m, err = h.svc.ApprovedDeclaration(h.ctx, h.stored(acme, "a")); err != nil || len(m.SourceGovernance) != 1 {
@@ -172,6 +172,7 @@ func TestADeliveryGoverningByAnActionItDoesNotServeIsRefused(t *testing.T) {
 	m.ResourceKinds = []*basev1.WorkScopeV1{sc("a.note", "read")}
 	m.Roles["admin"] = []*basev1.WorkScopeV1{sc("a.note", "read"), sc(kind, "create", "read", "write")}
 	m.Roles[domain.AdminRole] = []*basev1.WorkScopeV1{sc("a.note", "read"), sc(kind, "admin", "create", "read", "write")}
+	m.Roles[domain.SolutionRole] = nil
 	m.SourceGovernance = []*basev1.WorkScopeV1{sc("a.note", "write")}
 	if _, err := h.svc.ApplyModule(h.ctx, m); err == nil || !strings.Contains(err.Error(), "which its own ceiling does not name") {
 		t.Fatalf("a governing action the solution does not serve: %v", err)

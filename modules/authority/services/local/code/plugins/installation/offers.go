@@ -118,7 +118,9 @@ func (p *Plugin) review(offer authority.ReviewedOffer, bindings map[string]*runn
 		// Use the reviewed role names, never a second read of a later delivery.
 		roles := make([]string, 0, len(projected.Roles))
 		for _, role := range projected.Roles {
-			roles = append(roles, role.Name)
+			if domain.IsRole(role.Name) {
+				roles = append(roles, role.Name)
+			}
 		}
 		out.Installation = wireInstallation(*projected.Installation, roles, offer.UpgradeAvailable)
 	}

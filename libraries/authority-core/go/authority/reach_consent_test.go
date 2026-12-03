@@ -117,7 +117,7 @@ func TestAModulesRedeliveryThatWidensASolutionsReachOffersAnUpgrade(t *testing.T
 	// A consent tuple reviewed before the widening no longer installs.
 	stale := *h.approval(acme, "a")
 	stale.ReachDigest = before.Consent.ReachDigest
-	_, err = h.svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "alex", &stale, nil)
+	_, err = h.svc.Install(h.ctx, h.admin(acme), acme, "a", "", "alex", &stale, nil)
 	refused(t, err, "INSTALLATION_APPROVAL_REACH_CHANGED")
 
 	up := h.install(acme, "a")

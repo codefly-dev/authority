@@ -20,7 +20,7 @@ func TestARoleNamedOwnerAdministersNothing(t *testing.T) {
 	code(t, err, domain.Denied)
 	_, err = h.svc.Review(h.ctx, olga, acme, "c")
 	refused(t, err, `requires an administrator of organization "acme"`)
-	_, err = h.svc.Install(h.ctx, olga, acme, "c", "admin", olga.ID, h.approval(acme, "c"), nil)
+	_, err = h.svc.Install(h.ctx, olga, acme, "c", "", olga.ID, h.approval(acme, "c"), nil)
 	refused(t, err, `installation administration requires an administrator of organization "acme"`)
 	refused(t, h.svc.Uninstall(h.ctx, olga, acme, inst), "olga is not an administrator of acme")
 	_, err = h.svc.GrantRole(h.ctx, olga, authority.RoleRequest{Organization: acme, InstallationID: inst, Role: "admin", PersonID: "olga"})

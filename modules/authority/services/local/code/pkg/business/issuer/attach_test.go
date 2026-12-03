@@ -38,11 +38,12 @@ func TestAttachmentNeedsTheKindsOneServingModule(t *testing.T) {
 // documents, and reads the collections its installation owns.
 func ownKindSolution(t *testing.T, k *testkit.Kit) string {
 	t.Helper()
-	m := state.Manifest{Name: "proposals", Principal: "proposals", Kind: "solution", OwnerAware: true, Generation: 1,
+	m := state.Manifest{Name: "proposals", Principal: "proposals", Kind: "solution", InstallationRole: "solution", OwnerAware: true, Generation: 1,
 		ResourceKinds: []*basev1.WorkScopeV1{testkit.Scope("proposals.item", "create", "read")},
 		Bindings: map[string]state.Binding{"documents": {ID: "documents", Audience: "documents",
 			InvokeScopes: []*basev1.WorkScopeV1{testkit.Scope("documents.collection", "read", "admin")}}},
 		Roles: map[string][]*basev1.WorkScopeV1{
+			"solution":      {testkit.Scope("documents.collection", "admin")},
 			state.AdminRole: {testkit.Scope("proposals.item", "create")},
 			"user":          {testkit.Scope("documents.collection", "admin")},
 		},
@@ -53,7 +54,7 @@ func ownKindSolution(t *testing.T, k *testkit.Kit) string {
 	if _, err := k.State.ApplyManifest(m); err != nil {
 		t.Fatal(err)
 	}
-	inst, err := k.State.InstallAsHost(context.Background(), "acme", "proposals", "user", "alex")
+	inst, err := k.State.InstallAsHost(context.Background(), "acme", "proposals", "", "alex")
 	if err != nil {
 		t.Fatal(err)
 	}

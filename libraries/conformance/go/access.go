@@ -192,9 +192,11 @@ func (as *accessSuite) deliverSolution(t *testing.T, s SolutionUnderTest, genera
 		bindings = append(bindings, solutionhost.AuthorityBinding{ID: "reader", Audience: f.Store, Operations: map[string][]string{"invoke": {f.Kind + ":read"}}})
 	}
 	if _, err := as.c.deliver(as.ctx, as.delivery(), s.Solution, "solution", generation, []string{own}, map[string]any{
-		"owner_aware":    true,
-		"scope_ceilings": []any{scopeAsk(own, []string{"read", "write"}, nil)},
+		"installation_role": "solution",
+		"owner_aware":       true,
+		"scope_ceilings":    []any{scopeAsk(own, []string{"read", "write"}, nil)},
 		"roles": []any{
+			map[string]any{"name": "solution", "scopes": []any{scopeAsk(f.Kind, []string{"read"}, nil)}},
 			map[string]any{"name": "admin", "scopes": []any{scopeAsk(own, []string{"read", "write"}, nil), scopeAsk(f.Kind, documents, nil), scopeAsk(f.CollectionKind, collections, nil)}},
 			map[string]any{"name": "user", "scopes": []any{scopeAsk(own, []string{"read"}, nil), scopeAsk(f.Kind, user, nil)}},
 		},

@@ -111,10 +111,10 @@ func TestARoleRevokedOnAnInstallationTheCapabilityIsNotSealedToEndsIt(t *testing
 		// issues one must move the epoch on the installations binding to the
 		// audience too.
 		h := newHarness(t)
-		front := domain.Module{Name: "front", Principal: "front", Kind: domain.KindSolution, Generation: 1, OwnerAware: true,
+		front := domain.Module{Name: "front", Principal: "front", InstallationRole: domain.SolutionRole, Kind: domain.KindSolution, Generation: 1, OwnerAware: true,
 			ResourceKinds: []*basev1.WorkScopeV1{sc("front.note", "read")},
 			Bindings:      map[string]domain.Binding{"a": {ID: "a", Audience: "a", InvokeScopes: []*basev1.WorkScopeV1{sc("a.note", "read")}}},
-			Roles: map[string][]*basev1.WorkScopeV1{domain.AdminRole: {sc("front.note", "read")},
+			Roles: map[string][]*basev1.WorkScopeV1{domain.SolutionRole: nil, domain.AdminRole: {sc("front.note", "read")},
 				domain.UserRole: {sc("front.note", "read"), sc("a.note", "read")}}}
 		if _, err := h.svc.ApplyModule(h.ctx, front); err != nil {
 			t.Fatal(err)

@@ -104,7 +104,7 @@ func TestAComposedModuleReadsAsDelivered(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	m, err := h.svc.Composed(h.ctx, "a")
-	if err != nil || m.Principal != "a" || m.Kind != domain.KindSolution || len(m.Roles) != 2 {
+	if err != nil || m.Principal != "a" || m.Kind != domain.KindSolution || len(m.Roles) != 3 {
 		t.Fatalf("composed %+v %v", m, err)
 	}
 	_, err = h.svc.Composed(h.ctx, "absent")
@@ -114,7 +114,7 @@ func TestAComposedModuleReadsAsDelivered(t *testing.T) {
 func TestInstallingAnInstalledTargetNamesIt(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	_, err := h.svc.InstallAsHost(h.ctx, acme, "a", "admin", "alex", nil)
+	_, err := h.svc.InstallAsHost(h.ctx, acme, "a", "", "alex", nil)
 	code(t, err, domain.Denied)
 	if !errors.Is(err, domain.ErrAlreadyInstalled) {
 		t.Fatalf("an installed target's refusal names it: %v", err)

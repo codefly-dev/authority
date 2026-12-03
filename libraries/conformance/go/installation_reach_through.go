@@ -69,7 +69,7 @@ func (c *client) reachThroughConsent(t *testing.T, ctx context.Context, f Fixtur
 		install := func(t *testing.T) string {
 			t.Helper()
 			return str(c.must(t, adminCtx, "host.installation.v1.InstallationService", "Install", map[string]any{"organization_id": f.Organization, "target": throughSolution,
-				"role": "admin", "owner_person_id": str(admin, "person_id"), "approval": c.reviewInstallation(t, adminCtx, f.Organization, throughSolution)}), "id")
+				"owner_person_id": str(admin, "person_id"), "approval": c.reviewInstallation(t, adminCtx, f.Organization, throughSolution)}), "id")
 		}
 		id := install(t)
 		c.must(t, adminCtx, "host.installation.v1.InstallationService", "GrantRole", map[string]any{"organization_id": f.Organization, "installation_id": id, "role": "user", "person_id": str(holder, "person_id")})
@@ -247,7 +247,7 @@ func (c *client) reachThroughConsent(t *testing.T, ctx context.Context, f Fixtur
 				t.Fatalf("deliver %s: %v", pagedSolution, err)
 			}
 			installed := str(c.must(t, adminCtx, "host.installation.v1.InstallationService", "Install", map[string]any{"organization_id": f.Organization, "target": pagedSolution,
-				"role": "admin", "owner_person_id": str(admin, "person_id"), "approval": c.reviewInstallation(t, adminCtx, f.Organization, pagedSolution)}), "id")
+				"owner_person_id": str(admin, "person_id"), "approval": c.reviewInstallation(t, adminCtx, f.Organization, pagedSolution)}), "id")
 			c.must(t, adminCtx, "host.installation.v1.InstallationService", "GrantRole", map[string]any{"organization_id": f.Organization, "installation_id": installed, "role": "user", "person_id": str(holder, "person_id")})
 			root, err := c.call(as(ctx, holder), "host.authority.v1.AuthorityService", "Issue", map[string]any{"person": map[string]any{}, "audience": pagedSolution, "operation_binding_id": "paged"})
 			if err != nil {

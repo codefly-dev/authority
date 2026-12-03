@@ -70,8 +70,8 @@ func servedWhole(m domain.Module, kind, action string) bool {
 // of kind: what a person holding that role is issued on an installation.
 func GrantedByARole(m domain.Module, kind, action string) bool {
 	asked := []*basev1.WorkScopeV1{{ResourceKind: kind, Actions: []string{action}}}
-	for _, scopes := range m.Roles {
-		if scope.Attenuates(asked, scopes) {
+	for role, scopes := range m.Roles {
+		if domain.IsRole(role) && scope.Attenuates(asked, scopes) {
 			return true
 		}
 	}

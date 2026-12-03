@@ -18,13 +18,14 @@ import (
 const contract = `schema: codefly/module-contract/v1
 principal: notebook
 owner_aware: true
-installation_role: none
+installation_role: solution
 namespaces: []
 queues: []
 scope_ceilings:
     - resource_kind: notebook.note
       actions: [read, write]
 roles:
+    - name: solution
     - name: admin
       scopes:
           - resource_kind: notebook.note
@@ -99,6 +100,14 @@ func rows() []roleplan.Row {
 
 func TestAPlanTheAuthorityFollowsHolds(t *testing.T) {
 	roleplan.Assert(t, roleplan.Plan{Product: product(t, contract), Rows: rows()})
+}
+
+// A product that signs a human role instead of a machine role cannot pass
+// its role plan, even if its human grants would otherwise satisfy every row.
+func TestAPlanRefusesAHumanMachineSelector(t *testing.T) {
+	c := strings.Replace(contract, "installation_role: solution", "installation_role: admin", 1)
+	c = strings.Replace(c, "    - name: solution\n", "", 1)
+	problems(t, roleplan.Plan{Product: product(t, c), Rows: rows()}, "must declare and select the solution installation role")
 }
 
 // problems runs a plan expected to fail and requires each of want among its
@@ -229,6 +238,8 @@ func TestARefusalThatIsNoDenialIsNoStage(t *testing.T) {
 // administrator's consent.
 func page(t *testing.T, c string) roleplan.Product {
 	t.Helper()
+	c = strings.Replace(c, "installation_role: solution", "installation_role: none", 1)
+	c = strings.Replace(c, "    - name: solution\n", "", 1)
 	p := product(t, c)
 	p.Kind = domain.KindModule
 	return p

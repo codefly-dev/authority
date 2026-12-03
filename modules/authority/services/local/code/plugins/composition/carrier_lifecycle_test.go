@@ -434,7 +434,7 @@ func TestSignedCarrierReplayCannotAttachToAnExplicitReinstallation(t *testing.T)
 		t.Fatal(err)
 	}
 	k.State.OnInstall(nil)
-	fresh, err := k.State.InstallAsHost(ctx, "acme", "conformance-solution", "user", "alex")
+	fresh, err := k.State.InstallAsHost(ctx, "acme", "conformance-solution", "", "alex")
 	if err != nil {
 		t.Fatal(err)
 	}

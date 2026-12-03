@@ -97,6 +97,7 @@ role admin
   capability conformance-declared-store /conformance.declared.Store/Put requires conformance-declared-store.item [write] tools []
   reach binding conformance-declared > conformance-declared-store: conformance-declared-store.item [read write] operations [/conformance.declared.Store/Get /conformance.declared.Store/Ping /conformance.declared.Store/Put]
   reach role conformance-declared (installation): conformance-declared.page [publish read write] operations [GET /pages/{id} GET /status POST /pages/{id}/publish PUT /pages/{id}]
+role solution
 role user
   scope conformance-declared-store.item [read write] attached-only ids []
   scope conformance-declared.page [read]
@@ -119,6 +120,7 @@ role admin
   capability conformance-declared-store /conformance.declared.Store/Get requires conformance-declared-store.item [read] tools []
   reach binding conformance-declared > conformance-declared-store: conformance-declared-store.item [read] operations [/conformance.declared.Store/Get /conformance.declared.Store/Ping]
   reach role conformance-declared (installation): conformance-declared.page [publish read write] operations [GET /pages/{id} GET /status POST /pages/{id}/publish PUT /pages/{id}]
+role solution
 role user
   scope conformance-declared-store.item [read] attached-only ids []
   scope conformance-declared.page [read]
@@ -215,7 +217,7 @@ func (c *client) solutionDeclaration(t *testing.T, ctx context.Context, f Fixtur
 		admin := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.AdminToken})
 		adminCtx := as(ctx, admin)
 		inst := c.must(t, adminCtx, "host.installation.v1.InstallationService", "Install", map[string]any{
-			"organization_id": f.Organization, "target": declaredSolution, "role": "user", "owner_person_id": str(admin, "person_id"),
+			"organization_id": f.Organization, "target": declaredSolution, "owner_person_id": str(admin, "person_id"),
 			"approval": c.reviewInstallation(t, adminCtx, f.Organization, declaredSolution)})
 		if enumName(inst, "status") != "STATUS_ACTIVE" {
 			t.Fatalf("%s is %s; the host's install step must converge for the suite's solutions", declaredSolution, enumName(inst, "status"))

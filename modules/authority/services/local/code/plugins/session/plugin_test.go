@@ -275,7 +275,7 @@ func TestTheGrantEpochDiffersWheneverWhatTheSessionHoldsDiffers(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved("the installation ended", bob)
-	if _, err := k.State.InstallAsHost(ctx, "acme", "wiki", state.UserRole, "alice"); err != nil {
+	if _, err := k.State.InstallAsHost(ctx, "acme", "wiki", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if err := k.State.GrantRole(domain.RoleGrant{InstallationID: wiki, Role: state.UserRole, PersonID: "bob"}); err != nil {

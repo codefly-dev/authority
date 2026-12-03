@@ -17,11 +17,16 @@ import (
 // Uses generated messages, both real signatures and actual ApplyManifest
 // persistence. CLI producer construction is qualified by the CLI owner.
 func TestSignedInstallationDeclarationsReachStoredModule(t *testing.T) {
-	for _, selector := range []string{"", "none", "user"} {
+	for _, selector := range []string{"solution", "none", "user"} {
 		t.Run(selector, func(t *testing.T) {
 			p, k := verifying(t)
 			req := carrier(t, k, "wiki", solutionhost.KindSolution, 2, []string{"wiki.page"}, installationDocument(selector), installationManifest(selector))
-			if _, err := p.ApplyManifest(context.Background(), req); err != nil {
+			if _, err := p.ApplyManifest(context.Background(), req); selector != "solution" {
+				if err == nil {
+					t.Fatal("admitted a fresh solution with a human or absent machine role")
+				}
+				return
+			} else if err != nil {
 				t.Fatal(err)
 			}
 			got, ok := k.State.Module("wiki")
@@ -34,7 +39,11 @@ func TestSignedInstallationDeclarationsReachStoredModule(t *testing.T) {
 
 func installationDocument(selector string) *compositionv1.AuthorityManifestV1 {
 	page := scope("wiki.page", "read", "write")
-	return &compositionv1.AuthorityManifestV1{InstallationRole: selector, EdgeDependencies: []*compositionv1.EdgeDependencyV1{{Module: "z-principal", Presence: "required"}, {Module: "a-principal", Presence: "optional"}}, ScopeCeilings: []*authorityv1.WorkScopeV1{page}, Roles: []*compositionv1.RoleV1{{Name: state.AdminRole, Scopes: []*authorityv1.WorkScopeV1{page}}, {Name: state.UserRole, Scopes: []*authorityv1.WorkScopeV1{page}}}}
+	doc := &compositionv1.AuthorityManifestV1{InstallationRole: selector, EdgeDependencies: []*compositionv1.EdgeDependencyV1{{Module: "z-principal", Presence: "required"}, {Module: "a-principal", Presence: "optional"}}, ScopeCeilings: []*authorityv1.WorkScopeV1{page}, Roles: []*compositionv1.RoleV1{{Name: state.AdminRole, Scopes: []*authorityv1.WorkScopeV1{page}}, {Name: state.UserRole, Scopes: []*authorityv1.WorkScopeV1{page}}}}
+	if selector == "solution" {
+		doc.Roles = append(doc.Roles, &compositionv1.RoleV1{Name: selector})
+	}
+	return doc
 }
 
 func installationManifest(selector string) func(*solutionhost.ModuleManifest) {

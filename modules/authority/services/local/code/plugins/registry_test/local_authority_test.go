@@ -59,10 +59,11 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 		"model":     testkit.Documents(1).Bindings["model"],
 	}
 	source.Roles["user"] = append(source.Roles["user"], testkit.Scope("directory.entry", "read"), testkit.Scope("documents", "read"), testkit.Scope("modelservice.profiles", "read"), testkit.Scope("modelservice.datasets", "read"))
+	source.Roles["solution"] = source.Roles["user"]
 	if _, err := k.State.ApplyManifest(source); err != nil {
 		t.Fatal(err)
 	}
-	installedChain, err := k.State.InstallAsHost(context.Background(), "acme", source.Name, "user", "alex")
+	installedChain, err := k.State.InstallAsHost(context.Background(), "acme", source.Name, "", "alex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,12 +151,12 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 	owned := map[string]string{}
 	for _, solution := range []string{"conformance-owner-a", "conformance-owner-b"} {
 		note := testkit.Scope(solution+".note", "read")
-		m := state.Manifest{Name: solution, Principal: solution, Kind: "solution", OwnerAware: true, Generation: 1, ResourceKinds: []*basev1.WorkScopeV1{note},
-			Roles: map[string][]*basev1.WorkScopeV1{state.AdminRole: {note}, "user": {note}}}
+		m := state.Manifest{Name: solution, Principal: solution, Kind: "solution", InstallationRole: "solution", OwnerAware: true, Generation: 1, ResourceKinds: []*basev1.WorkScopeV1{note},
+			Roles: map[string][]*basev1.WorkScopeV1{"solution": {note}, state.AdminRole: {note}, "user": {note}}}
 		if _, err := k.State.ApplyManifest(m); err != nil {
 			t.Fatal(err)
 		}
-		inst, err := k.State.InstallAsHost(context.Background(), "acme", solution, "user", "alex")
+		inst, err := k.State.InstallAsHost(context.Background(), "acme", solution, "", "alex")
 		if err != nil {
 			t.Fatal(err)
 		}

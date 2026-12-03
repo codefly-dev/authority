@@ -394,14 +394,19 @@ whoever installs the solution holds it on that installation, which is the
 install-and-configure surface, and its holder administers the installation's
 role grants and approves a module page's pending update. `user` reads and
 writes the target's own content; like any role, it holds only the scopes it
-declares. The two names are the only two (`domain.IsRole`), and the authority
-holds every path to them at run time, beside core's module contract rule,
-which holds a contract to them when it is rendered:
+declares. The two human roles are the only ones offered to people and teams.
 
-- **A delivery declaring any other role is refused by that name**
-  (`decide.RoleNames`, `decide.PageRoles`), for a solution and for a module
-  page, admitted or applied, beside the two or in place of one. A declaration
-  with no `admin`, or no `user`, is refused saying which is missing.
+Each new solution delivery must declare a third role named `solution` and select it with
+`installation_role: solution`. The installation principal alone exercises
+this role through its solution workload. An entry `- name: solution` with
+no scopes grants no standing operation. A scoped entry grants only the
+declared operations at the approved installation and binding. Review shows
+these scopes before consent. Each installation has its own principal.
+Existing installations retain their human grants and data. Installation-owned work requires a reviewed upgrade when the stored selector is absent, names a human role, or is `none`.
+
+- **The machine role belongs only to a solution installation.** Module
+  pages cannot declare it. An installation whose signed selector names
+  another role cannot acquire it through an install request.
 - **Nobody is granted another name** (`decide.ChangeRole`): the organisation's
   administrator is refused `role "<name>" is neither "admin" nor "user"`.
 - **A grant of another name that a store still holds is held as nothing**
@@ -1769,21 +1774,20 @@ Nil and empty dependency lists mean the same declaration. Absent fields are
 omitted from `domain.Module` JSON, preserving the old review digest. Changes to
 nonempty fields change the consent digest and require a fresh review.
 
-`Install` uses the declaration as follows: an absent selector retains explicit
-caller selection; a named selector selects that declared role, accepting an empty
-request or the same role; literal `none` accepts only an empty role request and
-creates no standing authority. A caller may never submit `none` as a role. A
-conflicting caller role refuses. Canonical `Installation.AgentRole` retains
-`none` as a no-standing-authority marker, not a role or grant row. The installation
-still has its stable principal and can use pending-only setup delivery. Ordinary
-installation issuance refuses, and neither installer nor any person/team receives
-an automatic grant. Existing admin-role and nonempty-role rules are unchanged.
+Solutions select the signed `solution` role for every fresh install or upgrade.
+The install request may omit that selector or repeat it. Only the declaration
+determines the permissions the machine holds. An empty role still has a stable
+installation principal and supports pending-only setup delivery. People and teams
+receive human roles through separate grants. Stored legacy solutions remain
+readable and their machine credentials require an approved migration. Module
+installations keep their declared selector or the no-standing-authority marker.
 
 Hosts persist the original request separately from the effective machine role:
 retry the original empty role request, never the stored `none` marker. Consent
 intent, pending retry, revocation and final acknowledgement fences still apply.
-This does not implement active installation re-consent or migrate existing active
-installations to a new role selector.
+An administrator migrates an active legacy solution installation by reviewing
+the new delivery and approving its upgrade through Install. The installation
+keeps its principal and human grants across that upgrade.
 
 The new fields and reserved setup-method comments are exported through maintained
 Codefly generation into local bindings, contracts and Go/Python/TypeScript clients.

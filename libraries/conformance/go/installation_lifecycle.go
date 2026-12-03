@@ -74,7 +74,7 @@ func (c *client) installationLifecycle(t *testing.T, ctx context.Context, f Fixt
 		resultCh := make(chan result, 1)
 		installCtx, cancel := context.WithTimeout(adminCtx, 10*time.Second)
 		defer cancel()
-		request := map[string]any{"organization_id": f.Organization, "target": l.Target, "role": "user", "owner_person_id": str(admin, "person_id"), "approval": c.reviewInstallation(t, adminCtx, f.Organization, l.Target)}
+		request := map[string]any{"organization_id": f.Organization, "target": l.Target, "owner_person_id": str(admin, "person_id"), "approval": c.reviewInstallation(t, adminCtx, f.Organization, l.Target)}
 		t.Run("administrator loss after review refuses apply", func(t *testing.T) {
 			if err := l.SetAdministrator(ctx, false); err != nil {
 				t.Fatal(err)

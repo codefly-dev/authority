@@ -270,7 +270,9 @@ func soundComposition(r *rand.Rand) []domain.Module {
 				}
 				return slices.Clone(m.ResourceKinds)
 			}
+			m.InstallationRole = domain.SolutionRole
 			m.Kind, m.Roles = domain.KindSolution, map[string][]*basev1.WorkScopeV1{domain.AdminRole: role(), domain.UserRole: role()}
+			m.Roles[domain.SolutionRole] = m.Roles[domain.AdminRole]
 		}
 		out = append(out, m)
 	}
@@ -322,8 +324,8 @@ func TestTheRuntimeNeverAdmitsBeyondReach(t *testing.T) {
 				var inst domain.Installation
 				var err error
 				if consented {
-					inst = h.installAs(acme, "app", domain.AdminRole)
-				} else if inst, err = h.svc.InstallAsHost(h.ctx, acme, "app", domain.AdminRole, "alex", nil); err != nil {
+					inst = h.installAs(acme, "app", "")
+				} else if inst, err = h.svc.InstallAsHost(h.ctx, acme, "app", "", "alex", nil); err != nil {
 					t.Fatalf("seed %d: %v", seed, err)
 				}
 				h.grant("app", domain.AdminRole, "maya")
@@ -370,7 +372,7 @@ func TestTheRuntimeNeverAdmitsBeyondReach(t *testing.T) {
 			}
 			app := byPrincipal["app"]
 			person := boundOf(decide.JointRoles, scope.Unowned(append(slices.Clone(app.Roles[domain.AdminRole]), app.Roles[domain.UserRole]...)))
-			agent := boundOf(domain.AdminRole, nil)
+			agent := boundOf(domain.SolutionRole, nil)
 			verify := func(b bound, u, c authority.Issued, module string, chain []string) {
 				// What a capability carries for kinds its audience does not
 				// serve (a root naming a binding) is usable only further on.

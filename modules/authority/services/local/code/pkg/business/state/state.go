@@ -441,7 +441,7 @@ func (s *State) performInstall(ctx context.Context, i FixtureInstallation, inten
 		return fmt.Errorf("%w: fixture installation attempt %s was revoked or changed", ErrStale, id)
 	}
 	if !found || existing.Status != domain.Active {
-		inst, err := s.svc.InstallAsHost(ctx, i.Organization, i.Target, i.Role, i.Owner, s.installStep)
+		inst, err := s.svc.InstallAsHost(ctx, i.Organization, i.Target, "", i.Owner, s.installStep)
 		if intent != nil && inst.Revision != 0 {
 			s.mu.Lock()
 			intent.revision = inst.Revision

@@ -316,7 +316,10 @@ func (s *Service) pageRoles(m domain.Module, a admission, reread bool) error {
 	if a.replay || reread {
 		return decide.RoleNames(m)
 	}
-	return decide.PageRoles(m)
+	if err := decide.PageRoles(m); err != nil {
+		return err
+	}
+	return requireSolutionRole(m)
 }
 
 // ApplyModule records a delivered module at a newer generation and holds a
@@ -926,10 +929,6 @@ func (s *Service) install(ctx context.Context, authorize func(Tx) error, caller 
 			return domain.Missing("%q is not a composed solution; a module is installed by composition, and only the upgrade of a page's active installation is approved here", target)
 		}
 		generation = m.Generation
-		selectedRole, err = installationRole(m, agentRole)
-		if err != nil {
-			return err
-		}
 		reach, err := reachIn(tx, m)
 		if err != nil {
 			return err
@@ -951,6 +950,11 @@ func (s *Service) install(ctx context.Context, authorize func(Tx) error, caller 
 				inst, replayed = existing, true
 				return nil
 			}
+		}
+		var roleErr error
+		selectedRole, roleErr = installationRole(m, agentRole)
+		if roleErr != nil {
+			return roleErr
 		}
 		if err == nil && existing.Status == domain.Pending {
 			if existing.AgentRole != selectedRole || existing.InstalledBy != installedBy {
@@ -1110,12 +1114,26 @@ func receipt(a *domain.ConsentApproval, intent string, revision uint64, m domain
 	return r
 }
 
+// requireSolutionRole gates new deliveries and installations. Persisted
+// declarations can still be reread so people keep their reviewed grants.
+func requireSolutionRole(m domain.Module) error {
+	if m.Kind == domain.KindSolution {
+		if _, declared := m.Roles[domain.SolutionRole]; !declared || m.InstallationRole != domain.SolutionRole {
+			return domain.Refuse("solution %s must declare and select the solution installation role", m.Name)
+		}
+	}
+	return nil
+}
+
 // installationRole applies the signed declaration, not a preference derived from
 // role order, human grants or bindings. The request is left unchanged for consent
 // intent and transaction retries. "none" is a stored marker, not a role lookup.
 func installationRole(m domain.Module, requested string) (string, error) {
 	if requested == domain.NoInstallationRole {
 		return "", domain.Refuse("none is an installation_role declaration, not a caller-supplied role")
+	}
+	if err := requireSolutionRole(m); err != nil {
+		return "", err
 	}
 	selected := m.InstallationRole
 	if selected == "" && requested == "" && m.Kind != domain.KindSolution {

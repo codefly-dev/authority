@@ -51,7 +51,7 @@ func TestEveryChangeIsJournaledInItsOwnTransaction(t *testing.T) {
 		{"an installation uninstalled", func() error { return svc.Uninstall(h.ctx, alex, acme, inst) },
 			domain.Event{Kind: domain.InstallationUninstalled, Organization: acme, Actor: "alex", Subject: inst}},
 		{"an installation requested and activated", func() error {
-			_, err := svc.Install(h.ctx, alex, acme, "a", "admin", "alex", h.approval(acme, "a"), nil)
+			_, err := svc.Install(h.ctx, alex, acme, "a", "", "alex", h.approval(acme, "a"), nil)
 			return err
 		}, domain.Event{Kind: domain.InstallationActivated, Organization: acme, Actor: "alex", Subject: inst}},
 		{"a module applied", func() error {

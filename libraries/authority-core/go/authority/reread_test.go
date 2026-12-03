@@ -84,7 +84,7 @@ func TestARereadOfTheHeldGenerationWidensNothingUntilTheUpgradeIsApproved(t *tes
 
 	// The administrator approves the re-read at the same generation: both
 	// readings stay kept, each for the consent that approved it.
-	if _, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "admin", "remi", h.approval(acme, "a"), nil); err != nil {
+	if _, err := svc.Install(h.ctx, h.admin(acme), acme, "a", "", "remi", h.approval(acme, "a"), nil); err != nil {
 		t.Fatalf("the re-read's upgrade is not approved: %v", err)
 	}
 	if err := writes(); err != nil {

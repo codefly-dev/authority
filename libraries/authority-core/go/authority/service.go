@@ -348,6 +348,17 @@ func (src sources) epochIn(tx Tx, principal string) (uint64, error) {
 		return tx.PersonEpoch(principal)
 	}
 	if inst, err := tx.InstallationByPrincipal(principal); err == nil && inst.Status == domain.Active {
+		// Credentials sealed before a solution migrated away from a human
+		// role cannot outlive the change in machine policy.
+		if inst.AgentRole != domain.SolutionRole {
+			target, err := tx.ModuleNamed(inst.Target)
+			if err != nil {
+				return 0, err
+			}
+			if target.Kind == domain.KindSolution {
+				return 0, domain.Refuse("installation %s requires a reviewed solution role", inst.ID)
+			}
+		}
 		// The installation's revision: it grows on every install and
 		// uninstall, so a reinstall never repeats an epoch an earlier
 		// incarnation's capabilities were sealed at.

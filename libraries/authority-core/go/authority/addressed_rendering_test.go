@@ -24,11 +24,16 @@ import (
 // at every audience leaks to.
 const deskContract = `schema: codefly/module-contract/v1
 principal: desk
+installation_role: solution
 owner_aware: true
 namespaces: []
 queues: []
 scope_ceilings: [{resource_kind: desk.note, actions: [read, write]}]
 roles:
+  - name: solution
+    includes: [{module: store, bundle: browse}]
+    scopes:
+      - {resource_kind: collection, actions: [create, write]}
   - name: admin
     includes: [{module: store, bundle: browse}]
     scopes:

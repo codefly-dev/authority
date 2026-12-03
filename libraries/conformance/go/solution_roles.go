@@ -53,8 +53,10 @@ func (c *client) solutionRoleCases(t *testing.T, ctx context.Context, f Fixture)
 				"invoke": {r.ConsumedKind + ":" + r.ConsumedAction},
 			}}}
 			doc := map[string]any{
-				"scope_ceilings": []any{own},
+				"installation_role": "solution",
+				"scope_ceilings":    []any{own},
 				"roles": []any{
+					map[string]any{"name": "solution", "scopes": []any{reads}},
 					map[string]any{"name": "admin", "scopes": []any{own, consumed}},
 					map[string]any{"name": "user", "scopes": []any{reads, consumed}},
 				},
@@ -113,11 +115,11 @@ func (c *client) solutionRoleCases(t *testing.T, ctx context.Context, f Fixture)
 				_, err := person(r.Solution, r.Binding, []any{ownedBy(scopeAsk(r.ConsumedKind, []string{r.ForbiddenAction}, nil), owner)})
 				refused(t, err, codes.PermissionDenied, "beyond")
 				// A correctly signed role cannot manufacture an undeclared permission.
-				doc["roles"] = []any{map[string]any{"name": "admin", "scopes": []any{own}}, map[string]any{"name": "user", "scopes": []any{scopeAsk(r.ConsumedKind, []string{r.ForbiddenAction}, nil)}}}
+				doc["roles"] = []any{map[string]any{"name": "solution", "scopes": []any{reads}}, map[string]any{"name": "admin", "scopes": []any{own}}, map[string]any{"name": "user", "scopes": []any{scopeAsk(r.ConsumedKind, []string{r.ForbiddenAction}, nil)}}}
 				_, err = c.deliver(ctx, f, r.Solution, "solution", r.Generation+1, []string{r.OwnKind}, doc, 0, bindings...)
 				refused(t, err, codes.PermissionDenied, "role")
 			case names[6]:
-				doc["roles"] = []any{map[string]any{"name": "admin", "scopes": []any{own}}, map[string]any{"name": "user", "scopes": []any{scopeAsk(r.OwnKind, []string{"conformance-unheld"}, nil)}}}
+				doc["roles"] = []any{map[string]any{"name": "solution", "scopes": []any{reads}}, map[string]any{"name": "admin", "scopes": []any{own}}, map[string]any{"name": "user", "scopes": []any{scopeAsk(r.OwnKind, []string{"conformance-unheld"}, nil)}}}
 				_, err := c.deliver(ctx, f, r.Solution, "solution", r.Generation+1, []string{r.OwnKind}, doc, 0, bindings...)
 				refused(t, err, codes.PermissionDenied, "role")
 			case names[5]:
