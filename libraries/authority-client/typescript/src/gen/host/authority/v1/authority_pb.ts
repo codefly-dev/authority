@@ -619,7 +619,8 @@ export type PublicKey = Message<"host.authority.v1.PublicKey"> & {
   keyId: string;
 
   /**
-   * The signature algorithm; Ed25519.
+   * The signature algorithm for the key purpose. Work Context keys support
+   * Ed25519 and ML-DSA-87; hop admission keys use Ed25519.
    *
    * @generated from field: string algorithm = 2;
    */

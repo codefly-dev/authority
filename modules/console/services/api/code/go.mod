@@ -8,7 +8,7 @@ require (
 	connectrpc.com/vanguard v0.4.0
 	github.com/codefly-dev/authority/libraries/authority-client/go v0.2.1-0.20261129221315-a99d7c853884
 	github.com/codefly-dev/authority/libraries/hop/go v0.2.1-0.20261129221315-a99d7c853884
-	github.com/codefly-dev/core v0.19.40
+	github.com/codefly-dev/core v0.19.42
 	github.com/codefly-dev/sdk-go v0.4.5-0.20261129203255-a159653e8d16
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0
 	github.com/jackc/pgx/v5 v5.11.0

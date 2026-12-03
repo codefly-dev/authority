@@ -1102,7 +1102,8 @@ type PublicKey struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The key id a capability names.
 	KeyId string `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
-	// The signature algorithm; Ed25519.
+	// The signature algorithm for the key purpose. Work Context keys support
+	// Ed25519 and ML-DSA-87; hop admission keys use Ed25519.
 	Algorithm string `protobuf:"bytes,2,opt,name=algorithm,proto3" json:"algorithm,omitempty"`
 	// The raw public key bytes.
 	PublicKey []byte `protobuf:"bytes,3,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`

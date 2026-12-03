@@ -2,7 +2,7 @@
   "swagger": "2.0",
   "info": {
     "title": "host/authority/v1/work_context.proto",
-    "description": "Moved from codefly-dev/core proto/codefly/base/v0/work_context.proto on 2026-10-21.\nEvery message, field name and field number is unchanged, so the deterministic\nbytes a verifier reads are identical; only the package and the Go import path\ndiffer. The conformance fixtures prove it. A change in meaning is a V2 message\nbeside the V1, never a field reinterpreted.",
+    "description": "Moved from codefly-dev/core proto/codefly/base/v0/work_context.proto on 2026-10-21.\nEvery message, field name and field number is unchanged, so the deterministic\nbytes a verifier reads are identical; only the package and the Go import path\ndiffer. The conformance fixtures prove it. Work Context envelope versions share the claims layout and bind the algorithm\nto the signed typ; V1 claims and signatures retain their exact meaning.",
     "version": "version not set"
   },
   "consumes": [
