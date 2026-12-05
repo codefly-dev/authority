@@ -139,3 +139,10 @@ configure a stand-in (a model gateway's recorded provider turns).
 It builds on core's `sdk.WithNamedPorts`, `sdk.WithPrepare` and
 `sdk.WithExcludedWorkspaceConfigurations`; until the core release that
 carries them, build it in a Go workspace that names a checkout of core.
+
+For a positive call from a page, obtain its installed route with
+`page, err := person.Page(ctx, target)`. Pass `page` and `page.BaseURL()` to
+the module's generated Connect client constructor. The client carries the
+fixture session only to a procedure on that route and returns redirects
+without following them. Use `Person.Do` when the test needs the raw route,
+refusal status or malformed input.

@@ -220,12 +220,21 @@ func Start(ctx context.Context, options Options) (*Composition, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Composition{deps: deps, delivered: deps.EnvironmentVariables, anchor: anchor, client: &http.Client{Timeout: 2 * time.Minute, Transport: host.HTTPTransport()}, signed: map[string]*Person{}, started: time.Since(began)}
+	c := &Composition{deps: deps, delivered: deps.EnvironmentVariables, anchor: anchor, client: newEdgeHTTPClient(), signed: map[string]*Person{}, started: time.Since(began)}
 	if err := c.connect(ctx, options); err != nil {
 		c.Close()
 		return nil, err
 	}
 	return c, nil
+}
+
+// Credentials and procedure paths belong to the selected edge origin.
+func newEdgeHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout:       2 * time.Minute,
+		Transport:     host.HTTPTransport(),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // sessionOptions is what the options say of the dependency session: the
