@@ -132,3 +132,12 @@ authenticate bare tokens against published Keys. They admit no stamped call:
 without a shared replay store an admission cannot be consumed once, so `verify`
 refuses with `configuration`. A process that receives hop calls supplies one;
 the hop's admission keys come from the same Keys read, never from configuration.
+
+### Browser session at the local authority edge
+
+A page can import `currentEdgeSession`, `endEdgeSession`, and
+`edgeSignInLocation` from `@codefly-dev/authority-client/edge-session`.
+The browser sends its same-origin cookie. A session lookup returns the
+person, organization, installations, and the edge's reasons for refusing
+individual installations. It returns `null` on an unauthenticated response
+and propagates the edge's explanation when the authority is unavailable.
