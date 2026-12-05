@@ -31,7 +31,7 @@ func TestPageClientUsesThePersonsPublishedRoute(t *testing.T) {
 		}
 	}))
 	t.Cleanup(edge.Close)
-	actor := &Person{bearer: "fixture-session", c: &Composition{origin: edge.URL, client: edge.Client()}}
+	actor := &Person{bearer: "fixture-session", c: &Composition{origin: edge.URL, client: newEdgeHTTPClient()}}
 	client, err := actor.Page(t.Context(), "example")
 	if err != nil {
 		t.Fatal(err)

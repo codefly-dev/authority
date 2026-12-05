@@ -94,7 +94,5 @@ func (p *Person) edgeRequest(req *http.Request) (*http.Response, error) {
 	}
 	signed := req.Clone(req.Context())
 	signed.Header.Set("Authorization", "Bearer "+p.bearer)
-	client := *p.c.client
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return client.Do(signed)
+	return p.c.client.Do(signed)
 }
