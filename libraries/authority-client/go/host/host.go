@@ -10,9 +10,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	codefly "github.com/codefly-dev/sdk-go"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -38,6 +40,46 @@ func Dial(ctx context.Context) (*grpc.ClientConn, string, error) {
 	}
 	conn, err := grpc.NewClient(target, DialOptions(transport)...)
 	return conn, target, err
+}
+
+// RPCOptions configures generated gRPC clients without overriding endpoint
+// admission, TLS verification or proxy selection. Zero values preserve gRPC
+// defaults. ReconnectDelay may be set by a provider polling for readiness.
+type RPCOptions struct {
+	Credentials     credentials.PerRPCCredentials
+	MaxSendBytes    int
+	MaxReceiveBytes int
+	ReconnectDelay  time.Duration
+}
+
+// DialEndpoint opens a connection for a generated client at an SDK-resolved
+// endpoint. The caller owns the connection and closes it after use.
+func DialEndpoint(ctx context.Context, endpoint string, options RPCOptions) (*grpc.ClientConn, error) {
+	target, transport, err := Endpoint(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if options.MaxSendBytes < 0 || options.MaxReceiveBytes < 0 || options.ReconnectDelay < 0 {
+		return nil, fmt.Errorf("gRPC limits and reconnect delay must be nonnegative")
+	}
+	var calls []grpc.CallOption
+	if options.Credentials != nil {
+		calls = append(calls, grpc.PerRPCCredentials(options.Credentials))
+	}
+	if options.MaxSendBytes > 0 {
+		calls = append(calls, grpc.MaxCallSendMsgSize(options.MaxSendBytes))
+	}
+	if options.MaxReceiveBytes > 0 {
+		calls = append(calls, grpc.MaxCallRecvMsgSize(options.MaxReceiveBytes))
+	}
+	if delay := options.ReconnectDelay; delay > 0 {
+		// WithConnectParams replaces both backoff and the handshake timeout.
+		// Keep gRPC's default handshake allowance even for frequent warm-up retries.
+		params := grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: delay, MaxDelay: delay, Multiplier: 1}, MinConnectTimeout: 20 * time.Second}
+		return grpc.NewClient(target, append(DialOptions(transport),
+			grpc.WithDefaultCallOptions(calls...), grpc.WithConnectParams(params))...)
+	}
+	return grpc.NewClient(target, append(DialOptions(transport), grpc.WithDefaultCallOptions(calls...))...)
 }
 
 // DialOptions are how an address Target or Endpoint admitted is dialled: over
