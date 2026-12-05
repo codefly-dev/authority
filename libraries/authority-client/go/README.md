@@ -46,6 +46,12 @@ their own (Core refuses its public fixture key outside its kit).
 Handwritten code lives outside `gen/`, the directory Codefly replaces. The root
 module scaffold is preserved by `codefly generate client`.
 
+Use `host.DialEndpoint(ctx, endpoint, host.RPCOptions{})` for a generated
+gRPC client at an endpoint resolved by the SDK. Pass the returned connection
+to the generated constructor and close it when finished. Options carry
+per-RPC credentials, send and receive limits, and an optional fixed reconnect
+delay for readiness polling. The host policy controls TLS and proxy selection.
+
 The shared `host.Dial` resolves the authority for edge and hop. Every dial
 never follows a proxy from the environment (`HTTPS_PROXY`, `HTTP_PROXY`), which
 would see the workload credential and could swap the published keys on a
