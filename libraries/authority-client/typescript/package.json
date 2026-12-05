@@ -10,6 +10,10 @@
     "./work-context": {
       "types": "./dist/work-context.d.ts",
       "import": "./dist/work-context.js"
+    },
+    "./edge-session": {
+      "types": "./dist/edge-session.d.ts",
+      "import": "./dist/edge-session.js"
     }
   },
   "files": [
