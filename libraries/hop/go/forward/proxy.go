@@ -92,7 +92,8 @@ func (p *Proxy) handle(_ any, in grpc.ServerStream) error {
 	// The call lives no longer than the Work Context that admitted it: a
 	// stream still open at its expiry is ended here, and opened again only on
 	// a context the authority checks again.
-	ctx, cancel := hop.UntilExpiry(metadata.NewOutgoingContext(in.Context(), out), time.Unix(id.Expires, 0))
+	expires := time.Unix(id.Expires, 0)
+	ctx, cancel := hop.UntilExpiry(metadata.NewOutgoingContext(in.Context(), out), expires)
 	defer cancel()
 	// told is the call as the sink is told of it, should it be refused from here.
 	told := func(logged bool, err error) error {
@@ -109,7 +110,7 @@ func (p *Proxy) handle(_ any, in grpc.ServerStream) error {
 	expired := func() error { return told(true, hop.ExpiredStatus()) }
 	up, err := upstream.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, method)
 	if err != nil {
-		if hop.Expired(ctx) {
+		if grantExpired(in.Context(), ctx, expires) {
 			return expired()
 		}
 		return p.unanswered(in.Context(), method, md, decision, err)
@@ -121,7 +122,7 @@ func (p *Proxy) handle(_ any, in grpc.ServerStream) error {
 	for {
 		select {
 		case err := <-sent:
-			if hop.Expired(ctx) {
+			if grantExpired(in.Context(), ctx, expires) {
 				return expired()
 			}
 			if err != nil {
@@ -131,18 +132,34 @@ func (p *Proxy) handle(_ any, in grpc.ServerStream) error {
 		case err := <-received:
 			// The module's stream ends with the hop's context, so its last
 			// status may be that ending's; the caller is told the expiry.
-			if err != nil && hop.Expired(ctx) {
+			if grantExpired(in.Context(), ctx, expires) {
 				return expired()
 			}
 			in.SetTrailer(up.Trailer())
 			return err
 		case <-ended:
-			if hop.Expired(ctx) {
+			if grantExpired(in.Context(), ctx, expires) {
 				return expired()
 			}
 			ended = nil // the caller ended the call; the module's stream says how
 		}
 	}
+}
+
+// The upstream gRPC stream and the hop both enforce the forwarded deadline.
+// The upstream can deliver its status after that deadline but before the local
+// deadline timer publishes its cause. An earlier caller deadline still wins.
+func grantExpired(caller, forwarded context.Context, expires time.Time) bool {
+	if hop.Expired(forwarded) {
+		return true
+	}
+	if caller.Err() != nil {
+		return false
+	}
+	if until, ok := caller.Deadline(); ok && !until.After(expires) {
+		return false
+	}
+	return !time.Now().Before(expires)
 }
 
 // unanswered refuses a call whose stream to the module could not be opened. A
