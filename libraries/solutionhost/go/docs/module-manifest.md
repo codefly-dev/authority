@@ -45,7 +45,7 @@ workloads:                        # every workload that runs as the module's pri
     container: backend            # the one container that authenticates
     spiffe_id: spiffe://cluster.local/ns/platform-obin-wiki/sa/backend
 endpoints:                        # what a host or gateway may route to, with the address
-  - {name: rest, service: backend, api: rest, address: "http://localhost:5123"}
+  - {name: rest, service: backend, api: rest, address: "https://wiki-backend.example.invalid"}
 authority:                        # what the module asks for; absent asks for nothing
   principal: wiki
   bindings:

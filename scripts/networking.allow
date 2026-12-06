@@ -1,0 +1,85 @@
+transport	libraries/authority-client/go/host/host.go	google.golang.org/grpc.NewClient	Authority client opens admitted gRPC endpoints using its no-proxy transport, and owns the sealed HTTP RoundTripper.
+transport	libraries/authority-client/go/host/host.go	net/http.Transport.RoundTrip	Authority client opens admitted gRPC endpoints using its no-proxy transport, and owns the sealed HTTP RoundTripper.
+transport	libraries/authority-client/go/host/proxy_test.go	net/http.Client.Get	Proxy regression drives the test transport to verify forwarding and proxy selection.
+transport	libraries/authority-client/typescript/edge-session.ts	fetch	Published authority browser client implements current-session and sign-out against its own origin.
+transport	libraries/hop/go/forward/canonical_path_test.go	net.Dial	Sends raw HTTP over the test listener to check how the forwarding layer handles noncanonical paths.
+transport	libraries/hop/go/forward/connect_listener_test.go	google.golang.org/grpc.NewClient	Uses the hop frame codec to exercise dual gRPC and Connect handling on the fixture listener.
+transport	libraries/hop/go/forward/expiry_test.go	net/http.Client.Do	Calls the fixture HTTP stream and checks when it closes.
+transport	libraries/hop/go/forward/expiry_test.go	net/http.NewRequest	Calls the fixture HTTP stream and checks when it closes.
+transport	libraries/hop/go/forward/front.go	google.golang.org/grpc.NewClient	Hop upstream transport validates delivered routes with host.Endpoint and dials them with host.DialOptions and the opaque-frame proxy codec.
+transport	libraries/hop/go/forward/proxy_failure_test.go	google.golang.org/grpc.NewClient	Creates a connection to the unserved fixture endpoint to verify upstream error propagation.
+transport	libraries/hop/go/forward/proxy_test.go	google.golang.org/grpc.NewClient	Proxy regression drives the test transport to verify forwarding and proxy selection.
+transport	libraries/hop/go/policy/probe/probe_test.go	google.golang.org/grpc.NewClient	Generated client for the test module listener exercises the policy probe.
+transport	libraries/hop/go/transport_postgres_test.go	google.golang.org/grpc.NewClient	Generated RPC client uses the in-memory listener for the real replay-store test.
+transport	libraries/scenario/go/composition.go	google.golang.org/grpc.NewClient	Scenario fixture transport opens one generated session RPC connection to the dependency SDK’s per-run local host address.
+transport	libraries/scenario/go/page.go	net/http.NewRequestWithContext	Scenario page transport reads the signed-in person’s installation routes from the fixture edge before constructing a generated Connect client.
+transport	libraries/scenario/go/page_test.go	net/http.NewRequest	Builds requests to check how the scenario page client enforces installation routes.
+transport	libraries/scenario/go/page_test.go	net/http.NewRequestWithContext	Builds requests to check how the scenario page client enforces installation routes.
+transport	libraries/scenario/go/person.go	net/http.NewRequest	Scenario fixture transport builds sign-in and generic procedure requests for the SDK-resolved edge, using the shared no-proxy HTTP client.
+transport	libraries/scenario/go/seated_test.go	google.golang.org/grpc.NewClient	Connects the generated session client to the fixture listener for the scenario seating tests.
+transport	modules/authority/services/edge/code/edge_test.go	net/http.Client.Do	HTTP fixture for the edge runs requests against its test server, observing redirect responses.
+transport	modules/authority/services/edge/code/edge_test.go	net/http.NewRequest	HTTP fixture for the edge runs requests against its test server, observing redirect responses.
+transport	modules/authority/services/edge/code/host_connect_test.go	net/http.NewRequest	HTTP request fixture supplies methods and paths to the Connect origin check.
+transport	modules/authority/services/edge/code/role_change_test.go	net/http.DefaultClient.Do	Fixture client verifies the edge response before and after the fixture role changes.
+transport	modules/authority/services/edge/code/role_change_test.go	net/http.NewRequest	Fixture client verifies the edge response before and after the fixture role changes.
+transport	modules/authority/services/edge/code/signin/out/assets/index-CO27BDuK.js	fetch	Vite-generated modulepreload polyfill loads the href of a browser modulepreload link.
+transport	modules/authority/services/local/code/plugins/authority/advisory_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
+transport	modules/authority/services/local/code/plugins/authority/delegation_expiry_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
+transport	modules/authority/services/local/code/plugins/authority/delegation_resources_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
+transport	modules/authority/services/local/code/plugins/authority/rest_test.go	net/http.DefaultClient.Do	Exercises local authority wire responses at a test HTTP server including public key discovery.
+transport	modules/authority/services/local/code/plugins/authority/rest_test.go	net/http.Get	Exercises local authority wire responses at a test HTTP server including public key discovery.
+transport	modules/authority/services/local/code/plugins/authority/rest_test.go	net/http.NewRequest	Exercises local authority wire responses at a test HTTP server including public key discovery.
+transport	modules/authority/services/local/code/plugins/registry_test/access_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
+transport	modules/authority/services/local/code/plugins/registry_test/artifact_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
+transport	modules/authority/services/local/code/plugins/registry_test/hop_admission_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
+transport	modules/authority/services/local/code/plugins/registry_test/local_authority_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
+transport	modules/authority/services/local/code/plugins/registry_test/solution_principal_target_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
+transport	modules/console/services/api/code/arrival_test.go	google.golang.org/grpc.NewClient	Dual-listener admission test uses the fixture process listener to probe readiness and transport late request bodies.
+transport	modules/console/services/api/code/arrival_test.go	net.Dial	Dual-listener admission test uses the fixture process listener to probe readiness and transport late request bodies.
+transport	modules/console/services/api/code/arrival_test.go	net/http.DefaultClient.Do	Dual-listener admission test uses the fixture process listener to probe readiness and transport late request bodies.
+transport	modules/console/services/api/code/arrival_test.go	net/http.NewRequest	Dual-listener admission test uses the fixture process listener to probe readiness and transport late request bodies.
+vector	.github/workflows/clients.yml	postgresql:///postgres?host=/var/run/postgresql	CI exercises its disposable PostgreSQL database over the runner-owned Unix socket.
+vector	libraries/authority-client/go/host/dial_endpoint_test.go	https://remote.example.test	Verifies the host TLS endpoint retains its expected target.
+vector	libraries/authority-client/go/host/host_test.go	:8080	Table inputs and expected targets for authority endpoint parsing and transport admission.
+vector	libraries/authority-client/go/host/host_test.go	[::1]:7000	Table inputs and expected targets for authority endpoint parsing and transport admission.
+vector	libraries/authority-client/go/host/host_test.go	http://127.0.0.1:7000	Table inputs and expected targets for authority endpoint parsing and transport admission.
+vector	libraries/authority-client/go/host/host_test.go	http://127.0.0.1:8080	Table inputs and expected targets for authority endpoint parsing and transport admission.
+vector	libraries/authority-client/go/host/host_test.go	http://accounts:1	Table inputs and expected targets for authority endpoint parsing and transport admission.
+vector	libraries/authority-client/go/host/host_test.go	http://localhost:8080	Table inputs and expected targets for authority endpoint parsing and transport admission.
+vector	libraries/authority-client/go/host/host_test.go	localhost:7000	Table inputs and expected targets for authority endpoint parsing and transport admission.
+vector	libraries/authority-client/go/host/host_test.go	localhost:80	Table inputs and expected targets for authority endpoint parsing and transport admission.
+vector	libraries/authority-client/go/host/host_test.go	localhost:8080	Table inputs and expected targets for authority endpoint parsing and transport admission.
+vector	libraries/authority-client/go/host/host_test.go	localhost:9000	Table inputs and expected targets for authority endpoint parsing and transport admission.
+vector	libraries/authority-client/go/host/proxy_test.go	http://documents.ns.svc.cluster.local:8080	Mesh Service URL used by the environment-proxy control test.
+vector	libraries/authority-client/python/tests/test_host.py	127.0.0.1:80	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-client/python/tests/test_host.py	[::1]:80	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-client/python/tests/test_host.py	http://10.0.0.5:9000	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-client/python/tests/test_host.py	http://127.0.0.1:8080	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-client/python/tests/test_host.py	http://127.0.0.2:59998	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-client/python/tests/test_host.py	http://accounts:1	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-client/python/tests/test_host.py	http://localhost:8080	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-client/python/tests/test_host.py	https://accounts.example.test	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-client/python/tests/test_host.py	localhost:7000	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-client/python/tests/test_host.py	localhost:80	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-client/python/tests/test_host.py	localhost:8080	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-client/python/tests/test_host.py	localhost:9000	Python client endpoint admission and normalization fixtures.
+vector	libraries/authority-core/go/oauthwire/client_test.go	http://127.0.0.1:49152	Loopback redirect URI supplied to the OAuth wire registration test.
+vector	libraries/hop/go/forward/environment_proxy_test.go	http://documents.ns.svc.cluster.local:8080	Synthetic target used to check whether the transport consults the environment proxy.
+vector	libraries/hop/go/forward/front_test.go	http://127.0.0.1:1	Route descriptor supplied to the hop construction test.
+vector	libraries/hop/go/forward/front_test.go	http://unprotected.example:8080	Route descriptor supplied to the hop construction test.
+vector	libraries/hop/go/forward/publication_gate_test.go	http://127.0.0.1:1	Test route fixture used while exercising the publication gate.
+vector	libraries/solutionhost/go/admission_test.go	http://localhost:6000	Endpoint declaration in a test delivery manifest.
+vector	libraries/solutionhost/go/helpers_test.go	http://localhost:5123	Local running-instance fixture used by solutionhost tests.
+vector	libraries/solutionhost/go/helpers_test.go	localhost:5124	Local running-instance fixture used by solutionhost tests.
+vector	libraries/solutionhost/go/manifest_test.go	http://localhost:5123	Endpoint declaration supplied to manifest validation.
+vector	libraries/solutionhost/go/manifest_test.go	http://localhost:6000	Endpoint declaration supplied to manifest validation.
+vector	libraries/solutionhost/go/testdata/legacy-installation-manifest.json	http://localhost:5123	Legacy manifest fixture for the compatibility reader.
+vector	libraries/solutionhost/go/testdata/legacy-installation-manifest.json	localhost:5124	Legacy manifest fixture for the compatibility reader.
+vector	modules/authority/services/edge/code/environment_proxy_test.go	http://documents.ns.svc.cluster.local:8080	Synthetic target used to check whether the transport consults the environment proxy.
+vector	modules/authority/services/edge/code/listen_test.go	127.0.0.1:8080	Table inputs and expected listener address for the bind policy.
+vector	modules/authority/services/edge/code/listen_test.go	:8080	Table inputs and expected listener address for the bind policy.
+vector	modules/authority/services/edge/code/listen_test.go	localhost:8080	Table inputs and expected listener address for the bind policy.
+vector	modules/authority/services/edge/code/routes_test.go	127.0.0.1:8081	Synthetic upstream addresses in the routing table under test.
+vector	modules/authority/services/edge/code/routes_test.go	127.0.0.1:8082	Synthetic upstream addresses in the routing table under test.
+vector	modules/authority/services/hop/code/listen_test.go	127.0.0.1:8080	Table inputs and expected listener address for the bind policy.
+vector	modules/authority/services/hop/code/listen_test.go	:8080	Table inputs and expected listener address for the bind policy.
