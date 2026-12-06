@@ -217,12 +217,11 @@ func (p *Person) do(call Call) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+p.bearer)
 	req.Header.Set("Content-Type", content)
 	if !rest {
 		req.Header.Set("Connect-Protocol-Version", "1")
 	}
-	res, err := p.c.client.Do(req)
+	res, err := p.edgeRequest(req)
 	if err != nil {
 		return Outcome{}, err
 	}
