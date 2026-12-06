@@ -57,7 +57,7 @@ Postgres whose login may create databases: it creates one per test, applies the
 store's migration and acts as `app_authority`; unset, it skips and says why.
 
 ```bash
-AUTHORITY_STORE_TEST_DATABASE_URL='postgres://postgres:…@127.0.0.1:5432/postgres?sslmode=disable' go test ./...
+env AUTHORITY_STORE_TEST_DATABASE_URL="$DISPOSABLE_DATABASE_URL" go test ./...
 ```
 
 Generated code (`pkg/gen`, `*_gen.go`, `main.go`) comes from `codefly generate`

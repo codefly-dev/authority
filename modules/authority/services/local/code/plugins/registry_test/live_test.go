@@ -6,8 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
+	"github.com/codefly-dev/authority/libraries/authority-client/go/host"
 
 	conformance "github.com/codefly-dev/authority/libraries/conformance/go"
 
@@ -15,19 +14,22 @@ import (
 )
 
 // TestARunningLocalAuthorityPassesTheSuite drives the suite against a local authority
-// started by codefly run, at the gRPC address AUTHORITY_GRPC_ADDR names. The
+// started by codefly run, using the endpoint delivered to the test. The
 // lines that need the launcher's credential for a workload are red here, since
 // only the run's launcher mints one; everything a person does is proven live.
 func TestARunningLocalAuthorityPassesTheSuite(t *testing.T) {
-	addr := os.Getenv("AUTHORITY_GRPC_ADDR")
-	if addr == "" {
-		t.Skip("set AUTHORITY_GRPC_ADDR to the running local authority's gRPC address")
+	expected := os.Getenv("AUTHORITY_GRPC_ADDR")
+	if expected == "" && os.Getenv("AUTHORITY_LIVE_CONFORMANCE") != "1" {
+		t.Skip("run with AUTHORITY_LIVE_CONFORMANCE=1 in the composed environment")
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, target, err := host.Dial(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	if expected != "" && expected != target {
+		t.Fatalf("the composed authority differs from the requested live authority")
+	}
 	_, file, _, _ := runtime.Caller(0)
 	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
 	if err != nil {
