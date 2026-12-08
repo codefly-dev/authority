@@ -1850,8 +1850,9 @@ nothing. An id without the prefix is a session's, or a delegation's made
 before the prefix existed: it is looked up, refused when it is a revoked
 delegation, and passed over when the store keeps nothing by it, which is why
 a store must not delete those earlier rows. The token's format is unchanged;
-a store that kept delegation ids in a UUID column must widen it
-(`storetest` now writes a prefixed id). Every verification the authority makes
+a host store with a UUID-typed delegation id column must migrate it to text
+before it takes the `delegation:` prefix, or `Delegate` fails at the insert
+(`storetest` now writes a prefixed id, so the store contract fails first). Every verification the authority makes
 (`Service.Verify`, so `Check`, `ListResources`, a child `Issue`, a transfer,
 an attach) reads the delegations its capability names, in the store, and
 refuses when one is revoked: `PermissionDenied`, "the capability was revoked:
@@ -2024,10 +2025,14 @@ three calls, so the kill-switch cases are red there until it does. The
 fixture's `Suspension` (how the host's operator suspends and resumes) is
 required.
 
+**Sign-in.** The session interface is the host's, so the core exports the
+check and the host makes it: `Service.SignInRefused(ctx, organization,
+person)` refuses a suspended person, or one of a suspended organization,
+before a session is opened. The local authority calls it in `SignIn`.
+
 **Not covered here.** The core refuses a suspended person everything it
-decides, but it does not end their session with the host, and it does not see
-an endpoint a host serves by itself: a host that suspends a person should end
-their sessions too. A release is the
+decides, but it does not end a session already open (every operation on it is
+refused), and it does not see an endpoint a host serves by itself. A release is the
 generation a module is delivered at, the only release identity the authority
 keeps; a publisher's version string is not one.
 

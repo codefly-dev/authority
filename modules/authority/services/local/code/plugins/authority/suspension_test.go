@@ -2,6 +2,7 @@ package authority_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -134,5 +135,33 @@ func TestSuspendAndResumeCrossTheWire(t *testing.T) {
 	}
 	if _, err := client.ListSuspensions(maya, &authorityv1.ListSuspensionsRequest{}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("a member who does not administer reads the history: %v", err)
+	}
+}
+
+// A suspended person is given no session, and neither is a member of a
+// suspended organisation; lifting restores sign-in.
+func TestASuspendedPersonIsRefusedASession(t *testing.T) {
+	for name, r := range map[string]core.SuspendRequest{
+		"the person":       {Kind: domain.SubjectPerson, Subject: "maya", Organization: "acme", Reason: "an incident"},
+		"her organisation": {Kind: domain.SubjectOrganization, Subject: "acme", Reason: "an incident"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := testkit.New(t)
+			if _, err := k.State.SignIn("fixture-maya"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := k.State.Service().SuspendAsHost(context.Background(), "operator", r); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := k.State.SignIn("fixture-maya"); !errors.Is(err, domain.ErrSuspended) || status.Code(authorityplugin.Status(err)) != codes.PermissionDenied {
+				t.Fatalf("a suspended person signed in: %v", err)
+			}
+			if _, err := k.State.Service().ResumeAsHost(context.Background(), "operator", r); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := k.State.SignIn("fixture-maya"); err != nil {
+				t.Fatalf("lifting did not restore sign-in: %v", err)
+			}
+		})
 	}
 }

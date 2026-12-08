@@ -372,6 +372,17 @@ func (s suspending) probe() error {
 	return nil
 }
 
+// SignInRefused is the check a host makes before it opens a session: it
+// refuses a person who is suspended at organization, or whose organization
+// is, with the suspension's own refusal (domain.ErrSuspended), so a suspended
+// person is given no session to be refused on. The session interface is the
+// host's and the core cannot make this call for it; a host that serves the
+// kill switches calls it wherever it signs a person in. Sessions already open
+// are not ended by it: every operation on them is refused as suspended.
+func (s *Service) SignInRefused(ctx context.Context, organization, person string) error {
+	return s.store.Read(ctx, func(tx Tx) error { return personSuspended(tx, organization, person) })
+}
+
 // personSuspended refuses a person who is suspended at org, or whose
 // organization is: read wherever a person acts (personUnder), so a suspended
 // person does nothing, on a session as with a capability.
