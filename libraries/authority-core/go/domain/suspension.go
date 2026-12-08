@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -101,3 +102,13 @@ const (
 	SuspensionPlaced EventKind = "suspension.placed"
 	SuspensionLifted EventKind = "suspension.lifted"
 )
+
+// DelegationIDPrefix starts the id of every delegation this core makes. A
+// capability names the delegation it was issued under in the field that, on
+// a hop made without one, names a session: the prefix is what tells the two
+// apart, so a delegation's id that the store no longer keeps is refused
+// rather than passed over as a session's.
+const DelegationIDPrefix = "delegation:"
+
+// IsDelegationID is whether id names a delegation by its own form.
+func IsDelegationID(id string) bool { return strings.HasPrefix(id, DelegationIDPrefix) }

@@ -496,7 +496,8 @@ func Run(t *testing.T, open Open) {
 	})
 
 	t.Run("a delegation reads back as written", func(t *testing.T) {
-		d := domain.Delegation{ID: uuid.NewString(), Organization: f.orgA, Grantor: f.onlyA, Module: f.name("module"), Purpose: "a purpose",
+		// The id is as the core makes one: prefixed, so not a bare UUID.
+		d := domain.Delegation{ID: domain.DelegationIDPrefix + uuid.NewString(), Organization: f.orgA, Grantor: f.onlyA, Module: f.name("module"), Purpose: "a purpose",
 			Scopes:    []*basev1.WorkScopeV1{{ResourceKind: "k", Actions: []string{"read"}, ResourceIds: []string{"a"}}},
 			ExpiresAt: time.Date(2026, 11, 4, 9, 30, 0, 0, time.UTC)}
 		write(t, func(tx authority.Tx) error { return tx.PutDelegation(d) })

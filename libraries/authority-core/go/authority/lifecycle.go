@@ -1331,6 +1331,9 @@ func (s *Service) Installations(ctx context.Context, caller Person, org string) 
 	var out []domain.Installation
 	err := s.store.Read(ctx, func(tx Tx) error {
 		p, err := memberAs(tx, caller, org)
+		if errors.Is(err, domain.ErrSuspended) {
+			return err
+		}
 		if err != nil || !decide.IsAdministrator(p) {
 			return domain.Refuse("installation administration requires an administrator of organization %q", org)
 		}

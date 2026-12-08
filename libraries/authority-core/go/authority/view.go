@@ -41,6 +41,9 @@ func (s *Service) OpenRoleView(ctx context.Context, who Person, r RoleViewReques
 			return domain.Malformed("a role view names the roles to act as")
 		}
 		p, err := personAs(tx, who)
+		if errors.Is(err, domain.ErrSuspended) {
+			return err
+		}
 		if err != nil || p.Organization != r.Organization {
 			return domain.Refuse("a role view is opened by a member of %q, signed in there", r.Organization)
 		}
@@ -128,6 +131,11 @@ func personFor(tx Tx, org, id, session string) (domain.Person, error) {
 // followed.
 func personUnder(tx Tx, org, id, session string, casts []string) (domain.Person, error) {
 	p, err := tx.Member(org, id)
+	if err == nil {
+		// A suspended person, and every member of a suspended organization,
+		// acts as nobody: every operation that reads who acts is refused here.
+		err = personSuspended(tx, org, id)
+	}
 	if err != nil || session == "" {
 		// No session, no view: a capability whose root names none (a delegation's)
 		// or a host that authenticated no session. Nothing here can be narrowed.

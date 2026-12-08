@@ -66,7 +66,7 @@ func (s *Service) delegate(ctx context.Context, who Person, target, clientID, re
 		if !scope.Attenuates(scopes, holdings) {
 			return domain.Refuse("%s delegates what they do not hold", p.ID)
 		}
-		d = domain.Delegation{ID: s.cfg.NewID(), Organization: p.Organization, Grantor: p.ID, Module: m.Name, Purpose: purpose, Scopes: scope.Normalize(scopes)}
+		d = domain.Delegation{ID: domain.DelegationIDPrefix + s.cfg.NewID(), Organization: p.Organization, Grantor: p.ID, Module: m.Name, Purpose: purpose, Scopes: scope.Normalize(scopes)}
 		if clientID != "" {
 			d.Module, d.ClientID, d.Audience, d.Resource = "", clientID, m.Principal, resource
 		}
@@ -120,6 +120,13 @@ func (s *Service) RevokeDelegation(ctx context.Context, who Person, id string) (
 				return domain.Missing("delegation %q", id)
 			}
 		}
+		// A suspended person does nothing, ending their own delegation
+		// included: their administrator, or the host, ends it.
+		if d.Grantor == who.ID {
+			if err := personSuspended(tx, d.Organization, who.ID); err != nil {
+				return err
+			}
+		}
 		if d.Revoked {
 			return nil
 		}
@@ -143,8 +150,15 @@ func (s *Service) Delegation(ctx context.Context, id string, who *Person, module
 	err := s.store.Read(ctx, func(tx Tx) error {
 		var err error
 		d, err = tx.Delegation(id)
-		if err == nil && ((module != nil && module.Module == d.Module) || (who != nil && who.ID == d.Grantor)) {
-			return nil
+		switch {
+		case err == nil && who != nil && who.ID == d.Grantor:
+			return personSuspended(tx, d.Organization, who.ID)
+		case err == nil && module != nil && module.Module == d.Module:
+			m, err := tx.ModuleNamed(d.Module)
+			if err != nil {
+				return notFound(err)
+			}
+			return workloadSuspended(tx, d.Organization, m)
 		}
 		return domain.Missing("delegation %q", id)
 	})
@@ -269,7 +283,9 @@ func (s *Service) issueForDelegation(ctx context.Context, id string, actor Workl
 	if err != nil {
 		return Issued{}, err
 	}
-	if again, err := s.Delegation(ctx, id, nil, &actor); err != nil || !again.Active(s.cfg.Clock()) {
+	if again, err := s.Delegation(ctx, id, nil, &actor); errors.Is(err, domain.ErrSuspended) {
+		return Issued{}, err
+	} else if err != nil || !again.Active(s.cfg.Clock()) {
 		return Issued{}, domain.Refuse("delegation %s is revoked or expired", id)
 	} else if !again.ExpiresAt.IsZero() && signed.GetExpiresAtUnix() > again.ExpiresAt.Unix() {
 		// Time can advance while signing, or the store can shorten the grant.
@@ -306,12 +322,19 @@ func delegableScopes(tx Tx, p domain.Person, m domain.Module, scopes Scopes) (Sc
 
 // delegationsStandIn refuses a capability issued under a delegation revoked
 // since: its own, or one a parent it descends from was issued under. An actor
-// chain names each delegation it came through (a hop made without one names
-// its session there, which is no delegation and is passed over), and a child
+// chain names each delegation it came through, and a child
 // is built from its parent's chain, so one revoked delegation ends exactly
 // the capabilities derived from it and no other in its organization. A
 // delegation that ended by expiring is not read here: the signed expiry of
 // what it issued was bounded by its end.
+//
+// The field that names a delegation on a hop names the parent's session on a
+// hop made without one, so the two are told apart by the id itself: a
+// delegation's starts with domain.DelegationIDPrefix, and one so named that
+// the store does not keep refuses, as a revoked one does. An id without the
+// prefix is a session's, or a delegation's made before the prefix existed: it
+// is looked up, refused when it is a revoked delegation, and passed over when
+// the store keeps nothing by it.
 //
 // It is read at every verification, so the refusal comes on the next check,
 // and again after a child is signed, so a revocation concurrent with an
@@ -324,6 +347,13 @@ func delegationsStandIn(tx Tx, wc *basev1.WorkContextV1) error {
 		}
 		d, err := tx.Delegation(id)
 		if errors.Is(err, domain.ErrNotFound) {
+			if domain.IsDelegationID(id) {
+				// Named as a delegation and not kept: a host that removed the
+				// row has not revived what was issued under it.
+				return fmt.Errorf("the capability was revoked: delegation %s, which it was issued under, is not one this authority keeps: %w", id, workcontext.ErrRevoked)
+			}
+			// A session id, or the id of a delegation made before delegation
+			// ids named themselves, which the store was never to delete.
 			continue
 		}
 		if err != nil {

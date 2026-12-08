@@ -60,6 +60,9 @@ func (s *Service) OpenTeamCast(ctx context.Context, who Person, r TeamCastReques
 			return domain.Malformed("a cast names the team to act as")
 		}
 		p, err := personAs(tx, who)
+		if errors.Is(err, domain.ErrSuspended) {
+			return err
+		}
 		if err != nil || p.Organization != r.Organization {
 			return domain.Refuse("a cast is opened by a member of %q, signed in there", r.Organization)
 		}
@@ -182,6 +185,9 @@ func (s *Service) CastableTeams(ctx context.Context, who Person, org string) ([]
 	var out []CastableTeam
 	err := s.store.Read(ctx, func(tx Tx) error {
 		p, err := personAs(tx, who)
+		if errors.Is(err, domain.ErrSuspended) {
+			return err
+		}
 		if err != nil || p.Organization != org {
 			return domain.Refuse("the teams to act as at %q are read by a member of it, signed in there", org)
 		}

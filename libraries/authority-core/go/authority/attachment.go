@@ -140,11 +140,15 @@ func (s *Service) DetachResource(ctx context.Context, caller Workload, org, kind
 	var owner string
 	err := s.store.Write(ctx, func(tx Tx) error {
 		owner = ""
-		if _, err := attachmentServer(tx, caller, kind); err != nil {
+		server, err := attachmentServer(tx, caller, kind)
+		if err != nil {
 			return err
 		}
 		if _, err := tx.Organization(org); err != nil {
 			return notFound(err)
+		}
+		if err := workloadSuspended(tx, org, server); err != nil {
+			return err
 		}
 		all, err := tx.Installations(org)
 		if err != nil {
@@ -250,7 +254,13 @@ func (s *Service) attachmentFresh(tx Tx, wc *basev1.WorkContextV1) error {
 			return domain.Refuse("actor provenance superseded during attachment")
 		}
 	}
-	return nil
+	// What no revision, seal or epoch carries, read again in the write
+	// snapshot: a delegation revoked, or a suspension placed, since the
+	// capability was verified.
+	if err := delegationsStandIn(tx, wc); err != nil {
+		return err
+	}
+	return suspendedIn(tx, wc)
 }
 
 // attachOwned is shared by creation and an authorized transfer. The caller has

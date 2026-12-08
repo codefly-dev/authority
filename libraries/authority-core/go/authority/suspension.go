@@ -23,9 +23,12 @@ import (
 // suspension is lifted, never removed.
 //
 // It is apart from Tx so that a store written before kill switches existed
-// still compiles. Over such a store nothing can be suspended (Suspend, Resume
-// and the listings say so, as a precondition), so nothing is; the conformance
-// suite fails that host by name.
+// still compiles. A host says it serves kill switches with Config.Suspensions:
+// New then refuses to build over a store whose transactions do not all keep
+// suspensions, and every transaction after that is held to it, so a
+// suspension is never accepted and then not enforced. A host that does not
+// say so refuses Suspend, Resume and the listings by name, and the
+// conformance suite fails it by name.
 type SuspensionTx interface {
 	// Suspension answers one by id, ErrNotFound when there is none.
 	Suspension(id string) (domain.Suspension, error)
@@ -99,6 +102,9 @@ func (s *Service) SuspendAsHost(ctx context.Context, operator string, r SuspendR
 
 func (s *Service) suspend(ctx context.Context, caller *Person, by string, r SuspendRequest) (domain.Suspension, error) {
 	var out domain.Suspension
+	if err := s.servesSuspensions(); err != nil {
+		return out, err
+	}
 	err := s.store.Write(ctx, func(tx Tx) error {
 		st, err := suspensions(tx)
 		if err != nil {
@@ -161,6 +167,9 @@ func (s *Service) ResumeAsHost(ctx context.Context, operator string, r SuspendRe
 
 func (s *Service) resume(ctx context.Context, caller *Person, by string, r SuspendRequest) (domain.Suspension, error) {
 	var out domain.Suspension
+	if err := s.servesSuspensions(); err != nil {
+		return out, err
+	}
 	err := s.store.Write(ctx, func(tx Tx) error {
 		st, err := suspensions(tx)
 		if err != nil {
@@ -243,6 +252,9 @@ func (s *Service) resume(ctx context.Context, caller *Person, by string, r Suspe
 // another organization, is refused.
 func (s *Service) Suspensions(ctx context.Context, caller Person, organization string) ([]domain.Suspension, error) {
 	var out []domain.Suspension
+	if err := s.servesSuspensions(); err != nil {
+		return nil, err
+	}
 	err := s.store.Read(ctx, func(tx Tx) error {
 		st, err := suspensions(tx)
 		if err != nil {
@@ -281,6 +293,9 @@ func (s *Service) Suspensions(ctx context.Context, caller Person, organization s
 // those that hold at one.
 func (s *Service) SuspensionsAsHost(ctx context.Context, organization string) ([]domain.Suspension, error) {
 	var out []domain.Suspension
+	if err := s.servesSuspensions(); err != nil {
+		return nil, err
+	}
 	err := s.store.Read(ctx, func(tx Tx) error {
 		st, err := suspensions(tx)
 		if err != nil {
@@ -297,16 +312,136 @@ func (s *Service) SuspensionsAsHost(ctx context.Context, organization string) ([
 func suspensions(tx Tx) (SuspensionTx, error) {
 	st, ok := tx.(SuspensionTx)
 	if !ok {
-		return nil, domain.NotNow("this host keeps no suspensions: its store does not implement authority.SuspensionTx")
+		return nil, errNoSuspensionTx
 	}
 	return st, nil
+}
+
+// errNoSuspensionTx is a transaction that keeps no suspensions where one
+// must: an error of the store's, never a refusal a caller could read as "not
+// suspended".
+var errNoSuspensionTx = errors.New("authority: the store's transaction does not implement authority.SuspensionTx, so suspensions can be neither kept nor enforced")
+
+// servesSuspensions refuses a kill-switch operation at a host that did not
+// say it serves them (Config.Suspensions): nothing is accepted that would
+// not be enforced and journaled.
+func (s *Service) servesSuspensions() error {
+	if !s.cfg.Suspensions {
+		return domain.NotNow("this host keeps no suspensions: it does not serve Suspend and Resume (authority.Config.Suspensions)")
+	}
+	return nil
+}
+
+// suspending is the store a host that serves kill switches decides over:
+// every transaction must keep suspensions, Read's and Write's alike, so a
+// decorator that hides them on one path fails that path closed instead of
+// reading "nothing is suspended".
+type suspending struct{ Store }
+
+func (s suspending) Read(ctx context.Context, fn func(Tx) error) error {
+	return s.Store.Read(ctx, func(tx Tx) error {
+		if _, err := suspensions(tx); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+func (s suspending) Write(ctx context.Context, fn func(Tx) error) error {
+	return s.Store.Write(ctx, func(tx Tx) error {
+		if _, err := suspensions(tx); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+// errProbe aborts the write New probes the store with.
+var errProbe = errors.New("authority: probe")
+
+// probe is New's one look at the store of a host that serves kill switches:
+// both kinds of transaction keep suspensions, or the host is not built.
+func (s suspending) probe() error {
+	ctx := context.Background()
+	if err := s.Read(ctx, func(Tx) error { return nil }); err != nil {
+		return err
+	}
+	if err := s.Write(ctx, func(Tx) error { return errProbe }); !errors.Is(err, errProbe) {
+		return err
+	}
+	return nil
+}
+
+// personSuspended refuses a person who is suspended at org, or whose
+// organization is: read wherever a person acts (personUnder), so a suspended
+// person does nothing, on a session as with a capability.
+func personSuspended(tx Tx, org, id string) error {
+	st, ok := tx.(SuspensionTx)
+	if !ok {
+		return nil // a host that serves no kill switches has suspended nothing
+	}
+	standing, err := st.StandingSuspensions(org)
+	if err != nil {
+		return err
+	}
+	for _, held := range standing {
+		switch held.Kind {
+		case domain.SubjectOrganization:
+			return domain.Suspended(held)
+		case domain.SubjectPerson:
+			if held.Subject == id {
+				return domain.Suspended(held)
+			}
+		case domain.SubjectAgent, domain.SubjectInstallation:
+		default:
+			return domain.Suspended(held) // unreadable is never "not suspended"
+		}
+	}
+	return nil
+}
+
+// workloadSuspended refuses a module's workload acting at org with no
+// capability (a detachment, a read of its delegation) while the organization,
+// the module as an agent, or its installation there is suspended.
+func workloadSuspended(tx Tx, org string, m domain.Module) error {
+	st, ok := tx.(SuspensionTx)
+	if !ok {
+		return nil
+	}
+	standing, err := st.StandingSuspensions(org)
+	if err != nil || len(standing) == 0 {
+		return err
+	}
+	inst, err := installationOf(tx, org, m.Name)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	for _, held := range standing {
+		switch held.Kind {
+		case domain.SubjectOrganization:
+			return domain.Suspended(held)
+		case domain.SubjectAgent:
+			if held.Subject == m.Name && (held.Generation == 0 || held.Generation == m.Generation) {
+				return domain.Suspended(held)
+			}
+		case domain.SubjectInstallation:
+			if inst.ID != "" && held.Subject == inst.ID {
+				return domain.Suspended(held)
+			}
+		case domain.SubjectPerson:
+		default:
+			return domain.Suspended(held)
+		}
+	}
+	return nil
 }
 
 // suspensionCaller authorizes who asks. A nil caller is the host's operator,
 // who may anything. A person administers the organization their session was
 // opened at and no other: r.Organization is set to it when empty, and one
 // that names another is refused as for a stranger. The administrator, and
-// their organization, are not suspended themselves: a kill switch is not
+// their organization, are not suspended themselves (memberAs refuses a
+// suspended person, as it does for every operation): a kill switch is not
 // lifted from inside what it stopped.
 func suspensionCaller(tx Tx, st SuspensionTx, caller *Person, r *SuspendRequest, what string) error {
 	if caller == nil {
@@ -322,15 +457,6 @@ func suspensionCaller(tx Tx, st SuspensionTx, caller *Person, r *SuspendRequest,
 	}
 	if !decide.IsAdministrator(p) {
 		return decide.NotAdministrator(p.ID, r.Organization, what)
-	}
-	standing, err := st.StandingSuspensions(r.Organization)
-	if err != nil {
-		return err
-	}
-	for _, held := range standing {
-		if held.Kind == domain.SubjectOrganization || (held.Kind == domain.SubjectPerson && held.Subject == p.ID) {
-			return domain.Suspended(held)
-		}
 	}
 	return nil
 }
@@ -362,16 +488,23 @@ func suspensionSubject(tx Tx, caller *Person, r SuspendRequest) (domain.Suspensi
 			return out, domain.Refuse("%s does not suspend themselves: another administrator or the host does", caller.ID)
 		}
 		var err error
+		var subject domain.Person
 		if r.Organization == "" {
 			_, err = tx.Person(r.Subject)
 		} else {
-			_, err = memberRecord(tx, r.Organization, r.Subject)
+			subject, err = memberRecord(tx, r.Organization, r.Subject)
 		}
 		if errors.Is(err, domain.ErrNotFound) {
 			return out, domain.Missing("person %q is not a member of %s", r.Subject, cmp.Or(r.Organization, "any organization"))
 		}
 		if err != nil {
 			return out, err
+		}
+		// One administrator does not stop another: with only the host able to
+		// undo it, that would hand an organization to whoever suspends first,
+		// and its last administrator could be locked out. The host does.
+		if caller != nil && decide.IsAdministrator(subject) {
+			return out, domain.Refuse("%s administers %s: an administrator is suspended by the host's operator, not by another administrator", r.Subject, r.Organization)
 		}
 	case domain.SubjectInstallation:
 		inst, err := tx.Installation(r.Subject)
@@ -471,7 +604,9 @@ func (s *Service) stillStands(ctx context.Context, wc *basev1.WorkContextV1) err
 func suspendedIn(tx Tx, wc *basev1.WorkContextV1) error {
 	st, ok := tx.(SuspensionTx)
 	if !ok {
-		return nil // a host that keeps no suspensions has suspended nothing
+		// Only a host that serves no kill switches gets here: one that does
+		// is refused the transaction itself (suspending).
+		return nil
 	}
 	org := cmp.Or(wc.GetOrganizationId(), wc.GetTenantId())
 	standing, err := st.StandingSuspensions(org)

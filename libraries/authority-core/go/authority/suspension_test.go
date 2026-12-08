@@ -41,6 +41,7 @@ type lines struct {
 func newLines(t *testing.T) *lines {
 	t.Helper()
 	h := newHarness(t)
+	h.serveSuspensions()
 	for _, person := range []string{"maya", "rob"} {
 		h.grant("a", "user", person)
 		h.grant("b", "user", person)
@@ -180,6 +181,7 @@ func TestASuspensionStopsItsSubjectAndNothingElseUntilItIsLifted(t *testing.T) {
 func TestSuspendAndResumeAreAnAdministratorsInTheirOwnOrganizationAndTheHosts(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
+	h.serveSuspensions()
 	alex, zoe, maya := h.person("alex"), h.person("zoe"), h.person("maya")
 	person := func(id, org string) authority.SuspendRequest {
 		return authority.SuspendRequest{Kind: domain.SubjectPerson, Subject: id, Organization: org, Reason: why}
@@ -296,10 +298,14 @@ func TestSuspendAndResumeAreAnAdministratorsInTheirOwnOrganizationAndTheHosts(t 
 	t.Run("a kill switch is not lifted from inside what it stopped", func(t *testing.T) {
 		h.administrator("ada")
 		ada := h.person("ada")
-		if _, err := h.svc.Suspend(h.ctx, alex, person("ada", "")); err != nil {
+		// One administrator does not stop another: the host does.
+		_, err := h.svc.Suspend(h.ctx, alex, person("ada", ""))
+		code(t, err, domain.Denied)
+		refused(t, err, "an administrator is suspended by the host's operator")
+		if _, err := h.svc.SuspendAsHost(h.ctx, "operator", person("ada", acme)); err != nil {
 			t.Fatal(err)
 		}
-		_, err := h.svc.Resume(h.ctx, ada, person("ada", ""))
+		_, err = h.svc.Resume(h.ctx, ada, person("ada", ""))
 		suspended(t, err, "person ada")
 		_, err = h.svc.Suspend(h.ctx, ada, person("rob", ""))
 		suspended(t, err, "person ada")
@@ -330,6 +336,7 @@ func TestSuspendAndResumeAreAnAdministratorsInTheirOwnOrganizationAndTheHosts(t 
 func TestEverySuspensionIsJournaledAndItsHistoryIsKept(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
+	h.serveSuspensions()
 	var events []domain.Event
 	refuse := false
 	cfg := h.cfg
@@ -448,6 +455,7 @@ func TestEverySuspensionIsJournaledAndItsHistoryIsKept(t *testing.T) {
 func TestASuspensionsRefusalIsToldAsSuspended(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
+	h.serveSuspensions()
 	h.grant("a", "user", "maya")
 	var told []authority.Decision
 	cfg := h.cfg
@@ -483,6 +491,7 @@ func TestASuspensionsRefusalIsToldAsSuspended(t *testing.T) {
 func TestASuspensionPlacedWhileACapabilityIsSignedIssuesNothing(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
+	h.serveSuspensions()
 	h.grant("a", "user", "maya")
 	parent := h.must(h.root("maya", "a"))
 	for name, issue := range map[string]func(*authority.Service) (authority.Issued, error){
@@ -531,6 +540,7 @@ func TestASuspensionStopsAnInstallationsSetup(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, a, _ := pendingStep(t)
+			h.serveSuspensions()
 			issued := issueStep(t, h, a)
 			r := subject(a)
 			if _, err := h.svc.SuspendAsHost(h.ctx, "operator", r); err != nil {
@@ -557,6 +567,7 @@ func TestASuspensionStopsAnInstallationsSetup(t *testing.T) {
 func TestASuspensionOfAnUnknownKindStopsItsOrganization(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
+	h.serveSuspensions()
 	h.grant("a", "user", "maya")
 	held := h.must(h.root("maya", "a"))
 	if err := h.store.Write(h.ctx, func(tx authority.Tx) error {
@@ -586,35 +597,96 @@ func (s withoutSuspensions) Write(ctx context.Context, fn func(authority.Tx) err
 	return s.Store.Write(ctx, func(tx authority.Tx) error { return fn(bareTx{tx}) })
 }
 
-// A host whose store keeps no suspensions says so when asked to place, lift
-// or list one, and nothing of it is suspended: it issues and checks as before.
-func TestAHostThatKeepsNoSuspensionsSaysSo(t *testing.T) {
+// A host that does not say it serves kill switches refuses to place, lift or
+// list one, by name, and issues and checks as before.
+func TestAHostThatServesNoSuspensionsSaysSo(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.grant("a", "user", "maya")
-	svc, err := authority.New(withoutSuspensions{h.store}, h.cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
 	r := authority.SuspendRequest{Kind: domain.SubjectPerson, Subject: "maya", Reason: why}
 	for name, err := range map[string]error{
-		"suspend":          second2(svc.Suspend(h.ctx, h.person("alex"), r)),
-		"suspend, as host": second2(svc.SuspendAsHost(h.ctx, "operator", r)),
-		"resume":           second2(svc.Resume(h.ctx, h.person("alex"), r)),
-		"list":             second2(svc.Suspensions(h.ctx, h.person("alex"), "")),
-		"list, as host":    second2(svc.SuspensionsAsHost(h.ctx, "")),
+		"suspend":          second2(h.svc.Suspend(h.ctx, h.person("alex"), r)),
+		"suspend, as host": second2(h.svc.SuspendAsHost(h.ctx, "operator", r)),
+		"resume":           second2(h.svc.Resume(h.ctx, h.person("alex"), r)),
+		"resume, as host":  second2(h.svc.ResumeAsHost(h.ctx, "operator", r)),
+		"list":             second2(h.svc.Suspensions(h.ctx, h.person("alex"), "")),
+		"list, as host":    second2(h.svc.SuspensionsAsHost(h.ctx, "")),
 	} {
 		if c, ok := domain.CodeOf(err); !ok || c != domain.Precondition || !strings.Contains(err.Error(), "keeps no suspensions") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	out, err := svc.IssueForPerson(h.ctx, h.person("maya"), authority.IssueRequest{Audience: "a"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := svc.Check(h.ctx, out.Token, "a"); err != nil {
+	if err := h.check(h.must(h.root("maya", "a"))); err != nil {
 		t.Fatal(err)
 	}
 }
 
+// hidingReads is a decorator that keeps suspensions on Write and hides them
+// on Read once armed: what would place a suspension no check enforces.
+type hidingReads struct {
+	authority.Store
+	armed bool
+}
+
+func (s *hidingReads) Read(ctx context.Context, fn func(authority.Tx) error) error {
+	if !s.armed {
+		return s.Store.Read(ctx, fn)
+	}
+	return s.Store.Read(ctx, func(tx authority.Tx) error { return fn(bareTx{tx}) })
+}
+
+// A host that says it serves kill switches is not built over a store that
+// cannot keep and enforce them, or without a journal; and a store that stops
+// keeping them on one path afterwards fails that path, never reads "nothing
+// is suspended".
+func TestAHostThatServesSuspensionsFailsClosedWithoutTheStoreOrTheJournal(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.grant("a", "user", "maya")
+	cfg := h.cfg
+	cfg.Suspensions = true
+	if _, err := authority.New(h.store, cfg); err == nil || !strings.Contains(err.Error(), "Config.Journal is required") {
+		t.Fatalf("a host serving suspensions with no journal was built: %v", err)
+	}
+	cfg.Journal = func(context.Context, authority.Tx, domain.Event) error { return nil }
+	if _, err := authority.New(withoutSuspensions{h.store}, cfg); err == nil || !strings.Contains(err.Error(), "SuspensionTx") {
+		t.Fatalf("a host serving suspensions over a store that keeps none was built: %v", err)
+	}
+	if _, err := authority.New(&hidingReads{Store: h.store, armed: true}, cfg); err == nil || !strings.Contains(err.Error(), "SuspensionTx") {
+		t.Fatalf("a host serving suspensions over a store that hides them on Read was built: %v", err)
+	}
+
+	store := &hidingReads{Store: h.store}
+	svc, err := authority.New(store, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := h.must(svc.IssueForPerson(h.ctx, h.person("maya"), authority.IssueRequest{Audience: "a"}))
+	if _, err := svc.Suspend(h.ctx, h.person("alex"), authority.SuspendRequest{Kind: domain.SubjectPerson, Subject: "maya", Reason: why}); err != nil {
+		t.Fatal(err)
+	}
+	store.armed = true
+	if _, _, err := svc.Check(h.ctx, held.Token, "a"); err == nil {
+		t.Fatal("a suspended person's capability was admitted through a transaction that hides suspensions")
+	}
+	if _, err := svc.IssueForPerson(h.ctx, h.person("maya"), authority.IssueRequest{Audience: "a"}); err == nil {
+		t.Fatal("a suspended person was issued through a transaction that hides suspensions")
+	}
+}
+
 func second2[T any](_ T, err error) error { return err }
+
+// serveSuspensions rebuilds the harness's service as a host that serves the
+// kill switches: Config.Suspensions, which needs a journal.
+func (h *harness) serveSuspensions() {
+	h.t.Helper()
+	h.cfg.Suspensions = true
+	if h.cfg.Journal == nil {
+		h.cfg.Journal = func(context.Context, authority.Tx, domain.Event) error { return nil }
+	}
+	svc, err := authority.New(h.store, h.cfg)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.svc = svc
+}

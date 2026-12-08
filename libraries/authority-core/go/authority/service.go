@@ -110,6 +110,14 @@ type Config struct {
 	// a redelivery narrows the module, which the store applies to the host's
 	// record. false: every composed module is installed at every organization.
 	HostInstallsModules bool
+	// Suspensions says this host serves the kill switches: Suspend, Resume
+	// and their history. New then requires what makes them true, and refuses
+	// to build the service without it: a store whose every transaction keeps
+	// suspensions (SuspensionTx), probed once and held to on every
+	// transaction after, and a Journal, because a suspension is journaled or
+	// it is not placed. false: Suspend, Resume and the listings are refused
+	// by name, and nothing is accepted that would not be enforced.
+	Suspensions bool
 }
 
 var (
@@ -164,6 +172,16 @@ func New(store Store, cfg Config) (*Service, error) {
 	if cfg.MaxDelegationTTL <= 0 {
 		cfg.MaxDelegationTTL = DefaultMaxDelegationTTL
 	}
+	if cfg.Suspensions {
+		if cfg.Journal == nil {
+			return nil, errors.New("authority: a host that serves suspensions (Config.Suspensions) journals them: Config.Journal is required")
+		}
+		held := suspending{store}
+		if err := held.probe(); err != nil {
+			return nil, fmt.Errorf("authority: a host that serves suspensions (Config.Suspensions) needs a store that keeps and enforces them: %w", err)
+		}
+		store = held
+	}
 	s := &Service{store: store, cfg: cfg}
 	s.src = sources{s: s}
 	s.authority = &workcontext.Authority{Issuer: cfg.Issuer, KeyID: cfg.KeyID, Signer: cfg.Signer, Revisions: s.src, Seals: s.src, MaxTTL: cfg.MaxTTL, Now: cfg.Clock}
@@ -179,6 +197,13 @@ func (s *Service) journal(ctx context.Context, tx Tx, e domain.Event) error {
 }
 
 // Seals and Revisions answer core's verifier and minter from the store.
+//
+// WARNING: a verifier a host builds from these alone is blind to two things
+// the authority refuses: a delegation revoked since the capability was issued
+// (RevokeDelegation moves no revision) and a standing suspension (Suspend
+// moves none either). Neither is in any revision, seal or epoch. Only a live
+// check by this service sees them: Verify, Check, CheckMethod. Use these
+// sources to mint, or beside a live Check, never instead of one.
 func (s *Service) Seals() workcontext.SealSource         { return s.src }
 func (s *Service) Revisions() workcontext.RevisionSource { return s.src }
 
