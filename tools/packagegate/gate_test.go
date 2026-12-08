@@ -94,23 +94,41 @@ func TestRefusals(t *testing.T) {
 			},
 			want: "hop: /authority.hop.v1.HopService/Version",
 		},
-		"a route no proto method binds, unmarked": {
+		"a method declaring two policies": {
 			mutate: func(t *testing.T, dir string) {
-				contract := filepath.Join(dir, "contracts", "api", "hop", "http", "openapi.json")
-				data, err := os.ReadFile(contract)
-				if err != nil {
-					t.Fatal(err)
-				}
-				extra := strings.Replace(string(data), `"paths": {`, `"paths": {"/extra": {"get": {"operationId": "extra"}},`, 1)
-				if extra == string(data) {
-					t.Fatal("the hop's OpenAPI contract has no paths object")
-				}
-				redigest(t, dir, contract, []byte(extra))
-				if err := os.WriteFile(filepath.Join(dir, "services", "hop", "openapi", "api.swagger.json"), []byte(extra), 0o644); err != nil {
-					t.Fatal(err)
-				}
+				declareBoth(t, dir, filepath.Join("contracts", "api", "hop", "grpc", "contract.binpb"), "Version")
+			},
+			want: "hop: /authority.hop.v1.HopService/Version declares both requirements and any_checked_caller",
+		},
+		// A host's stand-in is not held to declaring, and is still refused a
+		// declaration nobody can read one way.
+		"a host-interface method declaring two policies": {
+			mutate: func(t *testing.T, dir string) {
+				declareBoth(t, dir, filepath.Join("contracts", "api", "local", "grpc", "contract.binpb"), "Keys")
+			},
+			want: "local: /host.authority.v1.AuthorityService/Keys declares both requirements and any_checked_caller",
+		},
+		"a route declaring two policies": {
+			mutate: func(t *testing.T, dir string) {
+				addRoute(t, dir, `{"get": {"operationId": "extra", "x-codefly-authority-policy": {"requires": [{"resource_kind": "console.identity", "actions": ["read"]}], "any_checked_caller": true}}}`)
+			},
+			want: "hop: GET /extra declares both requirements and any_checked_caller",
+		},
+		"a route whose policy is not a policy": {
+			mutate: func(t *testing.T, dir string) {
+				addRoute(t, dir, `{"get": {"operationId": "extra", "x-codefly-authority-policy": {"anyone": true}}}`)
+			},
+			want: "hop: GET /extra declares a x-codefly-authority-policy that is not an authority.hop.v1.Policy",
+		},
+		"a route marked with a policy that declares nothing": {
+			mutate: func(t *testing.T, dir string) {
+				addRoute(t, dir, `{"get": {"operationId": "extra", "x-codefly-authority-policy": {}}}`)
 			},
 			want: "hop: GET /extra",
+		},
+		"a route no proto method binds, unmarked": {
+			mutate: func(t *testing.T, dir string) { addRoute(t, dir, `{"get": {"operationId": "extra"}}`) },
+			want:   "hop: GET /extra",
 		},
 		"a host-interface service that runs as the module": {
 			mutate: func(t *testing.T, dir string) {
@@ -131,6 +149,109 @@ func TestRefusals(t *testing.T) {
 				t.Fatalf("Check() = %v, want an error containing %q", err, c.want)
 			}
 		})
+	}
+}
+
+// A route that declares one policy passes: the gate refuses none and two, not
+// a route for being a route.
+func TestARouteDeclaringOnePolicyPasses(t *testing.T) {
+	for name, written := range map[string]string{
+		"requires":           `{"requires": [{"resource_kind": "console.identity", "actions": ["read"]}]}`,
+		"any checked caller": `{"any_checked_caller": true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "modules", "authority"))); err != nil {
+				t.Fatal(err)
+			}
+			addRoute(t, dir, `{"get": {"operationId": "extra", "x-codefly-authority-policy": `+written+`}}`)
+			if err := Check(dir); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Policies is the policy part of Check alone: it names every method that
+// declares none and every method that declares two, together.
+func TestPoliciesNamesEveryMethodDeclaringNoneOrTwo(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "modules", "authority"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := Policies(dir); err != nil {
+		t.Fatalf("the module as it is: %v", err)
+	}
+	declareBoth(t, dir, filepath.Join("contracts", "api", "hop", "grpc", "contract.binpb"), "Version")
+	addRoute(t, dir, `{"get": {"operationId": "extra"}}`)
+	err := Policies(dir)
+	for _, want := range []string{"with no policy", "hop: GET /extra", "declare two policies", "hop: /authority.hop.v1.HopService/Version declares both"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("Policies() = %v, want an error containing %q", err, want)
+		}
+	}
+	if err := Policies(t.TempDir() + "/absent"); err == nil {
+		t.Fatal("a directory that is no module passed")
+	}
+}
+
+// declareBoth marks one method of a protobuf contract with requirements and
+// any_checked_caller at once, and moves the contract's digest.
+func declareBoth(t *testing.T, dir, contract, method string) {
+	t.Helper()
+	contract = filepath.Join(dir, contract)
+	data, err := os.ReadFile(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set descriptorpb.FileDescriptorSet
+	if err := (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(data, &set); err != nil {
+		t.Fatal(err)
+	}
+	marked := false
+	for _, file := range set.GetFile() {
+		for _, service := range file.GetService() {
+			for _, m := range service.GetMethod() {
+				if m.GetName() != method {
+					continue
+				}
+				if m.Options == nil {
+					m.Options = &descriptorpb.MethodOptions{}
+				}
+				proto.SetExtension(m.Options, hopv1.E_Policy, &hopv1.Policy{
+					AnyCheckedCaller: true,
+					Requires:         []*hopv1.Requirement{{ResourceKind: "console.identity", Actions: []string{"read"}}},
+				})
+				marked = true
+			}
+		}
+	}
+	if !marked {
+		t.Fatalf("%s serves no method %s", contract, method)
+	}
+	both, err := proto.MarshalOptions{Deterministic: true}.Marshal(&set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redigest(t, dir, contract, both)
+}
+
+// addRoute publishes one more path, /extra, in the hop's OpenAPI contract
+// and its source, with the operations given.
+func addRoute(t *testing.T, dir, operations string) {
+	t.Helper()
+	contract := filepath.Join(dir, "contracts", "api", "hop", "http", "openapi.json")
+	data, err := os.ReadFile(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := strings.Replace(string(data), `"paths": {`, `"paths": {"/extra": `+operations+`,`, 1)
+	if extra == string(data) {
+		t.Fatal("the hop's OpenAPI contract has no paths object")
+	}
+	redigest(t, dir, contract, []byte(extra))
+	if err := os.WriteFile(filepath.Join(dir, "services", "hop", "openapi", "api.swagger.json"), []byte(extra), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 

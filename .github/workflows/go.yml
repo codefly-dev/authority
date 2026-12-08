@@ -7,7 +7,8 @@ name: go
 # tools/packagegate's test is the package gate: every module a run admits
 # ships its package manifest, and its contracts match what `codefly generate
 # contracts` writes from the services' sources, and every method a host
-# fronting the module receives declares its policy.
+# fronting the module receives declares its policy, exactly one
+# (cmd/policygate is that check as a build step of its own).
 #
 # One job per module, and three for each of the two modules whose race tests
 # outlast every other job in the run (libraries/authority-core/go and
@@ -107,6 +108,13 @@ jobs:
       - name: go vet
         if: matrix.shard == 1
         run: go vet ./...
+      # The build-time policy check, as `make policy-gate` runs it: a published
+      # method that declares no method policy, or two, fails the build.
+      - name: every published method declares exactly one policy
+        if: matrix.module == 'tools/packagegate'
+        run: |
+          set -- ; for module in ../../modules/*/module.codefly.yaml; do set -- "$@" "$(dirname "$module")"; done
+          go run ./cmd/policygate "$@"
       - name: ordinary-build reach performance guard
         if: matrix.module == 'libraries/authority-core/go' && matrix.shard == 1
         run: go test ./decide -run '^TestReachOfIsFastOnDenseCompositions$' -count=1

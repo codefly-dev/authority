@@ -3,9 +3,14 @@ GO_MODULES := $(sort $(patsubst %/go.mod,%,$(shell git ls-files '*/go.mod')))
 ROLE_PLAN := github.com/codefly-dev/authority/libraries/authority-core/go/roleplan
 export GOWORK := off
 
-.PHONY: verify unit role-plan playground-check scenarios
+.PHONY: verify policy-gate unit role-plan playground-check scenarios
 
-verify: unit role-plan playground-check scenarios
+verify: policy-gate unit role-plan playground-check scenarios
+
+# The build-time policy check: a published method that declares no method
+# policy, or two, fails here, before the hop refuses every call to it.
+policy-gate:
+	cd tools/packagegate && go run ./cmd/policygate $(addprefix ../../,$(sort $(patsubst %/module.codefly.yaml,%,$(wildcard modules/*/module.codefly.yaml))))
 
 # The two client implementations that reserve hop admissions in Postgres must
 # exercise the same real transport regression as the hosted Go/Python jobs.
