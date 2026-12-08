@@ -98,6 +98,13 @@ func (s *Service) dependencyCarried(tx Tx, hop dependencyHop) (Scopes, []domain.
 	if hop.binding.Audience != audience.Principal {
 		return nil, nil, domain.Refuse("binding %q is addressed to %s, not %s", hop.binding.ID, hop.binding.Audience, audience.Principal)
 	}
+	within := scope.Intersect(scope.Intersect(declared, decide.BindingScopes(hop.binding)), audience.ResourceKinds)
+	if len(within) > 0 && len(decide.DependencyCarried(audience, within)) == 0 {
+		// Said before the approval is read: an audience that stopped
+		// checking owners also dropped the row from every approved reach,
+		// and "nobody approved it" would name the wrong reason.
+		return nil, nil, domain.Refuse("the service dependency of %s for %s carries nothing at %s: %s checks no owner of the kind and does not declare it shared, so the module has no data of its own there", am.Name, hop.method, audience.Principal, audience.Principal)
+	}
 	approved, rows, err := s.approvedDependency(tx, hop)
 	if err != nil {
 		return nil, nil, err
@@ -105,8 +112,7 @@ func (s *Service) dependencyCarried(tx Tx, hop dependencyHop) (Scopes, []domain.
 	if len(rows) == 0 {
 		return nil, nil, domain.Refuse("no administrator approved, at install, the service dependency of %s on %s for %s: a declared dependency is granted only where one reviewed and approved that declaration", am.Name, audience.Name, hop.method)
 	}
-	granted := scope.Intersect(scope.Intersect(declared, decide.BindingScopes(hop.binding)), audience.ResourceKinds)
-	granted = scope.Intersect(granted, approved)
+	granted := scope.Intersect(within, approved)
 	if len(granted) == 0 {
 		return nil, nil, domain.Refuse("the service dependency of %s on %s through binding %q is not within what an administrator approved; approving the delivered upgrade reaches it", hop.method, audience.Name, hop.binding.ID)
 	}

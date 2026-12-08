@@ -2,6 +2,7 @@ package authority_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -507,9 +508,74 @@ func TestADependencyOnAnAudienceCheckingNoOwnerIsRefusedUnlessShared(t *testing.
 	if _, err := h.svc.ApplyModule(h.ctx, later); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize); err == nil {
-		t.Fatal("a dependency carried a whole owned kind at an audience that checks no owner")
+	// Refused for what it is, not as something nobody approved.
+	_, err = h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize)
+	refused(t, err, "checks no owner of the kind and does not declare it shared")
+}
+
+// A dependency hop is a hop: a standing suspension of its owner, of the
+// module declaring it or of the installation it came through refuses it, and
+// the capability it made, until the suspension is lifted.
+func TestASuspensionRefusesADependencyHop(t *testing.T) {
+	for name, of := range map[string]func(h *harness) authority.SuspendRequest{
+		"person maya": func(*harness) authority.SuspendRequest {
+			return authority.SuspendRequest{Kind: domain.SubjectPerson, Subject: "maya"}
+		},
+		"agent desk": func(*harness) authority.SuspendRequest {
+			return authority.SuspendRequest{Kind: domain.SubjectAgent, Subject: "desk"}
+		},
+		"agent front": func(*harness) authority.SuspendRequest {
+			return authority.SuspendRequest{Kind: domain.SubjectAgent, Subject: "front"}
+		},
+		"installation": func(h *harness) authority.SuspendRequest {
+			return authority.SuspendRequest{Kind: domain.SubjectInstallation, Subject: h.inst(acme, "front").ID}
+		},
+	} {
+		h := dependencyHarness(t)
+		h.serveSuspensions()
+		parent := h.atDesk("maya", "front")
+		child := h.must(h.consume(parent, decide.DependencyPrefix+depSummarize))
+		r := of(h)
+		r.Reason = "the reason it was stopped for"
+		if _, err := h.svc.Suspend(h.ctx, h.person("alex"), r); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		_, err := h.consume(parent, decide.DependencyPrefix+depSummarize)
+		if !errors.Is(err, domain.ErrSuspended) {
+			t.Fatalf("%s suspended: the dependency hop answered %v, want the suspension's refusal", name, err)
+		}
+		if _, _, _, err := h.svc.CheckMethod(h.ctx, child.Token, "vault", depGet, false); !errors.Is(err, domain.ErrSuspended) {
+			t.Fatalf("%s suspended: the dependency's capability answered %v, want the suspension's refusal", name, err)
+		}
+		if _, err := h.svc.Resume(h.ctx, h.person("alex"), r); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		h.must(h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize))
 	}
+}
+
+// Nor does a dependency outrun a delegation on its chain. A stored
+// delegation is a complete ceiling, so a hop under one carries no dependency
+// its grantor did not delegate; and once the delegation is revoked the hop is
+// refused as revoked, like every capability issued under it.
+func TestARevokedDelegationOnTheChainRefusesADependencyHop(t *testing.T) {
+	h := dependencyHarness(t)
+	d, err := h.svc.Delegate(h.ctx, h.person("maya"), "front", []*basev1.WorkScopeV1{owned("desk.note", h.principal(acme, "front"), []string{"read"})}, "summaries", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := h.must(h.svc.IssueForDelegation(h.ctx, d.ID, authority.Workload{Module: "front"}, authority.IssueRequest{Binding: "desk"}))
+	if _, _, _, err := h.svc.CheckMethod(h.ctx, parent.Token, "desk", depSummarize, false); err != nil {
+		t.Fatalf("the delegated capability is not admitted to Summarize: %v", err)
+	}
+	_, err = h.consume(parent, decide.DependencyPrefix+depSummarize)
+	refused(t, err, "holds nothing at vault")
+	code(t, err, domain.Denied)
+	if _, err := h.svc.RevokeDelegation(h.ctx, h.person("maya"), d.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.consume(parent, decide.DependencyPrefix+depSummarize)
+	revokedDelegation(t, err, d.ID)
 }
 
 // An approved dependency is its declarer's, for the method it names: it adds
