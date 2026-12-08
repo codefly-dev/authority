@@ -176,7 +176,12 @@ func storeDatabase(t *testing.T) string {
 	}
 	// The run's read-write principal acts as app_authority, the role the
 	// migrations grant: the boot is held to the local authority's privileges.
-	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable&options=-c%%20role%%3Dapp_authority", cfg.User, cfg.Password, cfg.Host, cfg.Port, name)
+	// Keyword form, so a Postgres reached over its socket (CI's) reads too.
+	connection := fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=disable options='-c role=app_authority'", cfg.Host, cfg.Port, cfg.User, name)
+	if cfg.Password != "" {
+		connection += " password='" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(cfg.Password) + "'"
+	}
+	return connection
 }
 
 // The service itself, restarted: booted by its own Configure with

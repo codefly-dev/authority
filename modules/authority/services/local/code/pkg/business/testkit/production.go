@@ -10,6 +10,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity/native"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/workcontext"
 
 	"gateway/pkg/business/issuer"
@@ -29,8 +30,10 @@ type Outliving struct {
 	Ring       *authority.Keyring
 	Launcher   *native.Issuer
 	Clock      func() time.Time
-	// Fixture, when set, is loaded in place of the kit's own (FixturePath).
-	Fixture []byte
+	// Extra, when set, is a second fixture loaded after the kit's own at
+	// every boot: the identity a test adds is the host's, seeded again by
+	// each process, as the kit's own is.
+	Extra []byte
 }
 
 // NewOutliving is durable state in the process: memory journals and a memory
@@ -82,9 +85,25 @@ func (o *Outliving) Boot(t *testing.T) *Kit {
 		t.Fatal(err)
 	}
 	k := &Kit{State: st, Launcher: o.Launcher, Now: o.Clock(), Issuer: is}
-	fixture := whole
-	if o.Fixture != nil {
-		fixture = func([]byte) []byte { return o.Fixture }
+	compose(t, k, whole)
+	if o.Extra != nil {
+		if err := st.LoadFixture(ctx, o.Extra); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return compose(t, k, fixture)
+	return k
+}
+
+// SingleUse mints a single-use capability for person at audience, sealed to
+// organization's installation of it, with the host's current signing key: as
+// a host's approval grants are single-use, and as the local authority's own
+// Issue never is.
+func (o *Outliving) SingleUse(k *Kit, organization, person, audience string, scopes ...*basev1.WorkScopeV1) (string, error) {
+	current := o.Ring.Current()
+	minter := &workcontext.Authority{Issuer: Audience, KeyID: current.ID, Signer: current.Signer,
+		Revisions: k.State.Service().Revisions(), Seals: k.State.Service().Seals(), MaxTTL: authority.DefaultMaxTTL, Now: o.Clock}
+	token, _, err := minter.Start(context.Background(), workcontext.StartInput{TenantID: organization, OrganizationID: organization,
+		OwnerPrincipalID: person, OwnerPrincipalKind: "human", TaskID: "single-use-" + person, SessionID: "single-use-" + person, Audience: audience,
+		AuthorityScopes: scopes, InstallationID: state.InstallationID(organization, audience), TTL: 5 * time.Minute, ReplayPolicy: workcontext.ReplaySingleUse})
+	return token, err
 }

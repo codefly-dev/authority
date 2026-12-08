@@ -5,12 +5,10 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
-	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/workcontext"
 
 	"gateway/pkg/business/state"
@@ -150,17 +148,10 @@ func sameOwned(a, b map[string][]string) bool {
 }
 
 // singleUse mints a single-use capability for maya at the wiki with the
-// host's own signer, as a host's approval grants are: the local authority's
-// Issue hands out none, so the host's key is the only way to hold one.
+// host's own signer (testkit.Outliving.SingleUse).
 func singleUse(t *testing.T, o *testkit.Outliving, k *testkit.Kit) string {
 	t.Helper()
-	current := o.Ring.Current()
-	minter := &workcontext.Authority{Issuer: testkit.Audience, KeyID: current.ID, Signer: current.Signer,
-		Revisions: k.State.Service().Revisions(), Seals: k.State.Service().Seals(), MaxTTL: authority.DefaultMaxTTL, Now: o.Clock}
-	token, _, err := minter.Start(context.Background(), workcontext.StartInput{TenantID: "acme", OrganizationID: "acme",
-		OwnerPrincipalID: "maya", OwnerPrincipalKind: "human", TaskID: "restart-test", SessionID: "restart-session", Audience: "wiki",
-		AuthorityScopes: []*basev1.WorkScopeV1{testkit.Scope("wiki.page", "read")}, InstallationID: state.InstallationID("acme", "wiki"),
-		TTL: 5 * time.Minute, ReplayPolicy: workcontext.ReplaySingleUse})
+	token, err := o.SingleUse(k, "acme", "maya", "wiki", testkit.Scope("wiki.page", "read"))
 	if err != nil {
 		t.Fatal(err)
 	}
