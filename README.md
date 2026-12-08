@@ -1847,3 +1847,177 @@ uses the playground's local authority, edge and hop to check which fixture
 people can see and read the Directory page. Each of `make unit`,
 `make role-plan`, `make playground-check` and `make scenarios` also runs
 independently.
+
+## Consolidation: what a host claims, and what the contract promises (2026-12-08)
+
+Five additions from the proposal "Authority, consolidated" (its items B2, A8,
+A11, B9 and the documentation half of B10). None changes a rule: every
+refusal a host made before, it still makes.
+
+### Conformance profiles
+
+The suite is split into named profiles, so a host conforms in steps and says
+exactly what it claims. The registry is one small file,
+`libraries/conformance/go/profiles.go`.
+
+| Profile | Covers | Entry points | Rests on |
+|---|---|---|---|
+| `core` | the authority and session interfaces: `Issue`, `Check`, `Keys`, delegations, the hop's admission keys, sign-in and `Current` | the core cases of `Run` / `RunParallel` | nothing |
+| `installations` | the installation and composition interfaces, role views and team casts, artifact approvals | the installations cases of `Run` / `RunParallel`, `RunSolutionPrincipalTarget`, `RunArtifacts` | `core` |
+| `access` | the access interface | `RunAccess`, and `RunAccessRevisions` for a host that serves revision minimums | `core`, `installations` |
+| `production` | what a real host adds: an identity provider behind the session interface, managed keys with rotation overlap, durable state | none yet | `core` |
+
+A host declares its claim once per test binary, because a test binary drives
+one host:
+
+```go
+func TestMain(m *testing.M) {
+	os.Exit(conformance.Main(m, conformance.Core, conformance.Installations, conformance.Access))
+}
+```
+
+Then, with no other change to how the host calls the suite:
+
+- `Run` and `RunParallel` run the cases of the claimed profiles and no others.
+  The cases left out are reported as one skipped subtest per profile, naming
+  how many, so a run says what it did not prove.
+- An entry point of a profile the host does not claim fails where it is
+  called: a host runs what it claims and claims what it runs.
+- **Within a claimed profile a missing case still fails.** A fixture the
+  host omits fails the case, as before. After a whole run, `Main` fails the
+  binary when an entry point of a claimed profile never ran or a case of one
+  never ran, naming each. A run narrowed with `-run` or `-skip` proves what it
+  ran and is not held to the whole claim.
+- A claim that cannot be proven is refused before any test runs: an unknown
+  profile, a profile without the ones it rests on, and a profile that holds
+  no case yet.
+
+A test binary that declares nothing claims everything it runs, which is what
+every host did before profiles: `Run` runs `core` and `installations`
+together, and the SaaS host's runner needs no change.
+
+Each case of `Run` belongs to exactly one profile, in
+`libraries/conformance/go/profile_cases.go`. A case is `core` when it calls
+the authority and session interfaces only; a host arranges the fixture's
+roles by its own means. One case spans two: "a callee refuses what does not
+verify, by name" is `core`, and its last step, a role revoked through the
+installation interface, runs when `installations` is claimed too. A case
+added without a profile fails by name when it runs, and
+`TestEveryCaseOfTheHostSuiteIsInOneProfile` fails first, from the source.
+
+**The local authority claims `core`, `installations` and `access`**
+(`modules/authority/services/local/code/plugins/registry_test/main_test.go`):
+what it passes today. It never claims `production`, by design.
+
+**The `production` profile is registered and empty.** Its cases are the
+proposal's A6 (key rotation overlap, a restart that keeps installations and
+spent nonces) and arrive with that work: a new entry point registered in
+`suites` in `profiles.go`, or cases of `Run` registered in
+`profile_cases.go`. Until then no host can claim it, and
+`TestTheProductionProfileIsRegisteredAndHoldsNoCaseYet` says so.
+
+### The build-time policy check
+
+The hop refuses every call to a method that declares no policy, or two
+(`requires` beside `any_checked_caller`). The build now fails first.
+`tools/packagegate` reads each module as a host is delivered it (the package
+manifest, the contract catalog, each protobuf and OpenAPI contract) and names
+every published method that declares none, and every one that declares two or
+a policy that does not read as `authority.hop.v1.Policy`. It uses the hop's
+own evaluator (`policy.Method.Declares`, `policy.Method.Validate`), so the
+build and the hop cannot disagree. A service that stands in for a host (the
+local authority) is not held to declaring, as before, and is still refused a
+declaration that says two things.
+
+- As a build step: `make policy-gate`, the first step of `make verify`, runs
+  `tools/packagegate/cmd/policygate` over every module. CI runs the same
+  command in the `tools/packagegate` job.
+- As a test: `TestModules` runs the whole package gate, which includes it, on
+  every module, and `TestRefusals` holds each refusal.
+
+Before this, the gate caught a method with no policy and passed one that
+declared two, and an OpenAPI route passed by carrying the extension, whatever
+was written in it.
+
+### The invariant catalogue
+
+[`docs/invariants.md`](docs/invariants.md) lists each security property the
+contract promises, its status (held, partly, open) and the conformance case
+or test that holds it: 48 today, 31 held, 9 partly, 8 open. The partly-held
+and open rows say what is missing and where it is expected from.
+`TestTheInvariantCatalogueCitesWhatExists`
+(`libraries/conformance/go/catalogue_test.go`) fails when a cited case or
+test no longer exists, when a held row cites nothing checkable, and when the
+stated count is not the rows'.
+
+### Impersonation
+
+**Impersonation is a session, or a capability issued to one, whose person is
+anyone but the person who authenticated. No host may offer it.** Not for
+support, not for administrators, not behind an audit record: there is no
+audited form of it in this contract.
+
+What the contract offers instead, and why each is not impersonation:
+
+| | Who the session's person is | What it holds |
+|---|---|---|
+| A role view (`OpenRoleView`) | the caller | some of the roles the caller holds on one installation: it only narrows |
+| A team cast (`OpenTeamCast`) | the caller | what one team holds and nothing of the caller's own, for a caller who is a member or could grant every role the team holds |
+
+Both are opened from the caller's own session, are recorded by the authority,
+name the caller as their person on `Current`, and are issued capabilities
+owned by the caller. Acting as a team answers "what does a member of this
+team see"; it never answers as a particular member.
+
+The session interface's comment on `OpenRoleView` says "an impersonated
+session ... [is] refused". Read it with this definition: a host has no such
+session to present. The phrase names a caller that must not exist, not a
+kind of session a host may mint. The comment's wording stays until the
+session proto is next regenerated.
+
+The contract has no way to ask for impersonation, so there is no request to
+refuse. A host is held to two cases instead:
+
+- `core`: "no call of the session interface opens a session as another
+  person". The only calls of the published contract that answer a session
+  are `SignIn`, `Current`, `OpenRoleView` and `OpenTeamCast`; none of their
+  requests names a person; `PersonSession` carries no field; and a header
+  naming another person changes neither `Current` nor the owner of what is
+  issued. A host whose published contract adds a call that answers a session
+  fails by that call's name.
+- `installations` (`RunSolutionPrincipalTarget`): "a role view and a cast
+  stay the session of the person who opened them".
+
+What the suite cannot see is an endpoint a host serves outside its published
+contract. The rule binds it all the same, and the catalogue marks the
+property partly held for that reason.
+
+### Availability: what a module does when the authority cannot be reached
+
+**When the authority cannot be reached, a module refuses. It may serve a
+verified answer instead only within the method's declared freshness, and the
+default freshness is 0, so by default it refuses.**
+
+- "Cannot be reached" is no answer inside the caller's deadline or the hop's
+  own, a transport failure, or `Unavailable`. It is never read as an
+  admission, and never as a refusal by the authority: the caller is answered
+  unavailable, so it retries rather than concluding it lacks a permission.
+- "A verified answer" is an admission `Check` gave for the same capability,
+  audience and method. Nothing else is reused: not another method's answer,
+  and never a refusal turned into an admission.
+- "Within the declared freshness" is at most that many seconds after the
+  answer was given, and never past the capability's expiry. A method that
+  declares nothing has freshness 0: every call asks `Check`, and an authority
+  that does not answer fails the call closed.
+
+The refusing half holds today at the hop:
+`TestAnAuthorityThatDoesNotAnswerInTimeFailsTheCallClosed`
+(`libraries/hop/go/forward`) answers the caller unavailable at the hop's own
+deadline, forwards nothing and keeps nothing to answer the next call with.
+
+The freshness half is not in this change. The per-method declaration, its
+enforcement and its conformance case (the `freshness` case: a revoked
+principal is refused within the declared freshness, never later) are
+delivered by the sibling pull request for the proposal's A2. Until it lands,
+every method's freshness is 0 and the rule above reduces to "refuse". The
+catalogue carries the rule as INV-33 and INV-34, the second partly held.
