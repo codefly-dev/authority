@@ -248,6 +248,11 @@ type Authority struct {
 	// governs no source. It grants nothing by itself: a host still asks
 	// whether the person is issued the scope there.
 	SourceGovernance []string `yaml:"source_governance,omitempty" json:"source_governance,omitempty"`
+	// ServiceDependencies are the calls the module declares it makes for
+	// itself while it serves one of its own methods (ServiceDependency).
+	// Absent, the module declares none and holds no authority of its own on
+	// anyone's chain.
+	ServiceDependencies []ServiceDependency `yaml:"service_dependencies,omitempty" json:"service_dependencies,omitempty"`
 
 	// Bindings are the operation bindings the module asks to redeem.
 	Bindings []AuthorityBinding `yaml:"bindings,omitempty" json:"bindings,omitempty"`
@@ -269,6 +274,19 @@ type AuthorityBinding struct {
 	ID         string              `yaml:"id" json:"id"`
 	Audience   string              `yaml:"audience" json:"audience"`
 	Operations map[string][]string `yaml:"operations" json:"operations"`
+}
+
+// ServiceDependency declares that serving Method, one of the module's own
+// methods, consumes Scopes (each "<resource kind>:<action>") at the audience
+// of Binding, one of the module's own bindings. A host grants that hop on
+// this declaration, bounded to exactly these scopes, on the chain of whoever
+// was admitted to Method, and only where an administrator approved the
+// declaration at install. It is no standing grant: nothing is issued without
+// a live capability admitted to Method.
+type ServiceDependency struct {
+	Method  string   `yaml:"method" json:"method"`
+	Binding string   `yaml:"binding" json:"binding"`
+	Scopes  []string `yaml:"scopes" json:"scopes"`
 }
 
 // Operations a binding may request, as the module contract names them.
@@ -602,6 +620,33 @@ func (authority *Authority) validate() error {
 			return fmt.Errorf("%w: authority declares source governance scope %q twice", ErrInvalid, governing)
 		}
 	}
+	// A dependency names one of the module's own bindings and whole scopes:
+	// what it grants is decided by the host, never inferred from a name.
+	for index, dependency := range authority.ServiceDependencies {
+		if dependency.Method == "" || strings.TrimSpace(dependency.Method) != dependency.Method || strings.ContainsAny(dependency.Method, "\x00\r\n\t") {
+			return fmt.Errorf("%w: authority service dependency %d names no usable method", ErrInvalid, index)
+		}
+		if !ids[dependency.Binding] {
+			return fmt.Errorf("%w: authority service dependency of %q names binding %q, which the module does not declare", ErrInvalid, dependency.Method, dependency.Binding)
+		}
+		if len(dependency.Scopes) == 0 {
+			return fmt.Errorf("%w: authority service dependency of %q through %q consumes no scope", ErrInvalid, dependency.Method, dependency.Binding)
+		}
+		for at, scope := range dependency.Scopes {
+			kind, action, found := strings.Cut(scope, ":")
+			if !found || kind == "" || action == "" || action == "*" || strings.Contains(action, ":") || !singleLine(scope) {
+				return fmt.Errorf("%w: authority service dependency of %q scope %q is not <resource kind>:<action>", ErrInvalid, dependency.Method, scope)
+			}
+			if slices.Contains(dependency.Scopes[:at], scope) {
+				return fmt.Errorf("%w: authority service dependency of %q consumes scope %q twice", ErrInvalid, dependency.Method, scope)
+			}
+		}
+		for _, earlier := range authority.ServiceDependencies[:index] {
+			if earlier.Method == dependency.Method && earlier.Binding == dependency.Binding {
+				return fmt.Errorf("%w: authority declares the service dependency of %q through %q twice", ErrInvalid, dependency.Method, dependency.Binding)
+			}
+		}
+	}
 	for _, list := range []struct {
 		label  string
 		values []string
@@ -670,6 +715,16 @@ func (authority *Authority) canonical() *Authority {
 		normalized.Bindings = append(normalized.Bindings, AuthorityBinding{ID: binding.ID, Audience: binding.Audience, Operations: operations})
 	}
 	sort.Slice(normalized.Bindings, func(i, j int) bool { return normalized.Bindings[i].ID < normalized.Bindings[j].ID })
+	for _, dependency := range authority.ServiceDependencies {
+		normalized.ServiceDependencies = append(normalized.ServiceDependencies, ServiceDependency{Method: dependency.Method, Binding: dependency.Binding, Scopes: slices.Sorted(slices.Values(dependency.Scopes))})
+	}
+	sort.Slice(normalized.ServiceDependencies, func(i, j int) bool {
+		left, right := normalized.ServiceDependencies[i], normalized.ServiceDependencies[j]
+		if left.Method != right.Method {
+			return left.Method < right.Method
+		}
+		return left.Binding < right.Binding
+	})
 	return &normalized
 }
 
