@@ -43,7 +43,10 @@
         "/host.authority.v1.AuthorityService/AuthorizeTransfer",
         "/host.authority.v1.AuthorityService/Delegate",
         "/host.authority.v1.AuthorityService/RevokeDelegation",
-        "/host.authority.v1.AuthorityService/GetDelegation"
+        "/host.authority.v1.AuthorityService/GetDelegation",
+        "/host.authority.v1.AuthorityService/Suspend",
+        "/host.authority.v1.AuthorityService/Resume",
+        "/host.authority.v1.AuthorityService/ListSuspensions"
       ]
     },
     {

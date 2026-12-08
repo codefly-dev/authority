@@ -90,6 +90,21 @@ class AuthorityServiceStub(object):
                 request_serializer=host_dot_authority_dot_v1_dot_authority__pb2.GetDelegationRequest.SerializeToString,
                 response_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.Delegation.FromString,
                 _registered_method=True)
+        self.Suspend = channel.unary_unary(
+                '/host.authority.v1.AuthorityService/Suspend',
+                request_serializer=host_dot_authority_dot_v1_dot_authority__pb2.SuspendRequest.SerializeToString,
+                response_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.SuspendResponse.FromString,
+                _registered_method=True)
+        self.Resume = channel.unary_unary(
+                '/host.authority.v1.AuthorityService/Resume',
+                request_serializer=host_dot_authority_dot_v1_dot_authority__pb2.ResumeRequest.SerializeToString,
+                response_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.ResumeResponse.FromString,
+                _registered_method=True)
+        self.ListSuspensions = channel.unary_unary(
+                '/host.authority.v1.AuthorityService/ListSuspensions',
+                request_serializer=host_dot_authority_dot_v1_dot_authority__pb2.ListSuspensionsRequest.SerializeToString,
+                response_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.ListSuspensionsResponse.FromString,
+                _registered_method=True)
 
 
 class AuthorityServiceServicer(object):
@@ -245,7 +260,10 @@ class AuthorityServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def RevokeDelegation(self, request, context):
-        """RevokeDelegation ends a delegation; the next Issue from it is refused.
+        """RevokeDelegation ends a delegation; the next Issue from it is refused, and
+        so is the next Check of every capability issued under it and of every
+        child derived from one. Nothing else in the organisation is invalidated:
+        the organisation's authorization revision does not move.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -256,6 +274,53 @@ class AuthorityServiceServicer(object):
         workload credential) or for its grantor (by the caller's bearer): whether it
         still stands. Work that outlives the capability that started it asks this
         between issues, so a revoke stops it even when it calls no other module.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Suspend(self, request, context):
+        """Suspend is the kill switch: it stops a person, an organisation, an agent
+        (optionally one release of it) or an installation, by name, until Resume
+        lifts it. While it stands, Issue signs nothing for the subject and Check
+        admits no capability that names it, each refused PermissionDenied with a
+        reason that starts "suspended: " and names the subject and the
+        suspension, never why it was placed. Nothing the subject holds is
+        removed, so Resume restores it.
+
+        The caller's bearer is a signed-in person. An administrator of an
+        organisation suspends its own subjects: a member, an installation, an
+        agent installed there. An organisation is suspended by the host's
+        operator alone, who is not a caller of this interface and acts through
+        the host's own operator surface; asked here, it is PermissionDenied.
+        Nobody suspends themselves, a subject of another organisation is
+        NotFound, a subject already suspended there is FailedPrecondition, and a
+        caller who is suspended, or whose organisation is, is refused as
+        suspended. A reason is required. The change is written to the host's
+        journal with who placed it, when and why, in the same transaction; a
+        suspension is never deleted.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Resume(self, request, context):
+        """Resume lifts the standing suspension of the subject named and restores
+        what it stopped, capabilities issued before it and not yet expired
+        included. Its organisation's administrator may, unless the host's
+        operator placed it: only the host lifts that (PermissionDenied). A
+        subject that is not suspended is NotFound, "nothing was resumed". The
+        record is kept, with who lifted it, when and why, and the lift is
+        journaled as the suspension was.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListSuspensions(self, request, context):
+        """ListSuspensions is the history of an organisation's kill switches for one
+        of its administrators, oldest first, lifted ones included: who stopped
+        what, when and why, and who lifted it.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -318,6 +383,21 @@ def add_AuthorityServiceServicer_to_server(servicer, server):
                     servicer.GetDelegation,
                     request_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.GetDelegationRequest.FromString,
                     response_serializer=host_dot_authority_dot_v1_dot_authority__pb2.Delegation.SerializeToString,
+            ),
+            'Suspend': grpc.unary_unary_rpc_method_handler(
+                    servicer.Suspend,
+                    request_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.SuspendRequest.FromString,
+                    response_serializer=host_dot_authority_dot_v1_dot_authority__pb2.SuspendResponse.SerializeToString,
+            ),
+            'Resume': grpc.unary_unary_rpc_method_handler(
+                    servicer.Resume,
+                    request_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.ResumeRequest.FromString,
+                    response_serializer=host_dot_authority_dot_v1_dot_authority__pb2.ResumeResponse.SerializeToString,
+            ),
+            'ListSuspensions': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListSuspensions,
+                    request_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.ListSuspensionsRequest.FromString,
+                    response_serializer=host_dot_authority_dot_v1_dot_authority__pb2.ListSuspensionsResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -618,6 +698,87 @@ class AuthorityService(object):
             '/host.authority.v1.AuthorityService/GetDelegation',
             host_dot_authority_dot_v1_dot_authority__pb2.GetDelegationRequest.SerializeToString,
             host_dot_authority_dot_v1_dot_authority__pb2.Delegation.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Suspend(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/host.authority.v1.AuthorityService/Suspend',
+            host_dot_authority_dot_v1_dot_authority__pb2.SuspendRequest.SerializeToString,
+            host_dot_authority_dot_v1_dot_authority__pb2.SuspendResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Resume(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/host.authority.v1.AuthorityService/Resume',
+            host_dot_authority_dot_v1_dot_authority__pb2.ResumeRequest.SerializeToString,
+            host_dot_authority_dot_v1_dot_authority__pb2.ResumeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListSuspensions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/host.authority.v1.AuthorityService/ListSuspensions',
+            host_dot_authority_dot_v1_dot_authority__pb2.ListSuspensionsRequest.SerializeToString,
+            host_dot_authority_dot_v1_dot_authority__pb2.ListSuspensionsResponse.FromString,
             options,
             channel_credentials,
             insecure,

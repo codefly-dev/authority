@@ -20,7 +20,7 @@ sources:
       module: authority
       service: local
       endpoint: grpc
-      contract-digest: sha256:2f6cbe1d2f90e0e597ab061386e2eb5638bc18ba701964d5cb751bdf696484d1
+      contract-digest: sha256:1f3486ce9386f4ee710e1f06ef59a102510bf698a7b3182b3f67abff4b146825
       services:
         - LocalService
         - AccessService
