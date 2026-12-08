@@ -1,6 +1,7 @@
 package storetest_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/access"
@@ -12,8 +13,28 @@ import (
 
 // The in-memory store meets the contract every host's store meets.
 func TestTheMemoryStoreMeetsTheStoreContract(t *testing.T) {
-	storetest.Run(t, func(t *testing.T, id storetest.Identity) authority.Store {
-		s := memstore.New()
+	storetest.Run(t, seeded(func(*testing.T) *memstore.Store { return memstore.New() }))
+}
+
+// So does the journaled one (memstore.Open), and so does a store opened
+// again on the journal the contract's run left behind.
+func TestTheJournaledStoreMeetsTheStoreContract(t *testing.T) {
+	journal := &memstore.MemoryJournal{}
+	open := func(t *testing.T) *memstore.Store {
+		s, err := memstore.Open(context.Background(), journal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	storetest.Run(t, seeded(open))
+	storetest.Run(t, seeded(open))
+	storetest.RunAccess(t, func(t *testing.T) access.Store { return open(t) })
+}
+
+func seeded(open func(*testing.T) *memstore.Store) storetest.Open {
+	return func(t *testing.T, id storetest.Identity) authority.Store {
+		s := open(t)
 		for _, o := range id.Organizations {
 			s.PutOrganization(o)
 		}
@@ -28,7 +49,7 @@ func TestTheMemoryStoreMeetsTheStoreContract(t *testing.T) {
 			s.PutPerson(p)
 		}
 		return s
-	})
+	}
 }
 
 // The in-memory store meets the contract every host's access store meets.

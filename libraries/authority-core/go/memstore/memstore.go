@@ -49,6 +49,12 @@ type Store struct {
 	// process (access.Sequence).
 	sequence uint64
 	epoch    [16]byte
+	// journal, when the store was opened on one (Open), takes every commit
+	// before it stands; committed is the sequence it holds and journaled the
+	// image there (durable.go).
+	journal   Journal
+	committed uint64
+	journaled []byte
 }
 
 // New is an empty store.
@@ -76,7 +82,7 @@ func (s *Store) Read(_ context.Context, fn func(authority.Tx) error) error {
 
 // Write runs fn under the write lock, as one transaction: when fn fails or
 // panics, every write it made is undone.
-func (s *Store) Write(_ context.Context, fn func(authority.Tx) error) (err error) {
+func (s *Store) Write(ctx context.Context, fn func(authority.Tx) error) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before, committed := s.snapshot(), false
@@ -86,6 +92,9 @@ func (s *Store) Write(_ context.Context, fn func(authority.Tx) error) (err error
 		}
 	}()
 	if err = fn(tx{s: s, write: true}); err != nil {
+		return err
+	}
+	if err = s.persist(ctx); err != nil {
 		return err
 	}
 	committed = true

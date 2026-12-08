@@ -27,7 +27,7 @@ func (s *Store) ReadAccess(_ context.Context, fn func(access.Tx) error) error {
 }
 
 // WriteAccess runs fn as one transaction, as Write does.
-func (s *Store) WriteAccess(_ context.Context, fn func(access.Tx) error) (err error) {
+func (s *Store) WriteAccess(ctx context.Context, fn func(access.Tx) error) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before, committed := s.snapshot(), false
@@ -37,6 +37,9 @@ func (s *Store) WriteAccess(_ context.Context, fn func(access.Tx) error) (err er
 		}
 	}()
 	if err = fn(tx{s: s, write: true}); err != nil {
+		return err
+	}
+	if err = s.persist(ctx); err != nil {
 		return err
 	}
 	committed = true
