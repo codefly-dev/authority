@@ -138,7 +138,7 @@ func (p *Plugin) review(offer authority.ReviewedOffer, bindings map[string]*runn
 		}
 		for _, r := range r.Reach {
 			role.Reach = append(role.Reach, &installationv1.OfferReach{Path: r.Path, Module: r.Module, Via: r.Via, Scopes: scopesToWire(r.Scopes),
-				Confinement: r.Confinement, Operations: r.Operations})
+				Confinement: r.Confinement, Operations: r.Operations, Declarer: r.Declarer, Method: r.Method, Binding: r.Binding})
 		}
 		out.Roles = append(out.Roles, role)
 	}

@@ -205,22 +205,53 @@ func (c *client) serviceDependencies(t *testing.T, ctx context.Context, f Fixtur
 			_, err = consume(parent, dependencyOperation+depSummarize, ownedBy(scopeAsk(depBlob, []string{"read"}, nil), c.solutionOwner(t, ctx, f, depSolution)))
 			refused(t, err, codes.PermissionDenied, "")
 		})
-		t.Run("the review lists the dependency in the role's reach", func(t *testing.T) {
-			if f.ReviewOfferNotServed != "" {
-				t.Skip(f.ReviewOfferNotServed)
-			}
-			out := c.must(t, adminCtx, "host.installation.v1.OfferService", "ReviewOffer", map[string]any{"organization_id": f.Organization, "target": depSolution})
+		// shown is the dependency rows sess's review of the solution shows
+		// for role, each as "<declarer> <method> <binding> <module> <actions>",
+		// sorted: exactly what approving that offer approves.
+		shown := func(t *testing.T, sess protoreflect.Message, role string) []string {
+			t.Helper()
+			var rows []string
+			out := c.must(t, as(ctx, sess), "host.installation.v1.OfferService", "ReviewOffer", map[string]any{"organization_id": f.Organization, "target": depSolution})
 			for _, r := range listMsgs(out, "roles") {
-				if str(r, "name") != "user" {
+				if str(r, "name") != role {
 					continue
 				}
 				for _, row := range listMsgs(r, "reach") {
-					if str(row, "module") == depVault && str(row, "via") == "dependency" {
-						return
+					if str(row, "via") != "dependency" {
+						continue
 					}
+					var actions []string
+					for _, sc := range listMsgs(row, "scopes") {
+						for _, action := range listStrings(sc, "actions") {
+							actions = append(actions, str(sc, "resource_kind")+":"+action)
+						}
+					}
+					slices.Sort(actions)
+					rows = append(rows, strings.Join([]string{str(row, "declarer"), str(row, "method"), str(row, "binding"), str(row, "module"), strings.Join(actions, ",")}, " "))
 				}
 			}
-			t.Fatalf("the administrator's review of %s shows no reach at %s via a dependency", depSolution, depVault)
+			slices.Sort(rows)
+			return rows
+		}
+		summarize := func(actions ...string) string {
+			for i := range actions {
+				actions[i] = depBlob + ":" + actions[i]
+			}
+			return strings.Join([]string{depDesk, depSummarize, "vault", depVault, strings.Join(actions, ",")}, " ")
+		}
+		rewrite := strings.Join([]string{depDesk, depRewrite, "vault", depVault, depBlob + ":write"}, " ")
+		t.Run("the review shows each dependency a consent approves: its module, method, binding and scopes", func(t *testing.T) {
+			if f.ReviewOfferNotServed != "" {
+				t.Skip(f.ReviewOfferNotServed)
+			}
+			// The user is admitted to Summarize alone; the admin to Rewrite
+			// too. One row per declaration, never one per audience.
+			if got, want := shown(t, admin, "user"), []string{summarize("read")}; !slices.Equal(got, want) {
+				t.Fatalf("the review shows the user role the dependencies %q, want %q", got, want)
+			}
+			if got, want := shown(t, admin, "admin"), []string{rewrite, summarize("read")}; !slices.Equal(got, want) {
+				t.Fatalf("the review shows the admin role the dependencies %q, want %q", got, want)
+			}
 		})
 		t.Run("widening the declaration requires a new approval: the old one does not cover it", func(t *testing.T) {
 			if err := deliverDesk(2, depBlob+":read", depBlob+":write"); err != nil {
@@ -237,6 +268,16 @@ func (c *client) serviceDependencies(t *testing.T, ctx context.Context, f Fixtur
 			}
 			if !upgrade() {
 				t.Fatal("a widened dependency offers the installation that approved the narrower one no upgrade")
+			}
+			if f.ReviewOfferNotServed == "" {
+				// The administrator reviews the widened row they are asked to
+				// approve; the holder reads the one that was approved.
+				if got, want := shown(t, admin, "user"), []string{summarize("read", "write")}; !slices.Equal(got, want) {
+					t.Fatalf("the administrator's review shows %q, want the delivered %q", got, want)
+				}
+				if got, want := shown(t, holder, "user"), []string{summarize("read")}; !slices.Equal(got, want) {
+					t.Fatalf("the holder reads %q, want the approved %q", got, want)
+				}
 			}
 			again := atDesk(t)
 			out, err := consume(again, dependencyOperation+depSummarize)

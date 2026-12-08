@@ -2114,6 +2114,12 @@ record and nothing infers it. So:
 - dependency rows are no part of the ordinary approved-reach cap or its
   admission.
 
+**The review shows each row.** `OfferReach` carries `declarer`, `method` and
+`binding` beside the row's scopes (additive fields 7 to 9, regenerated with
+`codefly generate proto`, `contracts` and `client`), so an administrator sees
+exactly the declarations the consent approves, and after a widening the
+delivered row they are asked to approve.
+
 **The capability says what it is.** A dependency hop's operation binding id is
 `<organization>/<module>/<binding>#dependency:<method>`, signed with the rest.
 `Check` and `ListResources` read it, hold the capability to the declaration
@@ -2133,9 +2139,8 @@ owner in the chain. A host that does not implement it fails the case.
   manifest's authority block, and its rule set validates none. Until then no
   module can author a dependency; this repository reads, validates and
   enforces one a signed manifest carries.
-- The wire: the method rides in the existing `operation` string, and a review
-  row's declaring module, method and binding are in the core projection
-  (`offers.Reach`) but not on `OfferReach`. Both need the released generator.
+- The wire: the triggering method rides in the existing `operation` string,
+  with no dedicated `IssueRequest` field.
 - A host store must keep `ConsentReceipt.Dependencies` and
   `Module.Dependencies` (`storetest` fails one that does not).
 - A module page whose reach holds a dependency offers an upgrade until its
