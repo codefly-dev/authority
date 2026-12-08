@@ -223,7 +223,7 @@ func (s *Service) startFenced(ctx context.Context, f fence, in workcontext.Start
 // that later instant would move the deadline. Only this mint uses the snapshot:
 // verification, child derivation and post-signing grant checks keep the live clock.
 func (s *Service) startFencedUntil(ctx context.Context, f fence, in workcontext.StartInput, deadline time.Time) (Issued, error) {
-	minter := s.authority
+	minter := s.minter()
 	if !deadline.IsZero() {
 		now := s.cfg.Clock()
 		remaining := deadline.Sub(now)
@@ -231,7 +231,7 @@ func (s *Service) startFencedUntil(ctx context.Context, f fence, in workcontext.
 			return Issued{}, domain.Refuse("delegation expired")
 		}
 		in.TTL = min(in.TTL, remaining)
-		bounded := *s.authority
+		bounded := *s.minter()
 		bounded.Now = func() time.Time { return now }
 		minter = &bounded
 	}
@@ -525,7 +525,7 @@ func (s *Service) issueForWorkload(ctx context.Context, w Workload, r IssueReque
 	if err != nil {
 		return Issued{}, err
 	}
-	token, signed, err := s.authority.Start(ctx, workcontext.StartInput{
+	token, signed, err := s.minter().Start(ctx, workcontext.StartInput{
 		TenantID: org, OrganizationID: org, OwnerPrincipalID: module.Principal, OwnerPrincipalKind: "service",
 		TaskID: s.cfg.NewID(), Audience: audience.Principal, AuthorityScopes: scope.Limits{}.Project(through, scopes),
 		InstallationID: instID, OperationBindingID: org + "/" + module.Name + "/" + r.Binding, TTL: clamp(r.TTL, s.cfg.MaxTTL),
@@ -671,7 +671,7 @@ func (s *Service) issueForInstallation(ctx context.Context, w Workload, installa
 		if err != nil {
 			return Issued{}, err
 		}
-		token, signed, err := s.authority.Child(ctx, current, workcontext.ChildInput{
+		token, signed, err := s.minter().Child(ctx, current, workcontext.ChildInput{
 			PrincipalID: solution.Principal, PrincipalKind: "service", DelegationID: current.Context().GetSessionId(),
 			GrantedScopes: scopes, Audience: audience.Principal, TTL: clamp(r.TTL, s.cfg.MaxTTL), ReplayPolicy: workcontext.ReplayIdempotent,
 			OperationBindingID: inst.Organization + "/" + solution.Name + "/" + bindingID,
@@ -966,7 +966,7 @@ func (s *Service) derive(ctx context.Context, verified *workcontext.Verified, am
 			}
 		}
 		var signed *basev1.WorkContextV1
-		if token, signed, err = s.authority.Child(ctx, current, in); err != nil {
+		if token, signed, err = s.minter().Child(ctx, current, in); err != nil {
 			return Issued{}, err
 		}
 		if n == len(hops) {
