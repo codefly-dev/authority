@@ -1468,16 +1468,34 @@ successive module hops; the local fixture crosses three actors. A missing
 fixture fails conformance and is not evidence of provider parity. These are offline
 authority tests, not a live solution or SaaS qualification.
 
-Target-solution consent for installation-owned tool calls is **not implemented**.
-The executable regression is deliberately behind the `pending` build tag:
-`go test -tags pending ./pkg/business/issuer -run
-TestInstallationToolRequiresTargetSolutionConsent` from the local service's
-`code/` directory. It currently fails for direct issuance based on the source
-solution's role alone; the two-hop case now also issues without target consent.
-Neither result proves target consent. The
-positive consent relationship and its revocation remain an authority contract
-and implementation gap. No target-consent grant was invented, and Core's
-binding verification was not bypassed to hide it.
+### Target-solution consent for installation-owned tool calls (2026-12-08)
+
+An installation acting for itself reaches another solution's data only where
+that solution's installation consented. The consent is a role grant: an
+administrator of the organisation, or a holder of the admin role on the target
+installation, grants the **calling installation's principal** the `user` role
+on the target installation, through the existing `GrantRole` (the principal
+goes in `person_id`; no request grew a field). It is listed by
+`ListRoleGrants`, journaled as `role.granted` and `role.revoked`, and ended by
+`RevokeRole` or by either installation's uninstall.
+
+| Rule | Where it is decided |
+|---|---|
+| The source solution's machine role naming the target's kind, and its binding carrying it, are the source asking. Without a grant the call is refused naming target-solution consent, directly and through a module | `authority.withTargetConsent`, from `IssueForInstallation` and the agent branch of `IssueChild` |
+| Consented, the call is issued what the target's `user` role gives as the target's own consent approved it, on the target's data, within what the source's role asks and its binding carries | same |
+| Only `user` is granted to an installation, never `admin`; both installations are active solutions of one organisation; never itself | `decide.ChangeRole` |
+| Revoking moves the calling installation's grant epoch on every installation its capabilities may be sealed to, so what was issued on the consent is refused at once | `Service.RevokeRole` |
+| An uninstalled source loses its consents; a reinstall reuses its principal and holds none | `Service.Uninstall` |
+
+`TestInstallationToolRequiresTargetSolutionConsent` runs in the ordinary suite
+(`go test ./pkg/business/issuer` from the local service's `code/` directory);
+the `pending` build tag is gone. Its fixture now seats the asked scopes on the
+wiki's `solution` role as well: it was written before machine authority moved
+to the reviewed solution role, so its own precondition failed. The shared
+conformance case is `an installation-owned call reaches another solution only
+with that solution's consent`; a host that does not implement the consent
+fails it. Not done: a dedicated wire field for an installation subject (the
+grant reuses `person_id`), and a setup-page control to grant it.
 
 ## Interface evolution, 2026-10-25
 
@@ -2043,6 +2061,65 @@ journal and the history, a suspension placed while a capability is signed or
 between a verification and its write, a host built without the store or the
 journal), `TestSuspendAndResumeCrossTheWire` in the local authority, and four
 conformance cases (`libraries/conformance/go/suspension.go`).
+## Declared service dependencies (2026-12-08)
+
+A rule change, decided by the contract's owner: "a module holds no standing
+authority" becomes "no standing authority except what its manifest declares
+and an administrator approved at install".
+
+**What was already possible.** A module's hop (`Issue` with `parent_token`)
+keeps the original owner and adds the module to the actor chain, but carries
+only what *the owner* holds at the target, so it is not the module calling as
+itself. A module calling as itself (`Issue` with `workload`, the binding's
+headless scopes) has no owner in the chain. Nothing combined the two; the
+dependency hop reuses the first (same chain, seal, deadline and fences) and
+changes one thing, where the scopes come from.
+
+**The declaration.** Core's signed manifest carries
+`authority.service_dependencies`, each `{method, binding, scopes}`: serving
+`method`, one of the module's own, consumes `scopes` at the audience of
+`binding`, one of its own bindings.
+
+**Exercising it.** The module hops with `operation: "dependency:<method>"` on
+the capability it was called with. The decision is `authority.dependencyGrant`:
+
+| Bound | Refusal when it does not hold |
+|---|---|
+| Declared: the delivered manifest names this method and binding | "an undeclared dependency is refused" |
+| Triggered: the capability presented, addressed to the module, is admitted to `method` exactly as `Check` admits it now. A module causes nothing its caller could not cause by calling the method, so the dependency is no deputy | "triggers no dependency of it" |
+| Approved: an administrator's consent on the path recorded a reach listing the dependency for the roles the owner holds. Composition's receipt and a host's install without consent approve nothing | "no administrator approved" |
+| Exact: the declared scopes, within the binding and what the audience serves. A widened declaration is outside the approved reach until the upgrade is approved | "not within the reach an administrator approved" |
+| Its own data: at an audience that checks owners, selected to the module's own installation, never the owner's or a solution's | refused as widening |
+| Narrowing still holds: the chain's limits and a stored delegation's ceiling apply | "holds nothing" |
+
+A declaration is admitted at delivery only when its method requires scopes
+(never `any_checked_caller`), its binding goes to another module, and its
+scopes are whole kinds with exact actions within that binding
+(`decide.ValidateModule`).
+
+**Review and approval.** Each role's reach gains rows with `via:
+"dependency"` (`decide.Reach`), so the existing review shows them, the
+consent's reach digest covers them, and a declaration added or widened later
+offers the installation an upgrade and grants nothing new until it is approved.
+The decision is journaled as `issue.child` with the dependency operation.
+
+**Conformance.** `a declared service dependency is admitted as declared and
+approved, and nothing else is` covers: admitted; undeclared refused; a
+confused-deputy attempt refused; widening needs a new approval; the original
+owner in the chain. A host that does not implement it fails the case.
+
+**Not done here.**
+
+- `codefly-dev/core`, `contracts/module`: the authored module contract has no
+  `service_dependencies` field, its `Resolve` does not render one into the
+  manifest's authority block, and its rule set validates none (the method is
+  one the module serves and requires scopes; the binding is declared; the
+  scopes are within it). Until then no module can author a dependency; this
+  repository reads, validates and enforces one a signed manifest carries.
+- The wire: the method rides in the existing `operation` string. A dedicated
+  `IssueRequest` field needs the released generator.
+- An ordinary hop onward from a dependency hop reaches only what the approved
+  reach already lists.
 
 ## Verify the authority
 
