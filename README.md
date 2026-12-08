@@ -1282,13 +1282,12 @@ those operations and the public interface does not expose them.
 [The acquisition note](docs/mcp-acquisition.md) keeps the work and the owner's
 decisions behind them.
 
-Revoking a delegation advances the organization's authorization revision in the
-same state update. Previously issued capabilities, including descendants, then
-fail the ordinary core verifier. This is deliberately conservative: outstanding
-capabilities throughout that organization are invalidated, while other
-organizations are unaffected. Ordinary authorized callers recover by requesting
-fresh authority; the revoked delegation cannot issue again. Repeated, unknown
-or unauthorized revocations do not advance the revision.
+Revoking a delegation ends the capabilities issued under it and their
+descendants on the next check, and no other capability in its organization: it
+no longer advances the organization's authorization revision
+([revoking one delegation](#revoking-one-delegation-2026-12-08)). The revoked
+delegation cannot issue again. Repeated, unknown or unauthorized revocations
+change nothing.
 
 Issuance rereads the delegation after signing, and parent exchanges recheck the
 original parent after signing, to prevent concurrent revocation from being
@@ -1831,6 +1830,153 @@ Interactive session roots are checked against the host session ledger at
 verification and before issuance returns. Ended rows must remain recognizable
 until their issued capabilities expire. Noninteractive roots do not name a
 host session. The local host keeps ended sessions as tombstones.
+
+## Revoking one delegation (2026-12-08)
+
+Until 8 December 2026, `RevokeDelegation` advanced its organization's
+authorization revision, so every outstanding capability in the organization
+was refused and had to be issued again. With many unattended agents each
+running on a delegation, one revoke was an outage for all of them. It now ends
+only what came from that delegation.
+
+**The mechanism.** A capability issued from a delegation carries the
+delegation's id on its actor chain (`actor_chain[].delegation_id`), and a child
+is built from its parent's chain, so every descendant carries it too. A hop
+made without a delegation carries its session id in the same field, which
+names no delegation and is passed over. Every verification the authority makes
+(`Service.Verify`, so `Check`, `ListResources`, a child `Issue`, a transfer,
+an attach) reads the delegations its capability names, in the store, and
+refuses when one is revoked: `PermissionDenied`, "the capability was revoked:
+delegation … which it was issued under, is revoked", decision code `revoked`.
+Nothing else is read differently, so a capability from another delegation, the
+grantor's own session and another member's hop in the same organization keep
+checking.
+
+| After `RevokeDelegation(X)` | Next `Check` |
+|---|---|
+| a capability issued from X | refused |
+| a child of it, at any depth | refused |
+| a capability from the same person's other delegation Y, and its children | admitted |
+| the grantor's own session, anyone else's capability, an installation's own work | admitted |
+| `Issue` from X, or a hop from one of its capabilities | refused |
+
+**The fences stay.** The organization's revision, the seal and the principal
+epoch are still minted into every capability and compared by core's verifier,
+and issuance still refuses a capability minted across a change (`fence`).
+Because a revoke now moves none of them, the two reads that used to be covered
+by the revision are made explicitly: `IssueForDelegation` rereads the
+delegation once the capability is signed (as before), and a child `Issue`
+reads the parent's delegations again after signing, beside core's recheck of
+the parent, so a revoke that commits during an issuance is never refreshed
+into new authority. Replay consumption is untouched.
+
+**What still moves the organization's revision**, because it changes what
+many capabilities may hold at once: uninstalling an installation, a
+redelivery that reconverges installations, an approved upgrade, withdrawing a
+module (which also revokes the delegations made to it), and detaching a
+resource. A role revoke moves its subject's grant epoch, as
+before. An expiry moves nothing: what a delegation issued was signed to end
+with it.
+
+**A cost, stated.** The refusal is the authority's, at `Check`: a verifier
+that holds only the keys and compares revisions offline does not see a revoked
+delegation, exactly as it does not see an ended session. The contract's
+default is a live `Check` on every call, which does.
+
+Held by `TestRevokingADelegationEndsOnlyWhatWasIssuedUnderIt` and
+`TestADelegationRevokedWhileItsChildIsSignedIssuesNothing`
+(`libraries/authority-core/go/authority`), the local authority's
+`TestRevokingADelegationLeavesEveryOtherCapabilityStanding`, and the
+conformance case "revoking one delegation refuses its capabilities and their
+children on the next check, and no other capability in the organisation".
+
+## Kill switches: Suspend and Resume (2026-12-08)
+
+`codefly.dev/authority@0.3.7` adds three calls: `Suspend`, `Resume` and
+`ListSuspensions`. Revocation by epoch is the mechanism; these are the
+operation an operator and an auditor need: who stopped what, when, why, and
+who lifted it. Additive: nothing a 0.3.6 caller sends or reads changes.
+
+**What can be stopped.**
+
+| Subject | Named by | What is refused while it stands |
+|---|---|---|
+| a person | person id | every capability they own, and any they act on |
+| an organization | organization id | every capability issued in it |
+| an agent | the name of the composed module or solution (its principal is accepted) | its installation's own work, and every hop it makes for somebody else, delegations included |
+| one release of an agent | the same, with `generation` | the same, while that generation is the one delivered; a later delivery is another release |
+| an installation | installation id | every capability sealed to it, acting as it, or addressed to it |
+
+A suspended principal is refused at `Issue` and at `Check` (and at
+`ListResources`, a child `Issue`, a pending installation's setup credential):
+`PermissionDenied`, with a reason that starts `suspended: ` and names the
+subject and the suspension, never why it was placed. The core's cause is
+`domain.ErrSuspended` and its decision code is `suspended`, apart from
+`denied` and `revoked`: the difference matters, because nothing a suspension
+stops is removed. `Resume` restores it, capabilities issued before the
+suspension and not yet expired included. No revision or epoch moves in either
+direction; the suspension is read live, in the same store read as the
+delegations above (`Service.stillStands`), at every verification and once more
+after every issuance is signed.
+
+**Who may.** Deny by default, in the existing role rules: `admin` is the one
+organisation role that administers, in the organization the session was opened
+at, and a session fixed to a role view or a team cast administers nothing.
+
+| Caller | Suspend / Resume | Refused |
+|---|---|---|
+| an organization's administrator | a member, an installation, or an agent installed in **their own** organization | an organization (`PermissionDenied`); themselves (`PermissionDenied`); a subject of another organization (`NotFound`); a suspension the host's operator placed (`PermissionDenied`, "the host lifts it") |
+| the host's operator | anything, an organization and "every organization" included; lifts any suspension | |
+| a member who does not administer, another organization's administrator, nobody signed in | nothing | `PermissionDenied` (no bearer: `Unauthenticated`) |
+| an administrator who is suspended, or whose organization is | nothing: a kill switch is not operated from inside what it stopped | `PermissionDenied`, `suspended: …` |
+
+The host's operator is not a caller of the authority interface: there is no
+operator identity on the wire, and adding one is a decision this change does
+not take. A host calls the core's `SuspendAsHost` and `ResumeAsHost` from its
+own operator surface, naming the operator the journal records, as it calls
+`InstallAsHost`; never from a handler that authenticated a member. The local
+authority has no operator surface beyond its process: a test or a tool that
+holds its `state.State` calls `Service().SuspendAsHost`.
+
+A reason is required to suspend (at most 1024 characters) and optional to
+resume. A subject already suspended in the same place is `FailedPrecondition`;
+a subject that is not suspended is `NotFound`, "nothing was resumed".
+
+**The record.** A suspension is never deleted. `domain.Suspension` keeps the
+subject, where it holds, the reason, who placed it and when, whether that was
+the host, and, once lifted, who lifted it, when and why; suspending the same
+subject again is another record. `ListSuspensions` answers an organization's
+history to its administrator, in the order placed, lifted ones included; the
+host reads every one (`SuspensionsAsHost`). Each change is also told to the
+host's journal hook in the transaction that makes it (`suspension.placed`,
+`suspension.lifted`, with the suspension, kind, reason, time, and for a lift
+who had placed it and when); a journal that refuses aborts the change. The
+local authority keeps no journal of any change, this one included: its record
+is the suspension itself.
+
+**What a host implements.** The store keeps suspensions through
+`authority.SuspensionTx` (four methods, on the same transaction as `Tx`;
+`storetest.RunSuspensions` is its contract). It is apart from `Tx` so a store
+written before this still compiles; over such a store nothing can be
+suspended, `Suspend` says so (`FailedPrecondition`, "this host keeps no
+suspensions"), and the conformance cases fail by name. The in-memory store
+implements it; **Accounts' Postgres store does not yet**, and Accounts does
+not serve the three calls, so the kill-switch cases are red there until it
+does. The fixture's `Suspension` (how the host's operator suspends and
+resumes) is required.
+
+**Not covered here.** A suspension stops capabilities. It does not end the
+person's session with the host or stop what an administrator does on a session
+alone (granting a role, installing): the session interface is the host's, and
+a host that suspends a person should end their sessions too. A release is the
+generation a module is delivered at, the only release identity the authority
+keeps; a publisher's version string is not one.
+
+Held by `suspension_test.go` in `libraries/authority-core/go/authority`
+(what each subject stops and nothing else, who may, the journal and the
+history, a suspension placed while a capability is signed, a store that keeps
+none), `TestSuspendAndResumeCrossTheWire` in the local authority, and four
+conformance cases (`libraries/conformance/go/suspension.go`).
 
 ## Verify the authority
 
