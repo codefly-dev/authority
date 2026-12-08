@@ -63,6 +63,9 @@ type Reach struct {
 	Module, Via, Confinement string
 	Scopes                   []*Scope
 	Operations               []string
+	// Declarer, Method and Binding name the one declared service dependency
+	// a row via "dependency" is (domain.ReachRow); empty on every other row.
+	Declarer, Method, Binding string
 }
 
 type Capability struct {
@@ -110,7 +113,7 @@ func Project(offer authority.ReviewedOffer, bindings map[string]*runnablev1.Prep
 		role := &Role{Name: name, Scopes: offerScopes(m.Roles[name], false, nil)}
 		for _, r := range offer.Reach[name] {
 			role.Reach = append(role.Reach, &Reach{Path: slices.Clone(r.Path), Module: r.Module, Via: r.Via, Confinement: r.Confinement,
-				Scopes: offerScopes(r.Scopes, false, nil), Operations: slices.Clone(r.Operations)})
+				Scopes: offerScopes(r.Scopes, false, nil), Operations: slices.Clone(r.Operations), Declarer: r.Declarer, Method: r.Method, Binding: r.Binding})
 		}
 		role.Scopes = append(role.Scopes, offerScopes(m.OwnedRoles[name], true, inst.Owned)...)
 		// What the role reaches, by kind and action: its confinement to the

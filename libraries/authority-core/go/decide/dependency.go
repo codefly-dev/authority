@@ -122,23 +122,57 @@ func BindingScopes(b domain.Binding) Scopes {
 	return scope.Normalize(all)
 }
 
-// DependencyAt is what a module's declared dependency carries at audience:
-// at an audience that checks owners, the module's own data there, each scope
-// selected to its installation's principal (a kind the audience declares
-// shared stays unselected, no owner holding one); at one that checks none,
-// the scopes as declared. It never carries the owner's data or another
-// installation's: those are reached on the owner's own grants or not at all.
-// withheld counts the scopes dropped because the installation has no
-// principal to select.
-func DependencyAt(inst domain.Installation, audience domain.Module, scopes Scopes) (out Scopes, withheld int) {
-	if !audience.OwnerAware {
-		return scope.Normalize(scopes), 0
+// DependencyCarried is the part of scopes a dependency may carry at audience
+// at all: every kind at an audience that checks owners, where it is selected
+// to the declaring module's own installation (DependencyAt); at an audience
+// that checks none, only a kind it declares shared, which no owner holds. Any
+// other kind there would be the whole kind across every owner, and "its own
+// data" would not hold, so it is carried nowhere.
+func DependencyCarried(audience domain.Module, scopes Scopes) Scopes {
+	if audience.OwnerAware {
+		return scope.Normalize(scopes)
 	}
+	var out Scopes
+	for _, sc := range scopes {
+		if slices.Contains(audience.SharedKinds, sc.GetResourceKind()) {
+			out = append(out, sc)
+		}
+	}
+	return scope.Normalize(out)
+}
+
+// DependenciesOwned refuses, by name, a dependency m declares on a composed
+// audience that checks no owner, for a kind it does not declare shared
+// (DependencyCarried). An audience not composed yet, or delivered again
+// later without owner checks, is not refused here: issuance carries nothing
+// of such a kind there.
+func DependenciesOwned(m domain.Module, composed map[string]domain.Module) error {
+	for _, d := range m.Dependencies {
+		audience, ok := composed[m.Bindings[d.Binding].Audience]
+		if !ok {
+			continue
+		}
+		if !scope.Same(DependencyCarried(audience, d.Scopes), scope.Normalize(d.Scopes)) {
+			return domain.Refuse("%s: the service dependency of %s consumes %s at %s, which checks no owner and does not declare it shared: the dependency would reach the whole kind, not the module's own data",
+				m.Name, d.Method, beyond(d.Scopes, DependencyCarried(audience, d.Scopes)), audience.Name)
+		}
+	}
+	return nil
+}
+
+// DependencyAt is what a module's declared dependency carries at audience,
+// of what it may carry there (DependencyCarried): at an audience that checks
+// owners, the module's own data, each scope selected to its installation's
+// principal; a kind the audience declares shared unselected, no owner holding
+// one. It never carries the owner's data, another installation's, or a whole
+// owned kind. withheld counts the scopes dropped: no principal to select, or
+// a kind the audience neither checks the owner of nor declares shared.
+func DependencyAt(inst domain.Installation, audience domain.Module, scopes Scopes) (out Scopes, withheld int) {
 	for _, sc := range scopes {
 		switch {
 		case slices.Contains(audience.SharedKinds, sc.GetResourceKind()):
 			out = append(out, sc)
-		case inst.PrincipalID != "":
+		case audience.OwnerAware && inst.PrincipalID != "":
 			c := proto.CloneOf(sc)
 			c.ResourceOwnerId = inst.PrincipalID
 			out = append(out, c)
@@ -147,6 +181,26 @@ func DependencyAt(inst domain.Installation, audience domain.Module, scopes Scope
 		}
 	}
 	return scope.Normalize(out), withheld
+}
+
+// dependencyMark opens, in a capability's operation binding id, the method
+// of the declared dependency its last hop exercised:
+// "<organization>/<module>/<binding>#dependency:<method>". No binding id
+// holds "#" (validateModule), so the mark is never a binding's own name.
+const dependencyMark = "#" + DependencyPrefix
+
+// DependencyBinding is the binding part of the operation binding id of a hop
+// exercising the dependency of method through binding: the capability itself
+// then says it is a dependency hop and for which method, to whoever checks
+// it or records the check, and to the live lookup that ends it once the
+// declaration is withdrawn.
+func DependencyBinding(binding, method string) string { return binding + dependencyMark + method }
+
+// DependencyOfBinding reads the binding part of an operation binding id: the
+// binding, and the method when it names a dependency hop.
+func DependencyOfBinding(part string) (binding, method string, dependency bool) {
+	binding, method, dependency = strings.Cut(part, dependencyMark)
+	return binding, method, dependency
 }
 
 // dependencyWidens lists the dependencies next declares beyond approved: one

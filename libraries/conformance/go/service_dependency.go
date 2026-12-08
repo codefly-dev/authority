@@ -148,6 +148,10 @@ func (c *client) serviceDependencies(t *testing.T, ctx context.Context, f Fixtur
 			if field(wc, "expires_at_unix").Int() > field(msg(parent, "context"), "expires_at_unix").Int() {
 				t.Fatal("the dependency hop outlives its parent")
 			}
+			// The capability itself says it is a dependency hop, and of which method.
+			if got, want := str(msg(wc, "operation_binding"), "binding_id"), f.Organization+"/"+depDesk+"/vault#"+dependencyOperation+depSummarize; got != want {
+				t.Fatalf("the dependency hop's operation binding is %q, want %q", got, want)
+			}
 			actions, owner := carried(t, out)
 			if actions != "read" {
 				t.Fatalf("the dependency carries %q on %s, want exactly the declared read", actions, depBlob)
@@ -242,7 +246,11 @@ func (c *client) serviceDependencies(t *testing.T, ctx context.Context, f Fixtur
 			if actions, _ := carried(t, out); actions != "read" {
 				t.Fatalf("the widened declaration carries %q before any approval, want the approved read", actions)
 			}
+			// Rewrite's approved write, at the same audience, is another
+			// declaration's: it approves nothing of Summarize's widening.
 			_, err = consume(again, dependencyOperation+depSummarize, ownedBy(scopeAsk(depBlob, []string{"write"}, nil), deskOwner))
+			refused(t, err, codes.PermissionDenied, "")
+			_, err = c.call(ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": str(out, "token"), "audience": depVault, "method": depPut})
 			refused(t, err, codes.PermissionDenied, "")
 			if got := install(t); got != id {
 				t.Fatalf("the upgrade made another installation %s", got)

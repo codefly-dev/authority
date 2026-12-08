@@ -2087,21 +2087,39 @@ the capability it was called with. The decision is `authority.dependencyGrant`:
 |---|---|
 | Declared: the delivered manifest names this method and binding | "an undeclared dependency is refused" |
 | Triggered: the capability presented, addressed to the module, is admitted to `method` exactly as `Check` admits it now. A module causes nothing its caller could not cause by calling the method, so the dependency is no deputy | "triggers no dependency of it" |
-| Approved: an administrator's consent on the path recorded a reach listing the dependency for the roles the owner holds. Composition's receipt and a host's install without consent approve nothing | "no administrator approved" |
-| Exact: the declared scopes, within the binding and what the audience serves. A widened declaration is outside the approved reach until the upgrade is approved | "not within the reach an administrator approved" |
-| Its own data: at an audience that checks owners, selected to the module's own installation, never the owner's or a solution's | refused as widening |
+| Approved: every consented installation the owner acts through holds the explicit record of an administrator approving **this declaration** (module, method, binding) with its scopes | "no administrator approved" |
+| Exact: the declared scopes within the approved ones, within the binding and what the audience serves | "not within what an administrator approved" |
+| Its own data: selected to the module's own installation at an audience that checks owners, or a kind the audience declares shared. Never the owner's data, a solution's, or a whole owned kind | refused |
 | Narrowing still holds: the chain's limits and a stored delegation's ceiling apply | "holds nothing" |
 
 A declaration is admitted at delivery only when its method requires scopes
-(never `any_checked_caller`), its binding goes to another module, and its
-scopes are whole kinds with exact actions within that binding
-(`decide.ValidateModule`).
+(never `any_checked_caller`), its binding goes to another module, its scopes
+are whole kinds with exact actions within that binding
+(`decide.ValidateModule`), and its audience checks owners or declares the kind
+shared (`decide.DependenciesOwned`).
 
-**Review and approval.** Each role's reach gains rows with `via:
-"dependency"` (`decide.Reach`), so the existing review shows them, the
-consent's reach digest covers them, and a declaration added or widened later
-offers the installation an upgrade and grants nothing new until it is approved.
-The decision is journaled as `issue.child` with the dependency operation.
+**Approval is an explicit record, per declaration.** Each role's reach holds
+one row `via: "dependency"` per declaration (declaring module, method,
+binding), never one per audience. An administrator's `Install` records the
+rows it reviewed in `ConsentReceipt.Dependencies`; nothing else writes that
+record and nothing infers it. So:
+
+- another module's, or another method's, approved scope at the same audience
+  approves nothing of this declaration;
+- a declaration added or widened offers the installation an upgrade and is
+  refused until an administrator approves it;
+- composition's receipt, a host's install without consent, and a reach
+  adopted from a consent recorded before reach was kept approve none, and
+  record their reach without dependency rows;
+- dependency rows are no part of the ordinary approved-reach cap or its
+  admission.
+
+**The capability says what it is.** A dependency hop's operation binding id is
+`<organization>/<module>/<binding>#dependency:<method>`, signed with the rest.
+`Check` and `ListResources` read it, hold the capability to the declaration
+and its approval as they stand now, and journal the check with operation
+`dependency:<method>`. The live binding lookup ends a capability whose
+declaration was withdrawn. A binding id never holds `#`.
 
 **Conformance.** `a declared service dependency is admitted as declared and
 approved, and nothing else is` covers: admitted; undeclared refused; a
@@ -2112,12 +2130,16 @@ owner in the chain. A host that does not implement it fails the case.
 
 - `codefly-dev/core`, `contracts/module`: the authored module contract has no
   `service_dependencies` field, its `Resolve` does not render one into the
-  manifest's authority block, and its rule set validates none (the method is
-  one the module serves and requires scopes; the binding is declared; the
-  scopes are within it). Until then no module can author a dependency; this
-  repository reads, validates and enforces one a signed manifest carries.
-- The wire: the method rides in the existing `operation` string. A dedicated
-  `IssueRequest` field needs the released generator.
+  manifest's authority block, and its rule set validates none. Until then no
+  module can author a dependency; this repository reads, validates and
+  enforces one a signed manifest carries.
+- The wire: the method rides in the existing `operation` string, and a review
+  row's declaring module, method and binding are in the core projection
+  (`offers.Reach`) but not on `OfferReach`. Both need the released generator.
+- A host store must keep `ConsentReceipt.Dependencies` and
+  `Module.Dependencies` (`storetest` fails one that does not).
+- A module page whose reach holds a dependency offers an upgrade until its
+  administrator approves it, since composition approves none.
 - An ordinary hop onward from a dependency hop reaches only what the approved
   reach already lists.
 

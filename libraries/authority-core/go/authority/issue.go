@@ -32,6 +32,11 @@ type IssueRequest struct {
 	// binding. Unset by every caller outside this package, so no module's hop
 	// is ever one and no person is handed such a root.
 	page bool
+	// dependency is the method, as the acting module declares it, of the
+	// service dependency a hop exercises: set by IssueChild alone, once
+	// dependencyGrant admitted it, so the capability's operation binding
+	// names it (decide.DependencyBinding).
+	dependency string
 }
 
 // Issued is a signed capability and its claims.
@@ -816,7 +821,7 @@ func (s *Service) issueChild(ctx context.Context, parent string, actor Workload,
 		// so a person who left or an installation uninstalled ends it first.
 		method, dependency := decide.DependencyOperation(r.Operation)
 		if dependency {
-			if heldHere, err = s.dependencyGrant(tx, verified, am, audience, binding, r.Binding, method); err != nil {
+			if heldHere, r.dependency, err = s.dependencyGrant(tx, verified, am, audience, binding, method); err != nil {
 				return err
 			}
 			bounded, sourceCeiling, through = false, nil, heldHere
@@ -932,6 +937,11 @@ func (s *Service) derive(ctx context.Context, verified *workcontext.Verified, am
 				in.PrincipalKind = decide.PageActor
 			}
 			in.OperationBindingID = tenant + "/" + am.Name + "/" + r.Binding
+			if r.dependency != "" {
+				// The capability itself says it is a dependency hop, and
+				// of which method.
+				in.OperationBindingID = tenant + "/" + am.Name + "/" + decide.DependencyBinding(r.Binding, r.dependency)
+			}
 		}
 		var signed *basev1.WorkContextV1
 		if token, signed, err = s.authority.Child(ctx, current, in); err != nil {

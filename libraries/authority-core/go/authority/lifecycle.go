@@ -275,6 +275,9 @@ func admit(tx Tx, m domain.Module, reread bool) (admission, error) {
 	}
 	delete(composed, previous.Principal)
 	composed[m.Principal] = m
+	if err := decide.DependenciesOwned(m, composed); err != nil {
+		return a, err
+	}
 	return a, decide.Unreached(m, composed)
 }
 
@@ -600,7 +603,7 @@ func (s *Service) reconverge(ctx context.Context, tx Tx, previous, next domain.M
 			detail := map[string]string{"target": inst.Target, "approved_generation": fmt.Sprint(inst.Consent.Generation), "generation": fmt.Sprint(next.Generation)}
 			if len(asks) == 0 {
 				inst.Consent.Generation, inst.Consent.Digest = next.Generation, digest
-				inst.Consent.ReachDigest, inst.Consent.Reach = reach.digest, reach.text
+				holdAt(&inst.Consent, reach)
 				moved = true
 				detail["revision"] = fmt.Sprint(inst.Revision + 1)
 				if role := inst.AgentRole; role != "" && role != domain.NoInstallationRole {
@@ -1110,7 +1113,10 @@ func receipt(a *domain.ConsentApproval, intent string, revision uint64, m domain
 	digest, _ := OfferDigest(m) // checkConsent computed it already; m marshals
 	r := domain.ConsentReceipt{Revision: revision, Generation: m.Generation, Digest: digest, ReachDigest: reach.digest, Reach: reach.text}
 	if a != nil {
-		r.OperationID, r.Intent = a.OperationID, intent
+		// The administrator reviewed this reach, its dependency rows among
+		// it (the approval names its digest): the one place a dependency is
+		// approved.
+		r.OperationID, r.Intent, r.Dependencies = a.OperationID, intent, reach.dependencies
 	}
 	return r
 }

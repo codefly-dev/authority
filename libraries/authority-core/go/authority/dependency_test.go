@@ -1,6 +1,7 @@
 package authority_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -208,17 +209,19 @@ func TestADependencyIsGrantedOnlyWhereAnAdministratorApprovedIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for role, want := range map[string]string{domain.UserRole: "read", domain.AdminRole: "read,write"} {
-		var got string
+	// One row per declaration, each with its own scopes: never one row per
+	// audience holding the union.
+	for role, want := range map[string]string{domain.UserRole: depSummarize + "=read", domain.AdminRole: depRewrite + "=write " + depSummarize + "=read"} {
+		var got []string
 		for _, row := range offer.Reach[role] {
 			if row.Module == "vault" && row.Via == decide.ReachDependency {
-				got = strings.Join(row.Scopes[0].GetActions(), ",")
-				if strings.Join(row.Path, ">") != "front>desk>vault" {
-					t.Fatalf("the dependency row's path is %v", row.Path)
+				if strings.Join(row.Path, ">") != "front>desk>vault" || row.Declarer != "desk" || row.Binding != "vault" {
+					t.Fatalf("the dependency row is %+v", row)
 				}
+				got = append(got, row.Method+"="+strings.Join(row.Scopes[0].GetActions(), ","))
 			}
 		}
-		if got != want {
+		if strings.Join(got, " ") != want {
 			t.Fatalf("the review shows role %s consuming %q at the vault through the desk's dependencies, want %q", role, got, want)
 		}
 	}
@@ -317,4 +320,264 @@ func (h *harness) principalOf(target string) string {
 	}
 	h.t.Fatalf("%s has no installation principal at %s", target, acme)
 	return ""
+}
+
+// The exploits an independent review reproduced against the first cut of
+// declared dependencies, kept as regressions.
+
+// An approval covers one declaration (module, method, binding), never an
+// audience: another module's approved write at the vault approves nothing of
+// the desk's Summarize, so the desk widening Summarize to write offers an
+// upgrade and is refused until an administrator approves it.
+func TestAnApprovalOfOneDependencyApprovesNoOtherAtTheSameAudience(t *testing.T) {
+	h := bareHarness(t)
+	pad := domain.Module{Name: "pad", Principal: "pad", Kind: domain.KindModule, Generation: 1, OwnerAware: true,
+		ResourceKinds: []*basev1.WorkScopeV1{sc("pad.note", "read")},
+		Bindings:      map[string]domain.Binding{"vault": {ID: "vault", Audience: "vault", InvokeScopes: []*basev1.WorkScopeV1{sc("vault.blob", "read", "write")}}},
+		Methods:       map[string]domain.MethodPolicy{"/pad.Pad/Save": {Requires: []*basev1.WorkScopeV1{sc("pad.note", "read")}}},
+		Dependencies:  []domain.ServiceDependency{{Method: "/pad.Pad/Save", Binding: "vault", Scopes: []*basev1.WorkScopeV1{sc("vault.blob", "write")}}}}
+	front := depSolution("front")
+	front.Bindings["pad"] = domain.Binding{ID: "pad", Audience: "pad", InvokeScopes: []*basev1.WorkScopeV1{sc("pad.note", "read")}}
+	for r := range front.Roles {
+		front.Roles[r] = append(front.Roles[r], sc("pad.note", "read"))
+	}
+	for _, m := range []domain.Module{depVault(), depDesk(1, "read"), pad, front} {
+		if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.install(acme, "front")
+	h.grant("front", domain.UserRole, "maya")
+	write := owned("vault.blob", h.principalOf("desk"), []string{"write"})
+	// The user role is approved for the pad's write and the desk's read.
+	_, err := h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize, write)
+	refused(t, err, "beyond what the approved service dependency")
+	if _, err := h.svc.ApplyModule(h.ctx, depDesk(2, "read", "write")); err != nil {
+		t.Fatal(err)
+	}
+	if up, err := h.svc.UpgradeAvailable(h.ctx, h.stored(acme, "front")); err != nil || !up {
+		t.Fatalf("the desk widening its own dependency offers no upgrade because another module was approved for the same scope: %v %v", up, err)
+	}
+	maya := h.atDesk("maya", "front")
+	_, err = h.consume(maya, decide.DependencyPrefix+depSummarize, write)
+	refused(t, err, "beyond what the approved service dependency")
+	exactly(t, h.must(h.consume(maya, decide.DependencyPrefix+depSummarize)), "vault.blob", h.principalOf("desk"), []string{"read"})
+}
+
+// Nor does another method of the same module: Rewrite's approved write is
+// not Summarize's. After the desk widens Summarize, unapproved, a capability
+// narrowed to reading notes, which Rewrite refuses, gets no write through
+// Summarize, and neither does one admitted to both.
+func TestAnUnapprovedWideningIsNotGrantedOnAnotherMethodsApproval(t *testing.T) {
+	h := dependencyHarness(t)
+	if _, err := h.svc.ApplyModule(h.ctx, depDesk(2, "read", "write")); err != nil {
+		t.Fatal(err)
+	}
+	if up, err := h.svc.UpgradeAvailable(h.ctx, h.stored(acme, "front")); err != nil || !up {
+		t.Fatalf("the widening offers no upgrade: %v %v", up, err)
+	}
+	write := owned("vault.blob", h.principalOf("desk"), []string{"write"})
+	dev := h.atDesk("dev", "front")
+	_, err := h.consume(dev, decide.DependencyPrefix+depSummarize, write)
+	refused(t, err, "beyond what the approved service dependency")
+	narrowed := h.must(h.svc.IssueChild(h.ctx, h.must(h.svc.IssueForPerson(h.ctx, h.person("dev"), authority.IssueRequest{Audience: "front", Binding: "desk"})).Token,
+		authority.Workload{Module: "front"}, authority.IssueRequest{Binding: "desk", Scopes: []*basev1.WorkScopeV1{owned("desk.note", h.principal(acme, "front"), []string{"read"})}}))
+	_, err = h.consume(narrowed, decide.DependencyPrefix+depRewrite)
+	refused(t, err, "triggers no dependency")
+	_, err = h.consume(narrowed, decide.DependencyPrefix+depSummarize, write)
+	refused(t, err, "beyond what the approved service dependency")
+	out := h.must(h.consume(narrowed, decide.DependencyPrefix+depSummarize))
+	exactly(t, out, "vault.blob", h.principalOf("desk"), []string{"read"})
+	if _, _, _, err := h.svc.CheckMethod(h.ctx, out.Token, "vault", depPut, false); err == nil {
+		t.Fatal("the vault admitted Put on Summarize's approved read")
+	}
+}
+
+// Nobody reviewed a reach adopted from a consent recorded before reach was
+// kept, whether a host's start or a delivery adopts it: it approves no
+// dependency, offers the upgrade, and only an administrator's Install does.
+func TestAnAdoptedLegacyReachApprovesNoDependency(t *testing.T) {
+	for name, adopt := range map[string]func(*harness){
+		"not adopted": func(*harness) {},
+		"adopted when the host starts": func(h *harness) {
+			if err := h.svc.AdoptLegacyReach(h.ctx); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"adopted by an unrelated delivery": func(h *harness) {
+			if _, err := h.svc.ApplyModule(h.ctx, domain.Module{Name: "other", Principal: "other", Kind: domain.KindModule, Generation: 1}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		h := dependencyHarness(t)
+		// A consent of before: no reach recorded, and so no dependency.
+		inst := h.stored(acme, "front")
+		inst.Consent.ReachDigest, inst.Consent.Reach, inst.Consent.Dependencies = "", "", ""
+		if err := h.store.Write(h.ctx, func(tx authority.Tx) error { return tx.PutInstallation(inst) }); err != nil {
+			t.Fatal(err)
+		}
+		adopt(h)
+		_, err := h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize)
+		if err == nil {
+			t.Fatalf("%s: a dependency was granted on a reach nobody reviewed", name)
+		}
+		refused(t, err, "no administrator approved")
+		if got := h.stored(acme, "front").Consent.Dependencies; got != "" {
+			t.Fatalf("%s: the receipt records approved dependencies %s", name, got)
+		}
+		if name != "not adopted" {
+			if up, err := h.svc.UpgradeAvailable(h.ctx, h.stored(acme, "front")); err != nil || !up {
+				t.Fatalf("%s: the unreviewed dependency is not offered as an upgrade: %v %v", name, up, err)
+			}
+		}
+		admin := h.admin(acme)
+		if _, err := h.svc.Install(h.ctx, admin, acme, "front", "", admin.ID, h.approval(acme, "front"), nil); err != nil {
+			t.Fatalf("%s: approving: %v", name, err)
+		}
+		h.must(h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize))
+	}
+	// The record alone approves nothing on a receipt that records no reach:
+	// a store that kept Dependencies and lost the reach holds none.
+	h := dependencyHarness(t)
+	h.legacy("front")
+	_, err := h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize)
+	refused(t, err, "no administrator approved")
+}
+
+// A dependency carries the module's own data. At an audience that checks no
+// owner that is nothing, unless the kind is declared shared: the declaration
+// is refused when delivered, and carried nowhere if the audience stops
+// checking owners later.
+func TestADependencyOnAnAudienceCheckingNoOwnerIsRefusedUnlessShared(t *testing.T) {
+	h := bareHarness(t)
+	open := depVault()
+	open.OwnerAware = false
+	if _, err := h.svc.ApplyModule(h.ctx, open); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.svc.ApplyModule(h.ctx, depDesk(1, "read"))
+	refused(t, err, "checks no owner and does not declare it shared")
+	if err := h.svc.Admit(h.ctx, depDesk(1, "read")); err == nil {
+		t.Fatal("Admit takes what ApplyModule refuses")
+	}
+	shared := open
+	shared.Generation, shared.SharedKinds = 2, []string{"vault.blob"}
+	for _, m := range []domain.Module{shared, depDesk(1, "read"), depSolution("front")} {
+		if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.install(acme, "front")
+	h.grant("front", domain.UserRole, "maya")
+	exactly(t, h.must(h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize)), "vault.blob", "", []string{"read"})
+
+	// An audience that checked owners when the dependency was approved and
+	// no longer does: nothing is carried there.
+	h = dependencyHarness(t)
+	later := depVault()
+	later.Generation, later.OwnerAware = 2, false
+	if _, err := h.svc.ApplyModule(h.ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize); err == nil {
+		t.Fatal("a dependency carried a whole owned kind at an audience that checks no owner")
+	}
+}
+
+// An approved dependency is its declarer's, for the method it names: it adds
+// nothing to what the owner's ordinary hop there holds or is admitted to.
+func TestAnApprovedDependencyDoesNotWidenAnOrdinaryHop(t *testing.T) {
+	h := dependencyHarness(t)
+	dev := h.atDesk("dev", "front")
+	h.must(h.consume(dev, decide.DependencyPrefix+depRewrite))
+	for _, operation := range []string{"", "invoke", "lookup"} {
+		if _, err := h.consume(dev, operation); err == nil {
+			t.Fatalf("the desk's ordinary hop (%q) carries what its dependency was approved for", operation)
+		}
+		if _, err := h.consume(dev, operation, sc("vault.blob", "write")); err == nil {
+			t.Fatalf("the desk's ordinary hop (%q) was issued the dependency's scope", operation)
+		}
+	}
+}
+
+// The capability itself says it is a dependency hop, and the journal says so
+// for the issue and for every check of it, admitted or refused.
+func TestADependencyDecisionIsJournaledAsOne(t *testing.T) {
+	h := dependencyHarness(t)
+	var journal []authority.Decision
+	cfg := h.cfg
+	cfg.Decisions = func(_ context.Context, d authority.Decision) error {
+		journal = append(journal, d)
+		return nil
+	}
+	svc, err := authority.New(h.store, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.svc = svc
+	parent := h.atDesk("maya", "front")
+	operation := decide.DependencyPrefix + depSummarize
+	last := func() authority.Decision { return journal[len(journal)-1] }
+	child := h.must(h.consume(parent, operation))
+	binding := acme + "/desk/" + decide.DependencyBinding("vault", depSummarize)
+	if got := child.Context.GetOperationBinding().GetBindingId(); got != binding {
+		t.Fatalf("the capability's operation binding is %q, want %q", got, binding)
+	}
+	if d := last(); d.Kind != authority.DecisionIssueChild || d.Outcome != authority.Admitted || d.Operation != operation || d.Owner != "maya" || d.Actor != "desk" || d.Audience != "vault" {
+		t.Fatalf("the dependency issue is journaled as %+v", d)
+	}
+	if _, _, _, err := h.svc.CheckMethod(h.ctx, child.Token, "vault", depGet, false); err != nil {
+		t.Fatal(err)
+	}
+	if d := last(); d.Kind != authority.DecisionCheck || d.Outcome != authority.Admitted || d.Operation != operation || d.Binding != binding || d.Method != depGet || d.Owner != "maya" || d.Actor != "desk" {
+		t.Fatalf("the check of a dependency hop is journaled as %+v", d)
+	}
+	if _, _, _, err := h.svc.CheckMethod(h.ctx, child.Token, "vault", depPut, false); err == nil {
+		t.Fatal("Put admitted")
+	}
+	if d := last(); d.Kind != authority.DecisionCheck || d.Outcome != authority.Refused || d.Operation != operation {
+		t.Fatalf("the refused check of a dependency hop is journaled as %+v", d)
+	}
+	if _, err := h.consume(parent, decide.DependencyPrefix+depRewrite); err == nil {
+		t.Fatal("Rewrite granted")
+	}
+	if d := last(); d.Kind != authority.DecisionIssueChild || d.Outcome != authority.Refused || d.Operation != decide.DependencyPrefix+depRewrite || d.Owner != "maya" {
+		t.Fatalf("the refused dependency issue is journaled as %+v", d)
+	}
+	// An ordinary hop is no dependency in the journal.
+	ordinary := h.must(h.svc.IssueChild(h.ctx, h.must(h.svc.IssueForPerson(h.ctx, h.person("maya"), authority.IssueRequest{Audience: "front", Binding: "desk"})).Token, authority.Workload{Module: "front"}, authority.IssueRequest{Binding: "desk"}))
+	if _, _, _, err := h.svc.CheckMethod(h.ctx, ordinary.Token, "desk", depSummarize, false); err != nil {
+		t.Fatal(err)
+	}
+	if d := last(); d.Operation != "" {
+		t.Fatalf("an ordinary hop's check is journaled with operation %q", d.Operation)
+	}
+}
+
+// A capability issued on a dependency stops with its declaration, and a
+// check holds it to the declaration and the approval as they stand.
+func TestADependencyCapabilityEndsWithItsDeclaration(t *testing.T) {
+	h := dependencyHarness(t)
+	child := h.must(h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize))
+	withdrawn := depDesk(2, "read")
+	withdrawn.Dependencies = withdrawn.Dependencies[1:] // Summarize's is gone
+	if _, err := h.svc.ApplyModule(h.ctx, withdrawn); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := h.svc.CheckMethod(h.ctx, child.Token, "vault", depGet, false); err == nil {
+		t.Fatal("a capability outlived the declaration it was issued on")
+	}
+	if grants, err := h.svc.ListResources(h.ctx, child.Token, "vault", "vault.blob", "read"); err == nil && len(grants) > 0 {
+		t.Fatalf("a withdrawn dependency still covers %v", grants)
+	}
+	if _, err := h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize); err == nil {
+		t.Fatal("a withdrawn dependency was granted")
+	}
+	// A binding id never holds the mark a dependency hop's capability carries.
+	bad := depDesk(3, "read")
+	bad.Bindings["x#dependency:y"] = domain.Binding{ID: "x#dependency:y", Audience: "vault", InvokeScopes: []*basev1.WorkScopeV1{sc("vault.blob", "read")}}
+	if err := decide.ValidateModule(bad); err == nil {
+		t.Fatal("a binding id holding the dependency mark was admitted")
+	}
 }

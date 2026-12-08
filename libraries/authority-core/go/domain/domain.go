@@ -343,9 +343,15 @@ type ConsentApproval struct {
 type ReachRow struct {
 	Path                     []string
 	Module, Via, Confinement string
-	Scopes                   []*basev1.WorkScopeV1
-	Operations               []string
-	Policies                 map[string]MethodPolicy
+	// Declarer, Method and Binding name the one declared service dependency
+	// a "dependency" row is: Declarer's method Method consumes Scopes at
+	// Module through Declarer's binding Binding. Each declaration is its own
+	// row, so an approval covers that declaration and no other; empty on
+	// every other row.
+	Declarer, Method, Binding string
+	Scopes                    []*basev1.WorkScopeV1
+	Operations                []string
+	Policies                  map[string]MethodPolicy
 }
 
 // ConsentReceipt binds an unchanged retry to its resulting installation
@@ -371,6 +377,15 @@ type ConsentReceipt struct {
 	// it adopts, once, the reach its approved declaration has then
 	// (installation.reach_adopted), and is held to that until adopted.
 	ReachDigest, Reach string
+	// Dependencies is the explicit record of the declared service
+	// dependencies an administrator reviewed and approved with this consent:
+	// the "dependency" rows of the reach Install was handed, by role, as
+	// canonical JSON (decide.EncodeReach). Only an administrator's Install
+	// writes it, and a re-convergence that asks nothing new may narrow it.
+	// Nothing infers it: a receipt composition took, a reach adopted from a
+	// consent recorded before reach was kept, and a store that does not keep
+	// this field all hold none, and a dependency is granted on none of them.
+	Dependencies string `json:",omitempty"`
 }
 
 // ComposedConsent is the OperationID of a consent receipt composition took,

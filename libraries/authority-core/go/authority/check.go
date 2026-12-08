@@ -288,6 +288,12 @@ func effectiveOf(wc *basev1.WorkContextV1) Scopes {
 // cannot make (approvedReach) is that failure, returned as the error. Only a
 // call it read as bounded by no consented installation passes unbounded.
 func (s *Service) withinApprovedReach(tx Tx, wc *basev1.WorkContextV1, effective Scopes, m domain.Module, method string) (error, error) {
+	// A capability whose last hop exercised a declared dependency is held
+	// to that declaration and its own approval, never to the ordinary reach,
+	// which holds no dependency.
+	if _, _, _, dependency := dependencyOf(wc); dependency {
+		return s.dependencyStands(tx, wc, effective, m, method)
+	}
 	owner := reachOwner{}
 	switch wc.GetOwnerPrincipalKind() {
 	case "agent":

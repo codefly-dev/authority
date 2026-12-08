@@ -19,6 +19,11 @@ import (
 type offeredReach struct {
 	rows         map[string][]domain.ReachRow
 	text, digest string
+	// plainText and plainDigest are the same reach without its dependency
+	// rows: what a receipt nobody reviewed records (holdAt). dependencies is
+	// the dependency rows alone, by role, "" when there is none: what an
+	// administrator's consent records it approved.
+	plainText, plainDigest, dependencies string
 }
 
 func reachIn(tx Tx, m domain.Module) (offeredReach, error) {
@@ -31,7 +36,48 @@ func reachIn(tx Tx, m domain.Module) (offeredReach, error) {
 		return offeredReach{}, err
 	}
 	text, digest, err := decide.EncodeReach(rows)
-	return offeredReach{rows, text, digest}, err
+	if err != nil {
+		return offeredReach{}, err
+	}
+	out := offeredReach{rows: rows, text: text, digest: digest}
+	plain, dependencies := decide.SplitDependencies(rows)
+	if out.plainText, out.plainDigest, err = decide.EncodeReach(plain); err != nil {
+		return offeredReach{}, err
+	}
+	if len(dependencies) > 0 {
+		if out.dependencies, _, err = decide.EncodeReach(dependencies); err != nil {
+			return offeredReach{}, err
+		}
+	}
+	return out, nil
+}
+
+// holdAt moves receipt to the reach now. A consent an administrator made,
+// with its reach recorded, takes the whole of it and the dependency rows as
+// the dependencies it approves: its caller established that now asks nothing
+// beyond what the receipt approved (reachWidens), so each is one the
+// administrator reviewed, or narrower. Every other receipt (composition's, a
+// host's install, a consent recorded before reach was kept and adopted now)
+// was reviewed by nobody for dependencies: it takes the reach without its
+// dependency rows and approves none, so a dependency in its reach stays an
+// upgrade an administrator approves through Install.
+func holdAt(receipt *domain.ConsentReceipt, now offeredReach) {
+	if receipt.OperationID == "" || receipt.OperationID == domain.ComposedConsent || receipt.ReachDigest == "" {
+		receipt.Reach, receipt.ReachDigest, receipt.Dependencies = now.plainText, now.plainDigest, ""
+		return
+	}
+	receipt.Reach, receipt.ReachDigest, receipt.Dependencies = now.text, now.digest, now.dependencies
+}
+
+// approvedDependencies is the dependency rows inst's consent explicitly
+// approved, by role (domain.ConsentReceipt.Dependencies): none for a receipt
+// that records no reach, whatever else it holds.
+func approvedDependencies(inst domain.Installation) (map[string][]domain.ReachRow, error) {
+	c := inst.Consent
+	if c.OperationID == "" || c.OperationID == domain.ComposedConsent || c.ReachDigest == "" || c.Dependencies == "" {
+		return map[string][]domain.ReachRow{}, nil
+	}
+	return decide.DecodeReach(c.Dependencies)
 }
 
 // reachWidens is what now reaches beyond the reach inst's consent approved.
@@ -42,9 +88,19 @@ func reachWidens(inst domain.Installation, now offeredReach, declared domain.Mod
 	if inst.Consent.ReachDigest == "" {
 		return nil, nil
 	}
-	approved, err := decide.DecodeReach(inst.Consent.Reach)
+	recorded, err := decide.DecodeReach(inst.Consent.Reach)
 	if err != nil {
 		return nil, err
+	}
+	// A dependency is approved only by the consent's explicit record, never
+	// by a row the recorded reach happens to hold.
+	approved, _ := decide.SplitDependencies(recorded)
+	dependencies, err := approvedDependencies(inst)
+	if err != nil {
+		return nil, err
+	}
+	for role, rows := range dependencies {
+		approved[role] = append(approved[role], rows...)
 	}
 	return decide.ReachWidensWithin(approved, now.rows, declared), nil
 }
@@ -56,6 +112,16 @@ type consentedNow struct {
 	inst domain.Installation
 	m    domain.Module
 	now  offeredReach
+}
+
+// digest is the digest of what the installation's receipt would record of
+// the reach now: composition's receipt records it without dependency rows
+// (holdAt), so that is what its standing is compared by.
+func (c consentedNow) digest() string {
+	if c.inst.Consent.OperationID == domain.ComposedConsent {
+		return c.now.plainDigest
+	}
+	return c.now.digest
 }
 
 // consentedReaches is every consentedNow but those of applied, the reach
@@ -105,7 +171,7 @@ func reachesBefore(tx Tx, applied string) (map[string]string, error) {
 	list, err := consentedReaches(tx, applied)
 	out := map[string]string{}
 	for _, c := range list {
-		out[c.inst.ID] = c.now.digest
+		out[c.inst.ID] = c.digest()
 	}
 	return out, err
 }
@@ -148,10 +214,10 @@ func (s *Service) reconvergeReach(ctx context.Context, tx Tx, applied string, be
 	changed := map[string]bool{}
 	for _, c := range list {
 		inst, m, now := c.inst, c.m, c.now
-		if now.digest == inst.Consent.ReachDigest {
+		if c.digest() == inst.Consent.ReachDigest {
 			continue
 		}
-		if was, ok := before[inst.ID]; ok && was == now.digest {
+		if was, ok := before[inst.ID]; ok && was == c.digest() {
 			continue
 		}
 		asks, err := reachWidens(inst, now, m)
@@ -172,7 +238,7 @@ func (s *Service) reconvergeReach(ctx context.Context, tx Tx, applied string, be
 			}
 			continue
 		}
-		inst.Consent.Reach, inst.Consent.ReachDigest = now.text, now.digest
+		holdAt(&inst.Consent, now)
 		inst.Revision++
 		detail["revision"] = fmt.Sprint(inst.Revision)
 		if err := tx.PutInstallation(inst); err != nil {
@@ -196,9 +262,6 @@ func (s *Service) reconvergeReach(ctx context.Context, tx Tx, applied string, be
 type reachCell struct {
 	scopes   Scopes
 	policies map[string]domain.MethodPolicy
-	// dependency is what the role's holders cause there through declared
-	// service dependencies alone (decide.ReachDependency).
-	dependency Scopes
 }
 
 // reachIndex is a reach by role, then by module, for enforcement.
@@ -209,7 +272,10 @@ func indexReach(reach map[string][]domain.ReachRow) reachIndex {
 	for role, rows := range reach {
 		byModule := map[string]reachCell{}
 		for _, row := range rows {
-			if row.Via == decide.ReachPerson {
+			// A dependency row is no part of what the role holds there: it
+			// is decided on its own, declaration by declaration
+			// (approvedDependency), and never loosens the ordinary cap.
+			if row.Via == decide.ReachPerson || row.Via == decide.ReachDependency {
 				continue
 			}
 			cell, ok := byModule[row.Module]
@@ -217,9 +283,6 @@ func indexReach(reach map[string][]domain.ReachRow) reachIndex {
 				cell = reachCell{policies: map[string]domain.MethodPolicy{}}
 			}
 			cell.scopes = scope.Normalize(append(cell.scopes, row.Scopes...))
-			if row.Via == decide.ReachDependency {
-				cell.dependency = scope.Normalize(append(cell.dependency, row.Scopes...))
-			}
 			for op, p := range row.Policies {
 				cell.policies[op] = p
 			}
@@ -513,12 +576,12 @@ func (s *Service) adoptLegacyReach(ctx context.Context, tx Tx, journalSkips bool
 		if err != nil {
 			return err
 		}
-		inst.Consent.Reach, inst.Consent.ReachDigest = now.text, now.digest
+		holdAt(&inst.Consent, now) // adopted, reviewed by nobody: no dependency
 		if err := tx.PutInstallation(inst); err != nil {
 			return err
 		}
 		if err := s.journal(ctx, tx, domain.Event{Kind: domain.InstallationReachAdopted, Organization: inst.Organization, Subject: inst.ID,
-			Detail: map[string]string{"target": inst.Target, "approved_generation": fmt.Sprint(inst.Consent.Generation), "reach": now.digest}}); err != nil {
+			Detail: map[string]string{"target": inst.Target, "approved_generation": fmt.Sprint(inst.Consent.Generation), "reach": inst.Consent.ReachDigest}}); err != nil {
 			return err
 		}
 	}
@@ -556,7 +619,9 @@ func composedReceipt(tx Tx, inst *domain.Installation, m domain.Module) error {
 	if err != nil {
 		return err
 	}
-	inst.Consent = domain.ConsentReceipt{OperationID: domain.ComposedConsent, Revision: inst.Revision, Generation: m.Generation, Digest: digest, ReachDigest: now.digest, Reach: now.text}
+	// Composition reviews nothing: its receipt holds the reach without its
+	// dependency rows and approves no dependency.
+	inst.Consent = domain.ConsentReceipt{OperationID: domain.ComposedConsent, Revision: inst.Revision, Generation: m.Generation, Digest: digest, ReachDigest: now.plainDigest, Reach: now.plainText}
 	return tx.PutApprovedModule(m)
 }
 

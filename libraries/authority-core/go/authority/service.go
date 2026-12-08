@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codefly-dev/authority/libraries/authority-core/go/decide"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/scope"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
@@ -473,8 +474,15 @@ func (src sources) OperationBinding(ctx context.Context, id string) (workcontext
 		if err != nil {
 			return workcontext.ErrNoBinding
 		}
-		b, ok := m.Bindings[parts[2]]
+		// A dependency hop's id names its method beside the binding: it
+		// stands only while the module declares that dependency, so a
+		// capability issued on a declaration withdrawn since is revoked.
+		binding, method, dependency := decide.DependencyOfBinding(parts[2])
+		b, ok := m.Bindings[binding]
 		if !ok {
+			return workcontext.ErrNoBinding
+		}
+		if _, declared := decide.DependencyOf(m, method, binding); dependency && !declared {
 			return workcontext.ErrNoBinding
 		}
 		inst, err := installationOf(tx, parts[0], m.Name)
