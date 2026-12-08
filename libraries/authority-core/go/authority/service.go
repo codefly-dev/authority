@@ -110,6 +110,14 @@ type Config struct {
 	// a redelivery narrows the module, which the store applies to the host's
 	// record. false: every composed module is installed at every organization.
 	HostInstallsModules bool
+	// Suspensions says this host serves the kill switches: Suspend, Resume
+	// and their history. New then requires what makes them true, and refuses
+	// to build the service without it: a store whose every transaction keeps
+	// suspensions (SuspensionTx), probed once and held to on every
+	// transaction after, and a Journal, because a suspension is journaled or
+	// it is not placed. false: Suspend, Resume and the listings are refused
+	// by name, and nothing is accepted that would not be enforced.
+	Suspensions bool
 }
 
 var (
@@ -164,6 +172,16 @@ func New(store Store, cfg Config) (*Service, error) {
 	if cfg.MaxDelegationTTL <= 0 {
 		cfg.MaxDelegationTTL = DefaultMaxDelegationTTL
 	}
+	if cfg.Suspensions {
+		if cfg.Journal == nil {
+			return nil, errors.New("authority: a host that serves suspensions (Config.Suspensions) journals them: Config.Journal is required")
+		}
+		held := suspending{store}
+		if err := held.probe(); err != nil {
+			return nil, fmt.Errorf("authority: a host that serves suspensions (Config.Suspensions) needs a store that keeps and enforces them: %w", err)
+		}
+		store = held
+	}
 	s := &Service{store: store, cfg: cfg}
 	s.src = sources{s: s}
 	s.authority = &workcontext.Authority{Issuer: cfg.Issuer, KeyID: cfg.KeyID, Signer: cfg.Signer, Revisions: s.src, Seals: s.src, MaxTTL: cfg.MaxTTL, Now: cfg.Clock}
@@ -179,6 +197,13 @@ func (s *Service) journal(ctx context.Context, tx Tx, e domain.Event) error {
 }
 
 // Seals and Revisions answer core's verifier and minter from the store.
+//
+// WARNING: a verifier a host builds from these alone is blind to two things
+// the authority refuses: a delegation revoked since the capability was issued
+// (RevokeDelegation moves no revision) and a standing suspension (Suspend
+// moves none either). Neither is in any revision, seal or epoch. Only a live
+// check by this service sees them: Verify, Check, CheckMethod. Use these
+// sources to mint, or beside a live Check, never instead of one.
 func (s *Service) Seals() workcontext.SealSource         { return s.src }
 func (s *Service) Revisions() workcontext.RevisionSource { return s.src }
 
@@ -224,8 +249,23 @@ func (s *Service) verifier(ctx context.Context, audience string) (*workcontext.V
 	return &workcontext.Verifier{Issuer: s.cfg.Issuer, Audience: audience, Keys: keys, VerificationKeys: typed, Revisions: s.src, Replay: s.cfg.Replay, Seals: s.src, Grants: grants, Now: s.cfg.Clock}, nil
 }
 
-// Verify checks a capability for the audience the caller is.
+// Verify checks a capability for the audience the caller is: core's verifier
+// (signature, window, replay, revision, seal, epoch), the host's session
+// ledger, and what none of those carries, read live (stillStands): a
+// delegation it was issued under revoked since, and a standing suspension of
+// anything it names.
 func (s *Service) Verify(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
+	verified, err := s.verify(ctx, token, audience)
+	if err != nil {
+		return nil, err
+	}
+	return verified, nil
+}
+
+// verify is Verify that, when it refuses a capability core's verifier and the
+// session ledger admitted, still answers that capability beside the refusal:
+// what a decision told to the host names as proven.
+func (s *Service) verify(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
 	v, err := s.verifier(ctx, audience)
 	if err != nil {
 		return nil, err
@@ -235,12 +275,15 @@ func (s *Service) Verify(ctx context.Context, token, audience string) (*workcont
 		// A seal, a grant or a membership moved since issue: say so by name.
 		return nil, fmt.Errorf("the capability was revoked: %w", err)
 	}
-	if err == nil && s.cfg.CheckSession != nil && verified.Context().GetOwnerPrincipalKind() == "human" {
+	if err != nil {
+		return nil, err
+	}
+	if s.cfg.CheckSession != nil && verified.Context().GetOwnerPrincipalKind() == "human" {
 		if err = s.cfg.CheckSession(ctx, rootSession(verified.Context())); err != nil {
 			return nil, err
 		}
 	}
-	return verified, err
+	return verified, s.stillStands(ctx, verified.Context())
 }
 
 type noGrants struct{}

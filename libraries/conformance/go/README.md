@@ -519,3 +519,25 @@ open a session as another person; see the repository README): the core case
 "no call of the session interface opens a session as another person", and in
 `RunSolutionPrincipalTarget` "a role view and a cast stay the session of the
 person who opened them".
+||||||| parent of f45544b (test(conformance): kill switches, and the revocation of one delegation)
+
+## Kill switches and one delegation's revocation (2026-12-08)
+
+Four cases drive `Suspend`, `Resume` and `ListSuspensions`
+(`suspension.go`): a suspended person, installation and agent are refused at
+`Issue` and at `Check` with `PermissionDenied` and a reason starting
+`suspended: `, lifting restores what was held, and the history keeps every
+suspension; an organisation is the host operator's alone; everyone but an
+organisation's administrator is denied. They use the fixture's people and
+installed solution, and one new required fixture field: `Suspension`, how
+this host's operator suspends and resumes, which no caller of the interface
+may do. A host whose published descriptors lack the three calls fails each
+case at its first call; one that omits `Suspension` fails the operator case
+as a fixture failure. None is skipped.
+
+One case holds the finer revocation (`delegation_revocation.go`), stated with
+`ChildScopes`' two-hop chain: after one of two delegations is revoked, its
+capability and that capability's child are refused on the next check, while
+the other delegation's capability and child, the grantor's own session and
+their own hop still check, and the other delegation still issues.
+

@@ -57,6 +57,9 @@ const (
 	CodePrecondition    = "precondition"
 	CodeUnauthenticated = "unauthenticated"
 	CodeRevoked         = "revoked"
+	// CodeSuspended is a refusal a standing suspension made
+	// (domain.ErrSuspended): lifted, the same ask is admitted again.
+	CodeSuspended = "suspended"
 	// CodeInternal: no decision was reached (the store failed, the context
 	// ended). The caller was given nothing, so it is reported as refused.
 	CodeInternal = "internal"
@@ -161,6 +164,16 @@ func (s *Service) issued(ctx context.Context, d *Decision, out Issued, err error
 			out = Issued{}
 		}
 	}
+	if err == nil {
+		// Nothing is issued to a suspended principal, or under a delegation
+		// revoked while its capability was signed: read once it is signed, so
+		// the refusal names what the capability would have carried.
+		if refused := s.stillStands(ctx, out.Context); refused != nil {
+			d.of(out.Context)
+			d.Audience = out.Context.GetAudience()
+			out, err = Issued{}, refused
+		}
+	}
 
 	if s.cfg.Decisions == nil {
 		return out, err
@@ -210,6 +223,9 @@ func (s *Service) tell(ctx context.Context, d *Decision, refusal error) error {
 
 // decisionCode classifies what ended a decision.
 func decisionCode(err error) string {
+	if errors.Is(err, domain.ErrSuspended) {
+		return CodeSuspended
+	}
 	if code, ok := domain.CodeOf(err); ok {
 		switch code {
 		case domain.NotFound:

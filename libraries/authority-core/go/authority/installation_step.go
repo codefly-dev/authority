@@ -65,6 +65,11 @@ func (s *Service) IssueInstallationStep(ctx context.Context, attempt Installatio
 	if err != nil {
 		return Issued{}, err
 	}
+	// A suspended organization or installation is not set up either. Read
+	// before the attempt is read again, which stays the last read.
+	if err := s.notSuspended(ctx, claims); err != nil {
+		return Issued{}, err
+	}
 	if err := src.current(ctx); err != nil {
 		return Issued{}, err
 	}
@@ -109,6 +114,9 @@ func (s *Service) VerifyInstallationStep(ctx context.Context, token, audience st
 	v.Seals = src
 	verified, err := v.Verify(ctx, token)
 	if err != nil {
+		return nil, 0, err
+	}
+	if err := s.notSuspended(ctx, wc); err != nil {
 		return nil, 0, err
 	}
 	if err := src.current(ctx); err != nil {

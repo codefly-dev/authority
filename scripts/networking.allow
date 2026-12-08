@@ -29,6 +29,7 @@ transport	modules/authority/services/local/code/plugins/authority/delegation_res
 transport	modules/authority/services/local/code/plugins/authority/rest_test.go	net/http.DefaultClient.Do	Exercises local authority wire responses at a test HTTP server including public key discovery.
 transport	modules/authority/services/local/code/plugins/authority/rest_test.go	net/http.Get	Exercises local authority wire responses at a test HTTP server including public key discovery.
 transport	modules/authority/services/local/code/plugins/authority/rest_test.go	net/http.NewRequest	Exercises local authority wire responses at a test HTTP server including public key discovery.
+transport	modules/authority/services/local/code/plugins/authority/suspension_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
 transport	modules/authority/services/local/code/plugins/registry_test/access_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
 transport	modules/authority/services/local/code/plugins/registry_test/artifact_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
 transport	modules/authority/services/local/code/plugins/registry_test/hop_admission_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.

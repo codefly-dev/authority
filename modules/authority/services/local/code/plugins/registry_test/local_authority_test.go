@@ -243,7 +243,19 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 			Kinds:         map[string]conformance.Expectation{"documents": {Kind: "documents", Action: "read"}},
 		},
 		UnentitledToken: "fixture-no-roles",
-		Organization:    "acme", ViewerToken: "fixture-maya", AdminToken: "fixture-alex",
+		// The local authority's operator is whoever runs it: no caller of the
+		// interface, the core's host calls directly.
+		Suspension: &conformance.SuspensionCase{
+			Suspend: func(ctx context.Context, s conformance.SuspensionSubject, reason string) error {
+				_, err := k.State.Service().SuspendAsHost(ctx, "conformance-operator", core.SuspendRequest{Kind: domain.SubjectKind(s.Kind), Subject: s.ID, Organization: s.Organization, Reason: reason})
+				return err
+			},
+			Resume: func(ctx context.Context, s conformance.SuspensionSubject, reason string) error {
+				_, err := k.State.Service().ResumeAsHost(ctx, "conformance-operator", core.SuspendRequest{Kind: domain.SubjectKind(s.Kind), Subject: s.ID, Organization: s.Organization, Reason: reason})
+				return err
+			},
+		},
+		Organization: "acme", ViewerToken: "fixture-maya", AdminToken: "fixture-alex",
 		// Maya reads records; the directory page hops on her context through its
 		// records binding; a context at records is refused at model.
 		Audience: "records", ReadKind: "records.records",

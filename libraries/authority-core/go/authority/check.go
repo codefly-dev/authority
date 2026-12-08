@@ -35,8 +35,8 @@ func (s *Service) Check(ctx context.Context, token, audience string) (*workconte
 // answers that capability beside the refusal: what a decision told to the
 // host names as proven.
 func (s *Service) check(ctx context.Context, token, audience string) (*workcontext.Verified, uint64, error) {
-	verified, err := s.Verify(ctx, token, audience)
-	if errors.Is(err, workcontext.ErrRevoked) {
+	verified, err := s.verify(ctx, token, audience)
+	if errors.Is(err, workcontext.ErrRevoked) && verified == nil {
 		// Verified up to the revocation: name an owner-aware withdrawal,
 		// which core reports as a binding incarnation that moved.
 		if decoded, derr := workcontext.Decode(token); derr == nil {
@@ -49,7 +49,9 @@ func (s *Service) check(ctx context.Context, token, audience string) (*workconte
 		}
 	}
 	if err != nil {
-		return nil, 0, err
+		// Refused after it verified (a revoked delegation, a suspension): the
+		// capability is answered beside the refusal, as below.
+		return verified, 0, err
 	}
 	var revision uint64
 	err = s.store.Read(ctx, func(tx Tx) error {
