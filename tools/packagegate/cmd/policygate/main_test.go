@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,16 +26,31 @@ func TestTheCommandFailsABuildOnAMethodWithNoPolicy(t *testing.T) {
 	if err := os.CopyFS(dir, os.DirFS(filepath.Join(modules, "authority"))); err != nil {
 		t.Fatal(err)
 	}
-	// The contract a host is delivered: an operation with no policy. The
-	// command reads the contracts as they are and does not re-derive them.
+	// The contract a host is delivered: an operation with no policy. Edited
+	// with its digest left behind, the package is refused as it is; with the
+	// digest moved, as `codefly generate contracts` moves it, the operation
+	// is named. The command does not compare the contract with the sources.
 	contract := filepath.Join(dir, "contracts", "api", "hop", "http", "openapi.json")
 	data, err := os.ReadFile(contract)
 	if err != nil {
 		t.Fatal(err)
 	}
-	extra := strings.Replace(string(data), `"paths": {`, `"paths": {"/extra": {"get": {"operationId": "extra"}},`, 1)
-	if err := os.WriteFile(contract, []byte(extra), 0o644); err != nil {
+	extra := []byte(strings.Replace(string(data), `"paths": {`, `"paths": {"/extra": {"get": {"operationId": "extra"}},`, 1))
+	if err := os.WriteFile(contract, extra, 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if code := run([]string{dir}, &out, &problems); code != 1 || !strings.Contains(problems.String(), "does not match catalog digest") {
+		t.Fatalf("exit %d, %q; want 1 naming the digest", code, problems.String())
+	}
+	digest := func(b []byte) string { sum := sha256.Sum256(b); return "sha256:" + hex.EncodeToString(sum[:]) }
+	for _, file := range []string{filepath.Join(dir, "module.package.codefly.yaml"), filepath.Join(dir, "contracts", "api", "catalog.codefly.json")} {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(strings.ReplaceAll(string(content), digest(data), digest(extra))), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	out.Reset()
 	problems.Reset()

@@ -6,6 +6,13 @@
 //
 //	go run ./cmd/policygate <module directory>...
 //
+// It holds the package to publishing what it reads: a module a run admits
+// with no package manifest, a catalog that is not the manifest's, and a
+// contract the catalog's digest does not match are each refused, and a method
+// of a served service is read whether the catalog records it or not. It does
+// not compare the contracts with the services' sources; the package gate's
+// test (TestModules) does, and a build runs both.
+//
 // It exits 0 when no method a host receives declares no policy and none
 // declares two, 1 naming each method that does, and 2 when it was given
 // nothing to read. A service that stands in for a host (the local authority)

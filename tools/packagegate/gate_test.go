@@ -195,6 +195,74 @@ func TestPoliciesNamesEveryMethodDeclaringNoneOrTwo(t *testing.T) {
 	}
 }
 
+// The command's check alone closes the shapes it could be handed: an OpenAPI
+// trace operation, a method of a served service the catalog does not record,
+// and a module a run admits that publishes no package to read policies from.
+func TestPoliciesReadsWhatTheCatalogLeavesOut(t *testing.T) {
+	module := func(t *testing.T) string {
+		dir := t.TempDir()
+		if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "modules", "authority"))); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	for name, tc := range map[string]struct {
+		mutate func(t *testing.T, dir string)
+		want   string
+	}{
+		"a trace operation, unmarked": {
+			mutate: func(t *testing.T, dir string) { addRoute(t, dir, `{"trace": {"operationId": "extra"}}`) },
+			want:   "hop: TRACE /extra",
+		},
+		"a streaming method the catalog does not record": {
+			mutate: func(t *testing.T, dir string) {
+				contract := filepath.Join(dir, "contracts", "api", "hop", "grpc", "contract.binpb")
+				data, err := os.ReadFile(contract)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var set descriptorpb.FileDescriptorSet
+				if err := (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(data, &set); err != nil {
+					t.Fatal(err)
+				}
+				added := false
+				for _, file := range set.GetFile() {
+					for _, service := range file.GetService() {
+						if service.GetName() != "HopService" {
+							continue
+						}
+						first := service.GetMethod()[0]
+						service.Method = append(service.Method, &descriptorpb.MethodDescriptorProto{
+							Name: proto.String("Watch"), InputType: first.InputType, OutputType: first.OutputType, ServerStreaming: proto.Bool(true)})
+						added = true
+					}
+				}
+				if !added {
+					t.Fatal("the hop's contract serves no HopService")
+				}
+				streaming, err := proto.MarshalOptions{Deterministic: true}.Marshal(&set)
+				if err != nil {
+					t.Fatal(err)
+				}
+				redigest(t, dir, contract, streaming)
+			},
+			want: "hop: /authority.hop.v1.HopService/Watch",
+		},
+		"no package manifest": {
+			mutate: func(t *testing.T, dir string) { remove(t, filepath.Join(dir, "module.package.codefly.yaml")) },
+			want:   "no method policy is published to read",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := module(t)
+			tc.mutate(t, dir)
+			if err := Policies(dir); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Policies() = %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
 // declareBoth marks one method of a protobuf contract with requirements and
 // any_checked_caller at once, and moves the contract's digest.
 func declareBoth(t *testing.T, dir, contract, method string) {

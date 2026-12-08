@@ -150,12 +150,21 @@ func protoPolicies(data []byte, procedures map[string]bool) (map[string]declarat
 	if err := (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(data, &set); err != nil {
 		return nil, err
 	}
+	// A service the catalog records a procedure of is served: every method
+	// the contract gives it is published, recorded or not (a streaming
+	// method the catalog leaves out is still one a host receives). A service
+	// it records nothing of is another module's, imported, and is not read.
+	servedServices := map[string]bool{}
+	for procedure := range procedures {
+		servedServices[procedure[:strings.LastIndex(procedure, "/")+1]] = true
+	}
 	methods := map[string]declaration{}
 	for _, file := range set.GetFile() {
 		for _, service := range file.GetService() {
+			prefix := "/" + strings.TrimPrefix(file.GetPackage()+"."+service.GetName(), ".") + "/"
 			for _, method := range service.GetMethod() {
-				procedure := "/" + strings.TrimPrefix(file.GetPackage()+"."+service.GetName(), ".") + "/" + method.GetName()
-				if !procedures[procedure] {
+				procedure := prefix + method.GetName()
+				if !procedures[procedure] && !servedServices[prefix] {
 					continue
 				}
 				declared, _ := proto.GetExtension(method.GetOptions(), hopv1.E_Policy).(*hopv1.Policy)
@@ -194,7 +203,7 @@ func routePolicies(data []byte) (map[string]declaration, error) {
 	for path, operations := range document.Paths {
 		for verb, operation := range operations {
 			switch verb {
-			case "get", "put", "post", "delete", "patch", "head", "options":
+			case "get", "put", "post", "delete", "patch", "head", "options", "trace":
 				route := strings.ToUpper(verb) + " " + strings.TrimSuffix(document.BasePath, "/") + path
 				written, declares := operation[policyExtension]
 				if !declares {
@@ -260,8 +269,15 @@ func conflictingError(conflicting []string) error {
 // Policies reports the published methods of the module at dir that declare
 // no policy or two: the build-time form of the hop's run-time refusal. It is
 // the part of Check a build runs by itself (cmd/policygate); nil when every
-// method declares exactly one. A module that ships no package manifest
-// publishes no method and passes.
+// method declares exactly one.
+//
+// It reads policies from what the package publishes, so it first holds the
+// package to publishing them: a module a run admits that ships no package
+// manifest is refused, as Check refuses it, instead of passing with nothing
+// read; the catalog must be the manifest's; and a procedure a protobuf
+// contract serves that the catalog does not record is refused, since its
+// policy would otherwise go unread. It does not compare the contracts with
+// the services' sources: that is Check's (TestModules), so a build runs both.
 func Policies(dir string) error {
 	if _, err := os.Stat(dir); err != nil {
 		return err
@@ -271,7 +287,10 @@ func Policies(dir string) error {
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(dir, composition.PackageManifestFileName)); errors.Is(err, fs.ErrNotExist) {
-		return nil
+		if len(identities) == 0 {
+			return nil
+		}
+		return fmt.Errorf("services %v declare module-identity, so a run admits the module, and it ships no %s: no method policy is published to read", identities, composition.PackageManifestFileName)
 	}
 	manifest, err := composition.LoadPackageManifest(dir)
 	if err != nil {
@@ -279,6 +298,12 @@ func Policies(dir string) error {
 	}
 	catalog, err := composition.LoadAPIContractCatalog(dir)
 	if err != nil {
+		return err
+	}
+	if catalog.Package != manifest.ID || catalog.Version != manifest.Version {
+		return fmt.Errorf("the contract catalog names %s@%s and the package manifest %s@%s; run `codefly generate contracts`", catalog.Package, catalog.Version, manifest.ID, manifest.Version)
+	}
+	if err := composition.ValidatePackageAPIContracts(dir, manifest, catalog); err != nil {
 		return err
 	}
 	return policies(dir, manifest, catalog, identities)
