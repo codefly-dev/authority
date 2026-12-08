@@ -21,7 +21,7 @@ import (
 	"github.com/codefly-dev/core/wool"
 	"github.com/codefly-dev/core/workcontext"
 	codefly "github.com/codefly-dev/sdk-go"
-	"github.com/jackc/pgx/v5/pgxpool"
+	scopedpostgres "github.com/codefly-dev/service-postgres/libs/go"
 
 	"gateway/pkg/adapters"
 	"gateway/pkg/business/delivery"
@@ -242,15 +242,15 @@ func approvalsFor(ctx context.Context, st *state.State) (Clean, error) {
 		w.Info("approvals live in memory: this run composes no store, so a restart forgets consent")
 		return nil, nil
 	}
-	pool, err := pgxpool.New(ctx, connection)
+	// The library's connection tier: approvals carry no tenant binding, so the
+	// pool binds none and assumes no role. Its first connection has succeeded
+	// when it returns. The error is not wrapped: a connection parser's
+	// diagnostic may contain credentials.
+	pool, closePool, err := scopedpostgres.OpenPool(ctx, connection, scopedpostgres.ConnectionProfile{})
 	if err != nil {
-		return nil, fmt.Errorf("the store's read-write connection: %w", err)
-	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("the store is composed but does not answer: %w", err)
+		return nil, errors.New("the store is composed but its read-write connection is invalid or does not answer")
 	}
 	st.Approvals = postgres.NewApprovals(pool)
 	w.Info("approvals persist in the authority's store")
-	return pool.Close, nil
+	return closePool, nil
 }

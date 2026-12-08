@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,7 +13,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/hop/go/replaypg"
 	"github.com/codefly-dev/core/wool"
 	codefly "github.com/codefly-dev/sdk-go"
-	"github.com/jackc/pgx/v5/pgxpool"
+	postgres "github.com/codefly-dev/service-postgres/libs/go"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -92,23 +93,23 @@ func reservations(ctx context.Context) (*replaypg.Store, func(), error) {
 	if err != nil || strings.TrimSpace(connection) == "" {
 		return nil, nil, fmt.Errorf("console: the hop admission reservations need this module's store: %v", err)
 	}
-	pool, err := pgxpool.New(ctx, connection)
+	// The library's connection tier: a reservation is made before admission
+	// establishes an identity, so the pool binds no tenant and assumes no role.
+	// Its first connection has succeeded when it returns. The error is not
+	// wrapped: a connection parser's diagnostic may contain credentials.
+	pool, closePool, err := postgres.OpenPool(ctx, connection, postgres.ConnectionProfile{})
 	if err != nil {
-		return nil, nil, fmt.Errorf("console: the store's read-write connection: %w", err)
-	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, nil, fmt.Errorf("console: the store is composed but does not answer: %w", err)
+		return nil, nil, errors.New("console: the store is composed but its read-write connection is invalid or does not answer")
 	}
 	store, err := replaypg.New(pool)
 	if err != nil {
-		pool.Close()
+		closePool()
 		return nil, nil, fmt.Errorf("console: %w", err)
 	}
 	collecting, stop := context.WithCancel(context.Background())
 	go collect(collecting, store, w)
 	w.Info("hop admissions are reserved in the console's store")
-	return store, func() { stop(); pool.Close() }, nil
+	return store, func() { stop(); closePool() }, nil
 }
 
 // collect removes aged-out reservations until the process ends. A failure is
