@@ -91,6 +91,8 @@ var hostCases = map[string]Profile{
 	"an installation survives delivery":                                                                                   Installations,
 	"consent covers what a role reaches through the solution":                                                             Installations,
 	"consent covers the scopes a role names through a binding, not the operations they open":                              Installations,
+	"a declared service dependency is admitted as declared and approved, and nothing else is":                             Installations,
+	"an installation-owned call reaches another solution only with that solution's consent":                               Installations,
 	"every installation call stays inside the caller's organization, and an absent installation answers as a foreign one": Installations,
 	"an organisation role decides administration only: an administrator with no role on an installation is refused at every module, and nobody's own session holds anything at a module that declares no roles": Installations,
 }
