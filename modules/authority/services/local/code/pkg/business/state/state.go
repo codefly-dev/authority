@@ -255,6 +255,18 @@ func (k keySet) VerificationKeys(context.Context) (workcontext.VerificationKeys,
 // anchor, issuing through the core with cfg's issuer, key id, signer and
 // clock. audience is the name the launcher issues credentials to.
 func New(anchor native.Anchor, audience string, cfg authority.Config) (*State, error) {
+	return NewOn(memstore.New(), anchor, audience, cfg)
+}
+
+// NewOn is New over a store the caller opened: the in-memory one, or one
+// opened on a journal (memstore.Open) so that what the authority wrote
+// before a restart is what it holds after it. The fixture and the
+// composition are loaded onto either the same way; over a journaled store
+// they find their modules and installations standing and change nothing.
+func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg authority.Config) (*State, error) {
+	if store == nil {
+		return nil, errors.New("state: a store is required")
+	}
 	attester, err := native.NewAttester(anchor)
 	if err != nil {
 		return nil, fmt.Errorf("launcher anchor: %w", err)
@@ -266,7 +278,6 @@ func New(anchor native.Anchor, audience string, cfg authority.Config) (*State, e
 		}
 		cfg.VerificationKeys = keySet{cfg.KeyID: public}
 	}
-	store := memstore.New()
 	var state *State
 	cfg.CheckSession = func(ctx context.Context, id string) error {
 		state.mu.RLock()
@@ -969,6 +980,16 @@ func (s *State) AttestWorkload(ctx context.Context, credential string) (workload
 		return workloadidentity.Workload{}, fmt.Errorf("%w: workload credential: %v", ErrForbidden, err)
 	}
 	return attestation.Workload, nil
+}
+
+// AttestCredential is AttestWorkload with what the launcher said of the
+// credential itself: its lifetime and the key it bound it to, if any.
+func (s *State) AttestCredential(ctx context.Context, credential string) (*workloadidentity.Attestation, error) {
+	attestation, err := s.attester.Attest(ctx, credential, s.audience)
+	if err != nil {
+		return nil, fmt.Errorf("%w: workload credential: %v", ErrForbidden, err)
+	}
+	return attestation, nil
 }
 
 // VerifyWorkload attests a native launcher credential with core's attester

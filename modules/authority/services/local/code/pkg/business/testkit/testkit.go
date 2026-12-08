@@ -143,6 +143,20 @@ func (k *Kit) HopInstanceCredential(t *testing.T, instance string) string {
 	return token
 }
 
+// HopBoundCredential is what a launcher that binds the admission key signs
+// for one hop process: the credential names the instance and the public half
+// of the seed the launcher delivered to it (native.Subject.Key).
+func (k *Kit) HopBoundCredential(t *testing.T, instance string, public ed25519.PublicKey) string {
+	t.Helper()
+	workload := HopWorkload()
+	workload.Instance = instance
+	token, err := k.Launcher.Issue(native.Subject{Workload: workload, Container: issuer.HopService}.BindKey(public), Audience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
 // Scope builds one scope.
 func Scope(kind string, actions ...string) *basev1.WorkScopeV1 {
 	return &basev1.WorkScopeV1{ResourceKind: kind, Actions: actions}

@@ -1,14 +1,18 @@
 package issuer
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-client/go/stamp"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 	"github.com/codefly-dev/core/workcontext"
 
 	authorityv1 "gateway/pkg/gen/host/authority/v1"
@@ -74,12 +78,21 @@ type pin struct {
 // from replacing or adding a key for an instance that has registered. It
 // does not keep one from registering first: before that instance's own first
 // registration (the hop registers at boot), or after a restart of this
-// authority (pins are in memory) and before the hop's next renewal.
+// authority and before the hop's next renewal, unless the registrations are
+// kept across it (KeepAdmissions).
+//
+// What closes that window is the launcher: a credential that binds an
+// admission key (native.Subject.Key, the public half of the seed the
+// launcher delivered to the hop) registers that key and no other, at any
+// time, pinned or not. Its holder cannot sign a proof for it without the
+// seed, so a captured credential registers nothing. An authority that
+// requires the binding (RequireBoundAdmissionKey) admits no other kind.
 func (i *Issuer) RegisterAdmissionKey(ctx context.Context, credential string, public []byte, proof string) (*authorityv1.PublicKey, time.Time, error) {
-	workload, err := i.state.AttestWorkload(ctx, credential)
+	attested, err := i.state.AttestCredential(ctx, credential)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("an admission key is registered by the hop: %w", err)
 	}
+	workload := attested.Workload
 	if workload.Module != HopModule || workload.Service != HopService {
 		return nil, time.Time{}, domain.Refuse("the caller is %s/%s, not the hop (%s/%s): only the hop registers an admission key",
 			workload.Module, workload.Service, HopModule, HopService)
@@ -93,6 +106,13 @@ func (i *Issuer) RegisterAdmissionKey(ctx context.Context, credential string, pu
 	}
 	if len(public) != ed25519.PublicKeySize {
 		return nil, time.Time{}, domain.Malformed("an admission key is a %d-byte Ed25519 public key, not %d bytes", ed25519.PublicKeySize, len(public))
+	}
+	switch bound := attested.Credential.BoundKey; {
+	case len(bound) != 0 && !bytes.Equal(bound, public):
+		return nil, time.Time{}, domain.Refuse("the hop's credential binds admission key %s and %s is not it: a credential registers the key its launcher bound and no other",
+			stamp.KeyID(bound), stamp.KeyID(public))
+	case len(bound) == 0 && i.requireBoundKey:
+		return nil, time.Time{}, domain.Refuse("the hop's credential binds no admission key, and this authority admits only a key the launcher bound at issuance: a captured credential could otherwise register a key of its holder's")
 	}
 	now := i.now()
 	proved, err := stamp.CheckRegistration(proof, public, credential, i.state.Audience(), now)
@@ -120,10 +140,114 @@ func (i *Issuer) RegisterAdmissionKey(ctx context.Context, credential string, pu
 	if _, pinned := i.pins[workload.Instance]; !pinned && len(i.pins) >= maxHopInstances {
 		return nil, time.Time{}, domain.NotNow("%d hop instances hold admission keys; one must lapse before instance %q registers", maxHopInstances, workload.Instance)
 	}
+	previous := i.registrations()
 	i.nonces[proved.Nonce] = now.Add(nonceRetention)
 	i.pins[workload.Instance] = pin{keyID: key.KeyId, until: until}
 	i.admission[key.KeyId] = admission{key: key, until: until}
+	if err := i.keep(ctx); err != nil {
+		// Not kept, so not registered: a restart would forget the pin.
+		i.restore(previous)
+		return nil, time.Time{}, err
+	}
 	return key, until, nil
+}
+
+// RequireBoundAdmissionKey makes this authority refuse a hop credential that
+// binds no admission key. A host sets it once its launcher binds the key in
+// every hop credential (native.Subject.Key); the production profile requires
+// it.
+func (i *Issuer) RequireBoundAdmissionKey() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.requireBoundKey = true
+}
+
+// registered is the registrations as they are kept: the published keys, the
+// pin of each hop instance, and the proofs still remembered.
+type registered struct {
+	Keys   []keptKey            `json:"keys"`
+	Pins   map[string]keptPin   `json:"pins"`
+	Nonces map[string]time.Time `json:"nonces"`
+}
+
+type keptKey struct {
+	Public []byte    `json:"public"`
+	Until  time.Time `json:"until"`
+}
+
+type keptPin struct {
+	KeyID string    `json:"key_id"`
+	Until time.Time `json:"until"`
+}
+
+// registrations is the registrations now. Called with mu held.
+func (i *Issuer) registrations() registered {
+	out := registered{Pins: map[string]keptPin{}, Nonces: maps.Clone(i.nonces)}
+	for _, a := range i.admission {
+		out.Keys = append(out.Keys, keptKey{Public: a.key.GetPublicKey(), Until: a.until})
+	}
+	sort.Slice(out.Keys, func(a, b int) bool { return bytes.Compare(out.Keys[a].Public, out.Keys[b].Public) < 0 })
+	for instance, p := range i.pins {
+		out.Pins[instance] = keptPin{KeyID: p.keyID, Until: p.until}
+	}
+	return out
+}
+
+// restore replaces the registrations. Called with mu held.
+func (i *Issuer) restore(r registered) {
+	i.admission, i.pins, i.nonces = map[string]admission{}, map[string]pin{}, map[string]time.Time{}
+	for _, k := range r.Keys {
+		id := stamp.KeyID(k.Public)
+		i.admission[id] = admission{until: k.Until, key: &authorityv1.PublicKey{KeyId: id, Algorithm: workcontext.Algorithm, PublicKey: append([]byte(nil), k.Public...), Purpose: stamp.Purpose}}
+	}
+	for instance, p := range r.Pins {
+		i.pins[instance] = pin{keyID: p.KeyID, until: p.Until}
+	}
+	for nonce, until := range r.Nonces {
+		i.nonces[nonce] = until
+	}
+}
+
+// KeepAdmissions keeps the registrations in ledger and reads what it holds:
+// the keys published, each hop instance's pin and the proofs already used
+// outlive a restart of this authority, each until its own lease or
+// retention lapses. So the pin a hop took holds across the restart, and a
+// proof used before it is not accepted after it. A registration the ledger
+// does not take is refused.
+func (i *Issuer) KeepAdmissions(ctx context.Context, ledger memstore.Journal) error {
+	data, sequence, err := ledger.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("reading the kept admission registrations: %w", err)
+	}
+	var kept registered
+	if data != nil {
+		if err := json.Unmarshal(data, &kept); err != nil {
+			return fmt.Errorf("the kept admission registrations do not read: %w", err)
+		}
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.restore(kept)
+	i.lapse(i.now())
+	i.ledger, i.committed = ledger, sequence
+	return nil
+}
+
+// keep writes the registrations to the ledger, when there is one. Called
+// with mu held.
+func (i *Issuer) keep(ctx context.Context) error {
+	if i.ledger == nil {
+		return nil
+	}
+	data, err := json.Marshal(i.registrations())
+	if err != nil {
+		return err
+	}
+	if err := i.ledger.Commit(ctx, i.committed+1, data); err != nil {
+		return fmt.Errorf("the registration was not kept, so it was not made: %w", err)
+	}
+	i.committed++
+	return nil
 }
 
 // admissionKeys are the registered keys still within their lease, by key id.

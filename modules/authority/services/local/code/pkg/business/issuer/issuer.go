@@ -19,6 +19,7 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/workcontext"
 	"google.golang.org/protobuf/proto"
@@ -86,6 +87,16 @@ type Issuer struct {
 	pins map[string]pin
 	// trustDomain is the host's: only a hop attested in it registers a key.
 	trustDomain string
+	// ring, when the host signs through a keyring, is what Keys publishes:
+	// the next, current and previous Work Context keys (NewWithKeyring).
+	ring *authority.Keyring
+	// requireBoundKey refuses a hop credential that binds no admission key
+	// (RequireBoundAdmissionKey).
+	requireBoundKey bool
+	// ledger, when set, keeps the registrations across a restart
+	// (KeepAdmissions); committed is the sequence it holds.
+	ledger    memstore.Journal
+	committed uint64
 }
 
 // New builds the issuer for a host whose core signs as issuer with keyID, its
@@ -108,6 +119,26 @@ func newIssuer(st *state.State, issuer, keyID, algorithm string, public []byte) 
 		admission: map[string]admission{}, nonces: map[string]time.Time{}, pins: map[string]pin{}, trustDomain: st.TrustDomain()}
 }
 
+// NewWithKeyring builds the issuer for a host that signs through ring: Keys
+// publishes every key the ring does (next, current, previous), and a
+// promotion moves the core's signing key. The state was built on
+// KeyringConfig for the same ring.
+func NewWithKeyring(st *state.State, issuer string, ring *authority.Keyring) *Issuer {
+	i := newIssuer(st, issuer, "", "", nil)
+	i.ring = ring
+	ring.OnPromote = st.Service().UseSigningKey
+	return i
+}
+
+// KeyringConfig is Config for a host that signs through ring: the core signs
+// with the ring's current key and verifies with every key it publishes.
+func KeyringConfig(issuer string, ring *authority.Keyring, now func() time.Time) authority.Config {
+	current := ring.Current()
+	cfg := Config(issuer, current.ID, current.Signer, now)
+	cfg.VerificationKeys = ring
+	return cfg
+}
+
 // Config is the core configuration for one signing key: what state.New
 // takes. The local authority is one process on a laptop, so its replay store
 // is in memory, chosen here by name rather than defaulted.
@@ -126,6 +157,15 @@ func Config(issuer, keyID string, key crypto.Signer, now func() time.Time) autho
 // Keys is what a verifier pins: the Work Context key, and apart from it the
 // admission keys the hop registered (RegisterAdmissionKey).
 func (i *Issuer) Keys() *authorityv1.KeysResponse {
+	if i.ring != nil {
+		// Every key of the rotation: the next one before it signs, and each
+		// previous one while what it signed may live.
+		out := &authorityv1.KeysResponse{Issuer: i.issuer, AdmissionKeys: i.admissionKeys()}
+		for _, key := range i.ring.Published() {
+			out.Keys = append(out.Keys, &authorityv1.PublicKey{KeyId: key.ID, Algorithm: key.Algorithm, PublicKey: key.Public, Purpose: "work-context"})
+		}
+		return out
+	}
 	return &authorityv1.KeysResponse{Issuer: i.issuer, Keys: []*authorityv1.PublicKey{{
 		KeyId: i.keyID, Algorithm: i.algorithm, PublicKey: slices.Clone(i.public), Purpose: "work-context",
 	}}, AdmissionKeys: i.admissionKeys()}
