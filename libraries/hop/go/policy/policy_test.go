@@ -275,3 +275,25 @@ func TestTheHopRefusesAsApartNothingTheModuleAdmitsOnAnOwner(t *testing.T) {
 		t.Fatalf("%d calls refused as apart and %d admitted on an owner: the comparison proved nothing", refused, admitted)
 	}
 }
+
+// A method that declares two policies is refused on every call, whatever the
+// call holds: the hop's decision names the method and that it says both, and
+// reads it as neither.
+func TestACallToAMethodThatDeclaresTwoPoliciesIsRefused(t *testing.T) {
+	both := requires("doc", "read")
+	both.AnyCheckedCaller = true
+	declared, err := policy.Contract(contract(t, map[string]*hopv1.Policy{"Both": both}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, held := range map[string][]*basev1.WorkScopeV1{
+		"a call holding what it requires": {scope("doc", "a", "read")},
+		"a call holding every action":     {scope("doc", "a", policy.AnyAction)},
+		"a call holding nothing":          nil,
+	} {
+		err := policy.Admit(declared, "/p.S/Both", held)
+		if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "/p.S/Both declares both requirements and any_checked_caller") {
+			t.Errorf("%s: answered %v, want PermissionDenied naming the method and both declarations", name, err)
+		}
+	}
+}

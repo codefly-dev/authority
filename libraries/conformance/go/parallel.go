@@ -49,11 +49,23 @@ func RunParallel(t *testing.T, factory Factory) {
 	if factory == nil {
 		t.Fatal("conformance: an isolated host factory is required")
 	}
-	run(t, &client{factory: factory}, Fixture{})
+	enter(t, SuiteHost)
+	run(t, &client{factory: factory, claim: declared}, Fixture{})
+	declared.unclaimed(t)
 }
 
 func (c *client) run(t *testing.T, f Fixture, name string, check func(*testing.T, *client, Fixture)) {
 	t.Helper()
+	// The case's profile decides whether it runs: outside every profile it
+	// fails by name, and in one the host does not claim it is left out.
+	admitted, err := c.claim.admit(name)
+	if err != nil {
+		t.Run(name, func(t *testing.T) { t.Fatal(err) })
+		return
+	}
+	if !admitted {
+		return
+	}
 	t.Run(name, func(t *testing.T) {
 		if c.factory != nil {
 			t.Parallel()
@@ -64,6 +76,7 @@ func (c *client) run(t *testing.T, f Fixture, name string, check func(*testing.T
 				t.Fatalf("conformance: %v", err)
 			}
 			fixture.Clock = clock
+			isolated.claim = c.claim
 			check(t, isolated, fixture)
 			return
 		}

@@ -28,6 +28,7 @@ import (
 // proves under the race detector.
 func RunAccessRevisions(t *testing.T, conn grpc.ClientConnInterface, descriptors []byte, f AccessCase) {
 	t.Helper()
+	enter(t, SuiteAccessRevisions)
 	if !f.MinRevision {
 		t.Fatal("RunAccessRevisions is for a host that serves revision minimums: AccessCase.MinRevision")
 	}

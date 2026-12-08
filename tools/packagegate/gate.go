@@ -6,8 +6,10 @@
 // the API contract catalog and the contract files must agree, and the contracts
 // must be what `codefly generate contracts` would write from the services'
 // sources today. Every method a host fronting the module receives declares
-// the policy the hop enforces, so a host that consumes the policies (one that
-// implements codefly.dev/composition) accepts the module.
+// the policy the hop enforces, exactly one, so a host that consumes the
+// policies (one that implements codefly.dev/composition) accepts the module:
+// a method that declares none, or two, fails here before the hop refuses it
+// at run time.
 package packagegate
 
 import (
@@ -60,14 +62,7 @@ func Check(dir string) error {
 	if err := errors.Join(stale...); err != nil {
 		return err
 	}
-	missing, err := undeclared(dir, manifest, catalog, identities)
-	if err != nil {
-		return err
-	}
-	if len(missing) > 0 {
-		return undeclaredError(missing)
-	}
-	return nil
+	return policies(dir, manifest, catalog, identities)
 }
 
 // fresh compares a contract with the sources `codefly generate contracts`
