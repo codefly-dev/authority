@@ -132,7 +132,9 @@ func (s *Service) ApplyVerifiedGroups(ctx context.Context, g GroupSync, organiza
 	var member domain.Person
 	if err := s.store.Read(ctx, func(tx Tx) error {
 		var err error
-		if member, err = tx.Member(organization, person); err != nil {
+		// The subject of the step, read as the store holds them: no session
+		// acts here, so no role view applies.
+		if member, err = memberRecord(tx, organization, person); err != nil {
 			return notFound(err)
 		}
 		for _, group := range slices.Sorted(mapKeys(feeds)) {
