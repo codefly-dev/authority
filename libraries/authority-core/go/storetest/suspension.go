@@ -14,8 +14,8 @@ import (
 // RunSuspensions proves the contract a store that keeps suspensions must meet
 // (authority.SuspensionTx), against the in-memory store here and each host's
 // own there: its transactions implement it; a suspension reads back as
-// written, by id and in its organization's history; the history is oldest
-// first, lists what was placed for every organization beside an
+// written, by id and in its organization's history; the history is in the
+// order of placement, lists what was placed for every organization beside an
 // organization's own and nothing of another's, and keeps a lifted suspension
 // as it was lifted; only what stands is standing; a missing one is
 // ErrNotFound; and a failed transaction leaves nothing behind. A store whose
@@ -72,13 +72,14 @@ func RunSuspensions(t *testing.T, open Open) {
 		}
 	}
 
-	// Ids that sort against their order of placement: the history is by time.
+	// Placed in this order, in one instant, with ids that sort against it:
+	// the history is in the order of placement, not of ids or of a clock.
 	person := domain.Suspension{ID: "c-" + uuid.NewString(), Kind: domain.SubjectPerson, Subject: "person-" + org, Organization: org,
 		Reason: "a reason", SuspendedBy: "an administrator", SuspendedAt: at}
 	agent := domain.Suspension{ID: "b-" + uuid.NewString(), Kind: domain.SubjectAgent, Subject: "agent-" + org, Generation: 7,
-		Reason: "every organization", SuspendedBy: "operator", ByHost: true, SuspendedAt: at.Add(time.Minute)}
+		Reason: "every organization", SuspendedBy: "operator", ByHost: true, SuspendedAt: at}
 	elsewhere := domain.Suspension{ID: "a-" + uuid.NewString(), Kind: domain.SubjectOrganization, Subject: other, Organization: other,
-		Reason: "another tenant", SuspendedBy: "operator", ByHost: true, SuspendedAt: at.Add(2 * time.Minute)}
+		Reason: "another tenant", SuspendedBy: "operator", ByHost: true, SuspendedAt: at}
 
 	t.Run("a missing suspension is ErrNotFound and an organization with none lists none", func(t *testing.T) {
 		read(t, func(tx authority.SuspensionTx) error {
@@ -114,9 +115,9 @@ func RunSuspensions(t *testing.T, open Open) {
 		})
 	})
 
-	t.Run("a suspension reads back as written, in its organization's history, oldest first", func(t *testing.T) {
+	t.Run("a suspension reads back as written, in its organization's history, in the order placed", func(t *testing.T) {
 		write(t, func(tx authority.SuspensionTx) error {
-			for _, su := range []domain.Suspension{elsewhere, agent, person} {
+			for _, su := range []domain.Suspension{person, agent, elsewhere} {
 				if err := tx.PutSuspension(su); err != nil {
 					return err
 				}

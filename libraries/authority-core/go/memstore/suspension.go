@@ -1,7 +1,6 @@
 package memstore
 
 import (
-	"cmp"
 	"slices"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
@@ -30,24 +29,24 @@ func (t tx) StandingSuspensions(organization string) ([]domain.Suspension, error
 	}), nil
 }
 
-// suspensions lists those keep admits, oldest first and by id within one instant.
+// suspensions lists those keep admits, in the order they were placed.
 func (t tx) suspensions(keep func(domain.Suspension) bool) []domain.Suspension {
 	var out []domain.Suspension
-	for _, su := range t.s.suspensions {
-		if keep(su) {
+	for _, id := range t.s.suspensionOrder {
+		if su := t.s.suspensions[id]; keep(su) {
 			out = append(out, su)
 		}
 	}
-	slices.SortFunc(out, func(a, b domain.Suspension) int {
-		return cmp.Or(a.SuspendedAt.Compare(b.SuspendedAt), cmp.Compare(a.ID, b.ID))
-	})
 	return out
 }
 
-// PutSuspension keeps su by id. There is no delete: a suspension is lifted,
-// never removed.
+// PutSuspension keeps su by id, at the place it was first put. There is no
+// delete: a suspension is lifted, never removed.
 func (t tx) PutSuspension(su domain.Suspension) error {
 	t.mustWrite()
+	if _, kept := t.s.suspensions[su.ID]; !kept {
+		t.s.suspensionOrder = append(slices.Clone(t.s.suspensionOrder), su.ID)
+	}
 	t.s.suspensions[su.ID] = su
 	return nil
 }

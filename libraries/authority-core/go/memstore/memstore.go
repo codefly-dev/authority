@@ -38,6 +38,8 @@ type Store struct {
 	approved      map[string]domain.Module // name\x00generation\x00offer digest
 	views         map[string]domain.RoleView
 	suspensions   map[string]domain.Suspension
+	// suspensionOrder is the suspensions' ids in the order they were placed.
+	suspensionOrder []string
 	// access are the access grants by natural key, and accessRevisions each
 	// organization's count of the changes made to them (access.go).
 	access          map[domain.AccessKey]domain.AccessGrant
@@ -107,6 +109,7 @@ type state struct {
 	approved        map[string]domain.Module
 	views           map[string]domain.RoleView
 	suspensions     map[string]domain.Suspension
+	suspensionOrder []string
 	access          map[domain.AccessKey]domain.AccessGrant
 	accessRevisions map[string]uint64
 }
@@ -119,7 +122,7 @@ func (s *Store) snapshot() state {
 	return state{modules: maps.Clone(s.modules), installations: maps.Clone(s.installations), grants: grants,
 		revisions: maps.Clone(s.revisions), personEpochs: maps.Clone(s.personEpochs), grantEpochs: maps.Clone(s.grantEpochs),
 		ownerAware: maps.Clone(s.ownerAware), delegations: maps.Clone(s.delegations), tombstones: maps.Clone(s.tombstones), clients: maps.Clone(s.clients),
-		approved: maps.Clone(s.approved), views: maps.Clone(s.views), suspensions: maps.Clone(s.suspensions),
+		approved: maps.Clone(s.approved), views: maps.Clone(s.views), suspensions: maps.Clone(s.suspensions), suspensionOrder: s.suspensionOrder,
 		access: maps.Clone(s.access), accessRevisions: maps.Clone(s.accessRevisions)}
 }
 
@@ -130,7 +133,7 @@ func (s *Store) restore(b state) {
 	s.clients = b.clients
 	s.approved = b.approved
 	s.views = b.views
-	s.suspensions = b.suspensions
+	s.suspensions, s.suspensionOrder = b.suspensions, b.suspensionOrder
 	s.access, s.accessRevisions = b.access, b.accessRevisions
 }
 

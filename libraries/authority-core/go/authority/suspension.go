@@ -27,8 +27,10 @@ type SuspensionTx interface {
 	// Suspension answers one by id, ErrNotFound when there is none.
 	Suspension(id string) (domain.Suspension, error)
 	// Suspensions lists every suspension kept that holds at organization,
-	// lifted ones included, oldest first: its own and those placed for every
-	// organization. An empty organization lists every one the store keeps.
+	// lifted ones included, in the order they were placed (a suspension keeps
+	// its place when it is lifted; two placed in one instant are still in
+	// order): its own and those placed for every organization. An empty
+	// organization lists every one the store keeps.
 	Suspensions(organization string) ([]domain.Suspension, error)
 	// StandingSuspensions is Suspensions without the lifted ones: what every
 	// issuance and every check reads. An empty organization answers only
@@ -46,7 +48,8 @@ const MaxSuspensionReason = 1024
 type SuspendRequest struct {
 	Kind domain.SubjectKind
 	// Subject is a person's id, an organization's id, an agent's name (the
-	// composed module or solution it is) or an installation's id.
+	// composed module or solution it is; its principal names it too, and the
+	// record keeps the name) or an installation's id.
 	Subject string
 	// Organization is where it holds. An administrator's is their own, and
 	// empty means it. A host's operator names one, or none for every
@@ -175,7 +178,15 @@ func (s *Service) resume(ctx context.Context, caller *Person, by string, r Suspe
 				return domain.Refuse("an organization's suspension is lifted by its host's operator, not by one of its administrators")
 			}
 			named.Organization = r.Subject
-		case domain.SubjectPerson, domain.SubjectAgent:
+		case domain.SubjectPerson:
+		case domain.SubjectAgent:
+			// Recorded by name: named by principal, it is the same agent. One
+			// withdrawn since is resumed by the name it was suspended under.
+			if m, err := agentNamed(tx, r.Subject); err == nil {
+				named.Subject = m.Name
+			} else if !errors.Is(err, domain.ErrNotFound) {
+				return err
+			}
 		case domain.SubjectInstallation:
 			if caller == nil && named.Organization == "" {
 				inst, err := tx.Installation(r.Subject)
@@ -200,7 +211,7 @@ func (s *Service) resume(ctx context.Context, caller *Person, by string, r Suspe
 			}); caller != nil && byHost >= 0 {
 				return domain.Refuse("%s was suspended by the host (suspension %s): the host lifts it", standing[byHost], standing[byHost].ID)
 			}
-			return domain.Missing("%s is not suspended: nothing was resumed", named)
+			return domain.Missing("no suspension of %s stands, so nothing was resumed", named)
 		}
 		out = standing[at]
 		if caller != nil && out.ByHost {
@@ -369,7 +380,7 @@ func suspensionSubject(tx Tx, caller *Person, r SuspendRequest) (domain.Suspensi
 		}
 		out.Organization = inst.Organization
 	case domain.SubjectAgent:
-		m, err := tx.ModuleNamed(r.Subject)
+		m, err := agentNamed(tx, r.Subject)
 		if err == nil && r.Organization != "" {
 			_, err = installationOf(tx, r.Organization, m.Name)
 		}
@@ -379,10 +390,22 @@ func suspensionSubject(tx Tx, caller *Person, r SuspendRequest) (domain.Suspensi
 		if err != nil {
 			return out, err
 		}
+		out.Subject = m.Name
 	default:
 		return out, domain.Malformed("a suspension names a person, an organization, an agent or an installation, not %q", r.Kind)
 	}
 	return out, nil
+}
+
+// agentNamed is the composed module or solution an agent's subject names: by
+// its name, as a suspension records it, or by its principal, as a capability
+// and an installation name it.
+func agentNamed(tx Tx, subject string) (domain.Module, error) {
+	m, err := tx.ModuleNamed(subject)
+	if errors.Is(err, domain.ErrNotFound) {
+		return tx.Module(subject)
+	}
+	return m, err
 }
 
 // concernsOrganization is whether a suspension placed for every organization
