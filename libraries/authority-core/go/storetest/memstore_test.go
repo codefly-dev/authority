@@ -20,11 +20,16 @@ func TestTheMemoryStoreMeetsTheStoreContract(t *testing.T) {
 // again on the journal the contract's run left behind.
 func TestTheJournaledStoreMeetsTheStoreContract(t *testing.T) {
 	journal := &memstore.MemoryJournal{}
+	var last *memstore.Store
 	open := func(t *testing.T) *memstore.Store {
+		if last != nil {
+			last.Close() // the process before it ended
+		}
 		s, err := memstore.Open(context.Background(), journal)
 		if err != nil {
 			t.Fatal(err)
 		}
+		last = s
 		return s
 	}
 	storetest.Run(t, seeded(open))

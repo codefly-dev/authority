@@ -86,6 +86,11 @@ type Keyring struct {
 	current  ringKey
 	next     *ringKey
 	previous []ringKey
+	// retired are the ids of every key this ring stopped publishing
+	// (retired, withdrawn or dropped). None is ever published again: a key
+	// id names one key for ever, and a verifier that saw the id withdrawn
+	// must never be handed another key under it.
+	retired map[string]bool
 }
 
 type ringKey struct {
@@ -99,7 +104,7 @@ var _ VerificationKeySource = (*Keyring)(nil)
 
 // NewKeyring is a ring whose current key is key.
 func NewKeyring(key SigningKey) (*Keyring, error) {
-	k := &Keyring{}
+	k := &Keyring{retired: map[string]bool{}}
 	entry, err := k.entry(key)
 	if err != nil {
 		return nil, err
@@ -144,7 +149,7 @@ func (k *Keyring) PublishNext(key SigningKey) error {
 		return fmt.Errorf("authority: key %s is already published as next; promote or drop it before publishing %s", k.next.key.ID, key.ID)
 	}
 	if k.holds(key.ID) {
-		return fmt.Errorf("authority: key id %s is already in the ring; a key id names one key", key.ID)
+		return fmt.Errorf("authority: key id %s is in the ring or was retired from it; a key id names one key for ever", key.ID)
 	}
 	entry, err := k.entry(key)
 	if err != nil {
@@ -155,10 +160,13 @@ func (k *Keyring) PublishNext(key SigningKey) error {
 }
 
 // DropNext withdraws a next key that never signed: a rotation abandoned
-// before Promote.
+// before Promote. Its id is not published again.
 func (k *Keyring) DropNext() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.next != nil {
+		k.retired[k.next.key.ID] = true
+	}
 	k.next = nil
 }
 
@@ -203,6 +211,7 @@ func (k *Keyring) Retire() []string {
 			return false
 		}
 		retired = append(retired, p.key.ID)
+		k.retired[p.key.ID] = true
 		return true
 	})
 	return retired
@@ -219,6 +228,7 @@ func (k *Keyring) Withdraw(keyID string) error {
 	for n, p := range k.previous {
 		if p.key.ID == keyID {
 			k.previous = slices.Delete(k.previous, n, n+1)
+			k.retired[keyID] = true
 			return nil
 		}
 	}
@@ -262,10 +272,154 @@ func (k *Keyring) VerificationKeys(context.Context) (workcontext.VerificationKey
 	return keys, nil
 }
 
-// holds reports whether id names a key of the ring. Called with mu held.
+// holds reports whether id names a key of the ring, or named one it stopped
+// publishing. Called with mu held.
 func (k *Keyring) holds(id string) bool {
-	if k.current.key.ID == id || (k.next != nil && k.next.key.ID == id) {
+	if k.retired[id] || k.current.key.ID == id || (k.next != nil && k.next.key.ID == id) {
 		return true
 	}
 	return slices.ContainsFunc(k.previous, func(p ringKey) bool { return p.key.ID == id })
+}
+
+// KeyringRecord is what a ring remembers of its keys beyond the keys
+// themselves: where each published key stands and since when, and every id
+// it stopped publishing. It holds no key material. A host keeps it durably
+// and rebuilds its ring from it at each start (RestoreKeyring), so that the
+// rules a ring holds within one process also hold across a restart: a key is
+// published before it signs, and a retired id is never published again.
+type KeyringRecord struct {
+	Keys    map[string]KeyRecord `json:"keys"`
+	Retired []string             `json:"retired"`
+}
+
+// KeyRecord is one published key's state and when it entered it.
+type KeyRecord struct {
+	State KeyState  `json:"state"`
+	Since time.Time `json:"since"`
+}
+
+// Record is the ring's record now.
+func (k *Keyring) Record() KeyringRecord {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	out := KeyringRecord{Keys: map[string]KeyRecord{k.current.key.ID: {KeyCurrent, k.current.since}}}
+	if k.next != nil {
+		out.Keys[k.next.key.ID] = KeyRecord{KeyNext, k.next.since}
+	}
+	for _, p := range k.previous {
+		out.Keys[p.key.ID] = KeyRecord{KeyPrevious, p.since}
+	}
+	for id := range k.retired {
+		out.Retired = append(out.Retired, id)
+	}
+	slices.Sort(out.Retired)
+	return out
+}
+
+// KeyVersions is the key versions a host's key service lists at a start:
+// the one that signs, the one published to sign next if a rotation is under
+// way, and the ones kept published for what they signed.
+type KeyVersions struct {
+	Current  SigningKey
+	Next     *SigningKey
+	Previous []SigningKey
+}
+
+// RestoreKeyring rebuilds a host's ring at a start from the versions its
+// key service lists now and the record the previous process left. One step
+// of a rotation is a change of the listed versions between two starts, and
+// the record is what holds it to the rules:
+//
+//   - with an empty record (the host's first start) the current key is taken
+//     as it is, and nothing may be listed as previous;
+//   - a current key the record holds as next is a promotion: refused until
+//     the key has been published for prepublication, and the key it replaces
+//     is previous from now if it is still listed, retired if it is not;
+//   - a current key the record does not hold was never published, and is
+//     refused: nothing signs with a key a verifier could not have read;
+//   - a next key is published from now, or keeps the time it was first
+//     published at;
+//   - a previous key must be one the record holds as current or previous;
+//   - a key the record holds and the service no longer lists is retired, and
+//     no retired id is listed again, in any state.
+//
+// The ring it answers has clock, prepublication and retention set; the
+// caller keeps Record() durably once it has it, before serving.
+func RestoreKeyring(record KeyringRecord, listed KeyVersions, clock func() time.Time, prepublication, retention time.Duration) (*Keyring, error) {
+	k := &Keyring{Prepublication: prepublication, Retention: retention, Clock: clock, retired: map[string]bool{}}
+	for _, id := range record.Retired {
+		k.retired[id] = true
+	}
+	now := k.now()
+	seen := map[string]bool{}
+	admit := func(key SigningKey, as KeyState) (ringKey, error) {
+		entry, err := k.entry(key)
+		if err != nil {
+			return ringKey{}, err
+		}
+		if k.retired[key.ID] {
+			return ringKey{}, fmt.Errorf("authority: key %s is listed as %s and was retired from this ring; a key id names one key for ever", key.ID, as)
+		}
+		if seen[key.ID] {
+			return ringKey{}, fmt.Errorf("authority: key %s is listed twice", key.ID)
+		}
+		seen[key.ID] = true
+		return entry, nil
+	}
+	current, err := admit(listed.Current, KeyCurrent)
+	if err != nil {
+		return nil, err
+	}
+	first := len(record.Keys) == 0 && len(record.Retired) == 0
+	switch was, known := record.Keys[current.key.ID]; {
+	case first:
+	case !known:
+		return nil, fmt.Errorf("authority: key %s is listed as current and was never published as next: a key is published before it signs", current.key.ID)
+	case was.State == KeyCurrent:
+		current.since = was.Since
+	case was.State == KeyNext:
+		if ready := was.Since.Add(prepublication); now.Before(ready) {
+			return nil, fmt.Errorf("authority: key %s has been published since %s and signs nothing before %s, so every verifier reads it first",
+				current.key.ID, was.Since.UTC().Format(time.RFC3339), ready.UTC().Format(time.RFC3339))
+		}
+	default:
+		return nil, fmt.Errorf("authority: key %s is listed as current and this ring holds it as %s: a key that stopped signing does not sign again", current.key.ID, was.State)
+	}
+	k.current = current
+	if listed.Next != nil {
+		next, err := admit(*listed.Next, KeyNext)
+		if err != nil {
+			return nil, err
+		}
+		switch was, known := record.Keys[next.key.ID]; {
+		case !known:
+		case was.State == KeyNext:
+			next.since = was.Since
+		default:
+			return nil, fmt.Errorf("authority: key %s is listed as next and this ring holds it as %s", next.key.ID, was.State)
+		}
+		k.next = &next
+	}
+	for _, key := range listed.Previous {
+		previous, err := admit(key, KeyPrevious)
+		if err != nil {
+			return nil, err
+		}
+		switch was, known := record.Keys[previous.key.ID]; {
+		case !known:
+			return nil, fmt.Errorf("authority: key %s is listed as previous and never signed for this ring", previous.key.ID)
+		case was.State == KeyPrevious:
+			previous.since = was.Since
+		case was.State == KeyNext:
+			return nil, fmt.Errorf("authority: key %s is listed as previous and was only ever published as next", previous.key.ID)
+		}
+		k.previous = append(k.previous, previous)
+	}
+	slices.SortFunc(k.previous, func(a, b ringKey) int { return a.since.Compare(b.since) })
+	for id := range record.Keys {
+		if !seen[id] {
+			k.retired[id] = true
+		}
+	}
+	return k, nil
 }

@@ -5,35 +5,79 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 )
 
-// provider is an identity provider's verified groups, and directory the
-// harness's store written as a host's directory is.
+// provider is an identity provider's verified groups: each change of a
+// person's groups is a new version of them.
 type provider struct {
-	groups map[string][]string // person → groups
-	down   error
+	mu       sync.Mutex
+	groups   map[string][]string // person → groups
+	versions map[string]uint64
+	down     error
 }
 
-func (p *provider) VerifiedGroups(_ context.Context, _, person string) ([]string, error) {
-	return slices.Clone(p.groups[person]), p.down
+func (p *provider) set(person string, groups ...string) authority.VerifiedGroups {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.groups[person] = groups
+	p.versions[person]++
+	return authority.VerifiedGroups{Groups: slices.Clone(groups), Version: p.versions[person]}
 }
 
+func (p *provider) VerifiedGroups(_ context.Context, _, person string) (authority.VerifiedGroups, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// A person the provider never changed is at its first version.
+	return authority.VerifiedGroups{Groups: slices.Clone(p.groups[person]), Version: max(1, p.versions[person])}, p.down
+}
+
+// answer is a source that gives one fixed answer: an assertion as it was
+// verified, however late it is applied.
+type answer authority.VerifiedGroups
+
+func (a answer) VerifiedGroups(context.Context, string, string) (authority.VerifiedGroups, error) {
+	return authority.VerifiedGroups(a), nil
+}
+
+// directory is a host's directory kept in the authority's store: it writes
+// the member in the transaction it is handed, and its own record of the
+// version applied is undone with that transaction.
 type directory struct {
-	h    *harness
-	fail error
-	sets int
+	mu       sync.Mutex
+	versions map[string]uint64
+	fail     error
+	sets     int
 }
 
-func (d *directory) SetTeams(_ context.Context, organization, person string, teams []string) error {
+func (d *directory) Version(_ context.Context, _ authority.Tx, _, person string) (uint64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.versions[person], nil
+}
+
+func (d *directory) SetTeams(_ context.Context, tx authority.Tx, organization, person string, teams []string, version uint64) error {
 	if d.fail != nil {
 		return d.fail
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	before := d.versions[person]
+	w := tx.(memstore.MemberWriter)
+	w.OnRollback(func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.versions[person] = before
+		d.sets--
+	})
+	d.versions[person] = version
 	d.sets++
-	d.h.store.PutPerson(domain.Person{ID: person, Organization: organization, Teams: teams})
+	w.PutMember(domain.Person{ID: person, Organization: organization, Teams: teams})
 	return nil
 }
 
@@ -43,14 +87,24 @@ func fed(t *testing.T) (*harness, *provider, *directory, authority.GroupSync) {
 	t.Helper()
 	h := newHarness(t)
 	h.grantTeam("a", "user", "team")
-	p := &provider{groups: map[string][]string{"tam": {"idp-readers", "idp-unmapped"}, "tal": {"idp-readers"}}}
-	d := &directory{h: h}
+	p := &provider{groups: map[string][]string{"tam": {"idp-readers", "idp-unmapped"}, "tal": {"idp-readers"}}, versions: map[string]uint64{"tam": 1, "tal": 1}}
+	d := &directory{versions: map[string]uint64{}}
 	return h, p, d, authority.GroupSync{Source: p, Directory: d, Teams: func(org string) authority.GroupTeams {
 		if org != acme {
 			return nil
 		}
 		return authority.GroupTeams{"idp-readers": "team"}
 	}}
+}
+
+func (h *harness) teamsOf(person string) string {
+	var teams []string
+	_ = h.store.Read(h.ctx, func(tx authority.Tx) error {
+		p, err := tx.Member(acme, person)
+		teams = p.Teams
+		return err
+	})
+	return strings.Join(slices.Sorted(slices.Values(teams)), ",")
 }
 
 func TestTeamsFromGroupsHoldsExactlyWhatAVerifiedGroupFeeds(t *testing.T) {
@@ -92,20 +146,25 @@ func TestAPersonRemovedFromAGroupLosesTheTeamsRolesOnTheNextCheck(t *testing.T) 
 	}
 	h.svc = svc
 
-	// Converged already: nothing is written and nothing ends.
+	// Converged already: the version is recorded and nothing ends.
 	held := h.must(h.through("tam", "a", "store"))
 	change, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam")
-	if err != nil || change.Changed() || d.sets != 0 {
-		t.Fatalf("a member whose teams match their groups: %+v %v (%d writes)", change, err, d.sets)
+	if err != nil || change.Changed() {
+		t.Fatalf("a member whose teams match their groups: %+v %v", change, err)
 	}
 	if err := h.check(held); err != nil {
 		t.Fatalf("an unchanged membership ended a capability: %v", err)
 	}
+	// Applied again at the same version: nothing at all is written.
+	sets := d.sets
+	if _, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam"); err != nil || d.sets != sets {
+		t.Fatalf("the same answer applied twice wrote the directory again: %v (%d writes)", err, d.sets-sets)
+	}
 
 	// The provider drops tam from the group.
-	p.groups["tam"] = []string{"idp-unmapped"}
+	p.set("tam", "idp-unmapped")
 	change, err = h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam")
-	if err != nil || !change.Recorded || strings.Join(change.Left, ",") != "team" || len(change.Joined) != 0 {
+	if err != nil || change.Version != 2 || strings.Join(change.Left, ",") != "team" || len(change.Joined) != 0 {
 		t.Fatalf("removed from the group: %+v %v", change, err)
 	}
 	if err := h.check(held); err == nil {
@@ -124,7 +183,7 @@ func TestAPersonRemovedFromAGroupLosesTheTeamsRolesOnTheNextCheck(t *testing.T) 
 
 	// Put back by the provider, they are issued through the team again, and
 	// nothing issued before is revived.
-	p.groups["tam"] = []string{"idp-readers"}
+	p.set("tam", "idp-readers")
 	if change, err = h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam"); err != nil || strings.Join(change.Joined, ",") != "team" {
 		t.Fatalf("put back in the group: %+v %v", change, err)
 	}
@@ -136,9 +195,9 @@ func TestAPersonRemovedFromAGroupLosesTheTeamsRolesOnTheNextCheck(t *testing.T) 
 	}
 }
 
-// What the port never does: change anything on an unknown answer, touch a
-// team no group feeds, feed a team the directory does not hold, or act for a
-// person who is no member.
+// What the port never does: change anything on an unknown or unversioned
+// answer, touch a team no group feeds, feed a team the directory does not
+// hold, or act for a person who is no member.
 func TestApplyingVerifiedGroupsFailsClosedAndLeavesTheDirectorysOwnTeamsAlone(t *testing.T) {
 	t.Parallel()
 	h, p, d, sync := fed(t)
@@ -148,17 +207,22 @@ func TestApplyingVerifiedGroupsFailsClosedAndLeavesTheDirectorysOwnTeamsAlone(t 
 	if _, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam"); err == nil || !strings.Contains(err.Error(), "stay as they are") {
 		t.Fatalf("an unknown answer: %v", err)
 	}
-	if d.sets != 0 || h.check(held) != nil {
-		t.Fatal("an unknown answer changed a membership or ended a capability")
-	}
 	p.down = nil
+	unversioned := sync
+	unversioned.Source = answer{}
+	if _, err := h.svc.ApplyVerifiedGroups(h.ctx, unversioned, acme, "tam"); err == nil || !strings.Contains(err.Error(), "carry no version") {
+		t.Fatalf("an answer with no version: %v", err)
+	}
+	if d.sets != 0 || h.check(held) != nil || h.teamsOf("tam") != "team" {
+		t.Fatal("an unknown or unversioned answer changed a membership or ended a capability")
+	}
 
 	// A directory team no group feeds survives every pass.
 	h.store.PutTeam(acme, "book-club")
 	h.store.PutPerson(domain.Person{ID: "tam", Organization: acme, Teams: []string{"book-club", "team"}})
-	p.groups["tam"] = nil
+	p.set("tam")
 	change, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam")
-	if err != nil || strings.Join(change.Teams, ",") != "book-club" {
+	if err != nil || strings.Join(change.Teams, ",") != "book-club" || h.teamsOf("tam") != "book-club" {
 		t.Fatalf("leaving the group: %+v %v", change, err)
 	}
 
@@ -170,51 +234,113 @@ func TestApplyingVerifiedGroupsFailsClosedAndLeavesTheDirectorysOwnTeamsAlone(t 
 
 	_, err = h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "zoe")
 	code(t, err, domain.NotFound)
+}
 
-	// A directory that refuses the write leaves everything as it was.
-	d.fail = errors.New("directory unavailable")
-	p.groups["tal"] = nil
-	before := h.must(h.through("tal", "a", "store"))
-	if change, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tal"); err == nil || change.Recorded {
-		t.Fatalf("a directory that refused: %+v %v", change, err)
-	}
-	if err := h.check(before); err != nil {
-		t.Fatalf("a refused directory write ended a capability: %v", err)
+// The membership and the revocation are one transaction. Whatever fails in
+// it (the directory, the journal, the commit), the person is in the teams
+// they were in and holds what they held, and the next pass still sees the
+// difference and does both: there is no state in which the membership moved
+// and a capability issued under the old one is still admitted, which is what
+// a write to the directory followed by a separate epoch bump left behind
+// when the process died between the two.
+func TestAGroupChangeMovesTheMembershipAndEndsTheCapabilitiesTogetherOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	for name, breakIt := range map[string]func(d *directory, journal *error){
+		"the directory refuses the write": func(d *directory, _ *error) { d.fail = errors.New("directory unavailable") },
+		"the journal refuses the event":   func(_ *directory, journal *error) { *journal = errors.New("journal unavailable") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, p, d, sync := fed(t)
+			var journalFails error
+			cfg := h.cfg
+			cfg.Journal = func(_ context.Context, _ authority.Tx, e domain.Event) error {
+				if e.Kind == authority.GroupTeamsApplied {
+					return journalFails
+				}
+				return nil
+			}
+			svc, err := authority.New(h.store, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.svc = svc
+			held := h.must(h.through("tam", "a", "store"))
+			p.set("tam")
+
+			breakIt(d, &journalFails)
+			if _, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam"); err == nil {
+				t.Fatal("the change was reported made")
+			}
+			if got := h.teamsOf("tam"); got != "team" {
+				t.Fatalf("the transaction failed and the member is in %q: the membership moved without the revocation", got)
+			}
+			if err := h.check(held); err != nil {
+				t.Fatalf("nothing changed, yet the capability is refused: %v", err)
+			}
+			if v, _ := d.Version(h.ctx, nil, acme, "tam"); v != 0 {
+				t.Fatalf("the directory records version %d of a change that did not happen", v)
+			}
+
+			d.fail, journalFails = nil, nil
+			change, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam")
+			if err != nil || strings.Join(change.Left, ",") != "team" {
+				t.Fatalf("the next pass: %+v %v", change, err)
+			}
+			if h.teamsOf("tam") != "" || h.check(held) == nil {
+				t.Fatal("the next pass did not do both: the member left the team and the capability is still admitted, or the reverse")
+			}
+		})
 	}
 }
 
-// The membership and the revocation move together: when the authority
-// cannot be told, the directory is put back, so the next pass does both.
-func TestAMembershipTheAuthorityCouldNotBeToldOfIsPutBack(t *testing.T) {
+// An answer of the provider that arrives late does not undo a newer one: it
+// is refused by its version, so a team a newer answer took is not given
+// back. Applied in either order, and raced, the newest answer is what stands.
+func TestAnOlderAnswerOfTheProviderNeverUndoesANewerOne(t *testing.T) {
 	t.Parallel()
-	h, p, d, sync := fed(t)
-	fail := errors.New("journal unavailable")
-	cfg := h.cfg
-	cfg.Journal = func(_ context.Context, _ authority.Tx, e domain.Event) error {
-		if e.Kind == authority.GroupTeamsApplied {
-			return fail
-		}
-		return nil
+	h, _, _, wiring := fed(t)
+	in := answer(authority.VerifiedGroups{Groups: []string{"idp-readers"}, Version: 2})
+	out := answer(authority.VerifiedGroups{Version: 3})
+	apply := func(a answer) error {
+		g := wiring
+		g.Source = a
+		_, err := h.svc.ApplyVerifiedGroups(h.ctx, g, acme, "tam")
+		return err
 	}
-	svc, err := authority.New(h.store, cfg)
-	if err != nil {
+	if err := apply(out); err != nil {
 		t.Fatal(err)
 	}
-	h.svc = svc
-	held := h.must(h.through("tam", "a", "store"))
-	p.groups["tam"] = nil
-	change, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam")
-	if !errors.Is(err, fail) || change.Recorded || d.sets != 2 {
-		t.Fatalf("an unjournaled change: %+v %v (%d directory writes)", change, err, d.sets)
+	held := h.teamsOf("tam")
+	err := apply(in)
+	if !errors.Is(err, authority.ErrStaleGroups) {
+		t.Fatalf("an older answer applied after a newer one: %v", err)
 	}
-	if err := h.check(held); err != nil {
-		t.Fatalf("nothing changed, yet the capability is refused: %v", err)
+	code(t, err, domain.Precondition)
+	if got := h.teamsOf("tam"); got != held || got != "" {
+		t.Fatalf("an older answer put the member back in %q", got)
 	}
-	fail = nil
-	if change, err = h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam"); err != nil || strings.Join(change.Left, ",") != "team" {
-		t.Fatalf("the next pass: %+v %v", change, err)
+	if _, err := h.root("tam", "a"); err == nil {
+		t.Fatal("the role the newer answer took is issued again")
 	}
-	if err := h.check(held); err == nil {
-		t.Fatal("the capability outlived the team")
+
+	// Raced, many times, from the team held again: whichever pass the store
+	// runs first, the newest answer stands.
+	for round := range 50 {
+		base := uint64(10 + 10*round)
+		joined := answer(authority.VerifiedGroups{Groups: []string{"idp-readers"}, Version: base})
+		older := answer(authority.VerifiedGroups{Groups: []string{"idp-readers"}, Version: base + 1})
+		newest := answer(authority.VerifiedGroups{Version: base + 2})
+		if err := apply(joined); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for _, a := range []answer{older, newest} {
+			wg.Go(func() { _ = apply(a) })
+		}
+		wg.Wait()
+		if got := h.teamsOf("tam"); got != "" {
+			t.Fatalf("round %d: after a race between an older and the newest answer the member is in %q", round, got)
+		}
 	}
 }

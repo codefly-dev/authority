@@ -17,7 +17,18 @@ import (
 // provisioning event the host authenticated): never a claim a caller sends.
 // An error means the host does not know; nothing is changed on one.
 type GroupSource interface {
-	VerifiedGroups(ctx context.Context, organization, person string) ([]string, error)
+	VerifiedGroups(ctx context.Context, organization, person string) (VerifiedGroups, error)
+}
+
+// VerifiedGroups is one answer of the provider about one person.
+type VerifiedGroups struct {
+	Groups []string
+	// Version orders the provider's answers about this person: a later
+	// answer carries a greater one (the provisioning resource's version, or
+	// the assertion's issue time). It is what keeps an answer that arrives
+	// late from undoing a newer one: an answer older than the one last
+	// applied is refused. Zero is never a valid version.
+	Version uint64
 }
 
 // GroupTeams says which team of an organization each of its identity-provider
@@ -29,9 +40,23 @@ type GroupTeams map[string]string
 // MemberDirectory is the host's own team directory, where membership is
 // written. Identity is the host's (Tx reads it and writes none of it), so
 // the authority decides what a person's teams become and the host records
-// it. SetTeams replaces the person's teams in the organization.
+// it.
+//
+// Both calls are made inside the authority's transaction, the one that ends
+// what the person was issued. A directory that lives in the host's store
+// (every host here) reads and writes through tx, so the membership and the
+// revocation commit together or not at all, and transactions for one person
+// are serialised by the store. A directory that cannot take part in tx is
+// not supported by this port: written beside the transaction, a crash
+// between the two would leave a membership changed and a capability alive,
+// and the next pass would see nothing left to do.
 type MemberDirectory interface {
-	SetTeams(ctx context.Context, organization, person string, teams []string) error
+	// Version answers the version of the verified groups last applied to
+	// the person in the organization; zero when none ever was.
+	Version(ctx context.Context, tx Tx, organization, person string) (uint64, error)
+	// SetTeams replaces the person's teams in the organization and records
+	// version as the one applied.
+	SetTeams(ctx context.Context, tx Tx, organization, person string, teams []string, version uint64) error
 }
 
 // GroupSync is a host's wiring of teams fed by identity-provider groups.
@@ -53,13 +78,13 @@ type GroupChange struct {
 	Teams []string
 	// Joined and Left are the group-fed teams entered and left.
 	Joined, Left []string
-	// Recorded says the host's directory holds Teams. It is false beside an
-	// error, except in one case the error names: the directory took the
-	// change, the person's epoch then could not be moved, and the directory
-	// could not be put back. The host then calls PersonChanged until it
-	// succeeds, since what the person was issued before still stands.
-	Recorded bool
+	// Version is the provider's version this change applied.
+	Version uint64
 }
+
+// ErrStaleGroups names an answer of the provider older than the one already
+// applied to the person: it changes nothing.
+var ErrStaleGroups = errors.New("the verified groups are older than the ones already applied")
 
 // Changed reports whether any team was entered or left.
 func (c GroupChange) Changed() bool { return len(c.Joined)+len(c.Left) > 0 }
@@ -107,19 +132,23 @@ func TeamsFromGroups(current []string, feeds GroupTeams, verified []string) Grou
 // learns them: at sign-in and at each session refresh, and on every
 // provisioning event that names the person.
 //
-// It asks the source, decides (TeamsFromGroups), has the host's directory
-// record the result and then moves the person's epoch, journaled in the same
-// transaction: every capability they were issued before is refused at the
-// next check, and what they are issued from then on is decided on the new
-// membership. So a person removed from a group loses that team's roles on
-// the next check after the host learned of it, and holds nothing of the team
-// again until the provider puts them back.
+// It asks the source, then, in one transaction of the authority's store:
+// refuses an answer older than the one last applied (ErrStaleGroups), reads
+// the person's teams as they stand, decides (TeamsFromGroups), has the
+// host's directory record the result and the version, moves the person's
+// epoch and journals the change. All of it commits or none does, so a
+// membership never moves without ending what the person was issued, whatever
+// fails and wherever the process dies; and since the store serialises
+// transactions, two passes for one person apply in the order of their
+// versions or the older one is refused.
 //
-// A person whose teams already match is left alone: nothing is written and
-// no capability ends. A source that cannot answer changes nothing and
-// answers its error; a group feeding a team the directory does not hold is
-// refused by name; a person who is no member of the organization is
-// NotFound.
+// So a person removed from a group loses that team's roles on the next check
+// after the host learned of it, and holds nothing of the team again until
+// the provider puts them back. A person whose teams already match is left
+// alone: the version is recorded and no capability ends. A source that
+// cannot answer changes nothing and answers its error; a group feeding a
+// team the directory does not hold is refused by name; a person who is no
+// member of the organization is NotFound.
 func (s *Service) ApplyVerifiedGroups(ctx context.Context, g GroupSync, organization, person string) (GroupChange, error) {
 	if g.Source == nil || g.Teams == nil || g.Directory == nil {
 		return GroupChange{}, errors.New("authority: teams are fed from groups through a source, a group map and the host's directory")
@@ -128,13 +157,17 @@ func (s *Service) ApplyVerifiedGroups(ctx context.Context, g GroupSync, organiza
 	if err != nil {
 		return GroupChange{}, fmt.Errorf("authority: the identity provider's groups of %s at %s are unknown, so their teams stay as they are: %w", person, organization, err)
 	}
+	if verified.Version == 0 {
+		return GroupChange{}, fmt.Errorf("authority: the identity provider's groups of %s at %s carry no version, so a late answer could undo a newer one: nothing is changed", person, organization)
+	}
 	feeds := g.Teams(organization)
-	var member domain.Person
-	if err := s.store.Read(ctx, func(tx Tx) error {
-		var err error
-		// The subject of the step, read as the store holds them: no session
-		// acts here, so no role view applies.
-		if member, err = memberRecord(tx, organization, person); err != nil {
+	var change GroupChange
+	err = s.store.Write(ctx, func(tx Tx) error {
+		// The subject of the step, read as the store holds them now, inside
+		// the transaction that changes them: no session acts here, so no
+		// role view applies.
+		member, err := memberRecord(tx, organization, person)
+		if err != nil {
 			return notFound(err)
 		}
 		for _, group := range slices.Sorted(mapKeys(feeds)) {
@@ -146,36 +179,35 @@ func (s *Service) ApplyVerifiedGroups(ctx context.Context, g GroupSync, organiza
 				return domain.Missing("group %q feeds team %q, which is not a team of %s", group, feeds[group], organization)
 			}
 		}
-		return nil
-	}); err != nil {
-		return GroupChange{}, err
-	}
-	change := TeamsFromGroups(member.Teams, feeds, verified)
-	if !change.Changed() {
-		return change, nil
-	}
-	if err := g.Directory.SetTeams(ctx, organization, person, slices.Clone(change.Teams)); err != nil {
-		return GroupChange{}, fmt.Errorf("authority: the directory did not record the teams of %s at %s: %w", person, organization, err)
-	}
-	err = s.store.Write(ctx, func(tx Tx) error {
+		applied, err := g.Directory.Version(ctx, tx, organization, person)
+		if err != nil {
+			return err
+		}
+		if verified.Version < applied {
+			return &domain.Refusal{Code: domain.Precondition, Cause: ErrStaleGroups,
+				Reason: fmt.Sprintf("the verified groups of %s at %s are version %d and version %d was already applied: an older answer changes nothing", person, organization, verified.Version, applied)}
+		}
+		change = TeamsFromGroups(member.Teams, feeds, verified.Groups)
+		change.Version = verified.Version
+		if !change.Changed() && verified.Version == applied {
+			return nil
+		}
+		if err := g.Directory.SetTeams(ctx, tx, organization, person, slices.Clone(change.Teams), verified.Version); err != nil {
+			return fmt.Errorf("authority: the directory did not record the teams of %s at %s: %w", person, organization, err)
+		}
+		if !change.Changed() {
+			return nil
+		}
 		if err := tx.BumpPersonEpoch(person); err != nil {
 			return err
 		}
 		return s.journal(ctx, tx, domain.Event{Kind: GroupTeamsApplied, Organization: organization, Subject: person,
 			Detail: map[string]string{"joined": strings.Join(change.Joined, ","), "left": strings.Join(change.Left, ",")}})
 	})
-	if err == nil {
-		change.Recorded = true
-		return change, nil
+	if err != nil {
+		return GroupChange{}, err
 	}
-	// The membership moved and the authority could not be told: put the
-	// directory back, so the next pass sees the difference again and does
-	// both. Left as it is, what the person was issued would outlive the team.
-	if undo := g.Directory.SetTeams(ctx, organization, person, slices.Clone(member.Teams)); undo != nil {
-		change.Recorded = true
-		return change, fmt.Errorf("authority: the teams of %s at %s changed in the directory but their capabilities were not ended (%w) and the directory could not be put back (%v): call PersonChanged", person, organization, err, undo)
-	}
-	return GroupChange{}, fmt.Errorf("authority: the teams of %s at %s were not changed: %w", person, organization, err)
+	return change, nil
 }
 
 func mapKeys(m GroupTeams) func(yield func(string) bool) {

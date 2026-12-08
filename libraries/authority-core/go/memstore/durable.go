@@ -9,28 +9,156 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
+	"time"
 
+	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 )
 
 // Journal is where a durable store's committed state outlives the process:
 // one image of everything the authority wrote, and the sequence it was
-// committed at. The store reads it once, when it opens, and replaces it at
-// every commit.
+// committed at. A writer holds the journal for as long as it runs, reads it
+// once when it opens, and replaces it at every commit.
 type Journal interface {
+	// Hold makes the caller the journal's one writer until Release, or
+	// answers an error wrapping ErrJournalHeld when another writer holds it.
+	// lost is called, at most once, if the hold is lost while it is
+	// believed held (the connection that carried it died): the writer must
+	// then serve nothing more, since another may have taken its place.
+	Hold(ctx context.Context, lost func(error)) error
+	// Release gives the journal up. It is safe to call without a hold.
+	Release()
 	// Load answers the image last committed and its sequence, or a nil image
 	// and zero when nothing was ever committed.
 	Load(ctx context.Context) (image []byte, sequence uint64, err error)
 	// Commit makes image the committed state at sequence, only if the journal
 	// still stands at sequence-1; otherwise it changes nothing and answers an
-	// error wrapping ErrJournalMoved.
+	// error wrapping ErrJournalMoved. Any other error leaves it unknown
+	// whether the commit was applied.
 	Commit(ctx context.Context, sequence uint64, image []byte) error
 }
 
-// ErrJournalMoved is a commit refused because another writer committed
-// first. A durable store is one process's: a second one over the same
-// journal is refused every write from its first commit, never merged.
+// ErrJournalHeld is a journal another writer holds: a durable store is one
+// process's, and a second one is refused when it opens, not when it writes.
+var ErrJournalHeld = errors.New("memstore: another process holds the journal")
+
+// ErrJournalMoved is a commit refused because the journal no longer stands
+// where this writer left it: another writer committed. It cannot happen
+// while the hold is kept, so a writer that sees it stops.
 var ErrJournalMoved = errors.New("memstore: the journal moved under this store; another process writes to it")
+
+// ErrStopped is every answer of a store that can no longer know its memory
+// is the committed state: its hold on the journal was lost, the journal
+// moved under it, or a commit's outcome could not be read back. It serves
+// nothing, reads included, until the process restarts and opens on the
+// journal again.
+var ErrStopped = errors.New("memstore: the store stopped serving")
+
+// Writer is one writer's place in a journal: the sequence it last committed
+// and the image there. Commit is the one way it writes, and it never leaves
+// the caller guessing: a commit either stands, did not happen, or stops the
+// writer for good.
+type Writer struct {
+	journal   Journal
+	committed uint64
+	// image is the state as this writer encodes it, for a commit that
+	// changes nothing; raw is the bytes the journal holds, for reading a
+	// commit's outcome back.
+	image, raw []byte
+	stopped    atomic.Pointer[error]
+	onStop     func(error)
+}
+
+// Hold takes the journal for one writer and reads what it holds. onStop is
+// told once when the writer stops for good; nil tells nobody.
+func Hold(ctx context.Context, journal Journal, onStop func(error)) (*Writer, []byte, error) {
+	if journal == nil {
+		return nil, nil, errors.New("memstore: a durable store needs a journal")
+	}
+	w := &Writer{journal: journal}
+	if err := journal.Hold(ctx, func(cause error) {
+		w.stop(fmt.Errorf("the hold on the journal was lost: %w", cause), onStop)
+	}); err != nil {
+		return nil, nil, err
+	}
+	image, sequence, err := journal.Load(ctx)
+	if err != nil {
+		journal.Release()
+		return nil, nil, fmt.Errorf("memstore: reading the journal: %w", err)
+	}
+	w.committed, w.image, w.raw = sequence, slices.Clone(image), slices.Clone(image)
+	w.onStop = onStop
+	return w, image, nil
+}
+
+func (w *Writer) stop(cause error, tell func(error)) {
+	err := fmt.Errorf("%w: %w", ErrStopped, cause)
+	if w.stopped.CompareAndSwap(nil, &err) && tell != nil {
+		tell(err)
+	}
+}
+
+// Stopped is why the writer stopped for good, or nil while it serves.
+func (w *Writer) Stopped() error {
+	if err := w.stopped.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
+// Release gives the journal up: what a process does when it ends.
+func (w *Writer) Release() { w.journal.Release() }
+
+// Commit makes image the committed state. A nil answer means it stands. An
+// error means it does not, and the caller undoes the change in memory: either
+// the journal did not take it, or the writer has stopped (Stopped says so)
+// and nothing it holds in memory is to be served again.
+//
+// An error from the journal does not say whether the commit was applied (a
+// connection cut after the server applied it reports a failure), so the
+// journal is read back before anything else is served: at the new sequence
+// with this image the commit stands, at the old one it did not happen, and
+// anything else, or a read that fails, stops the writer.
+func (w *Writer) Commit(ctx context.Context, image []byte) error {
+	if err := w.Stopped(); err != nil {
+		return err
+	}
+	if bytes.Equal(image, w.image) {
+		return nil
+	}
+	err := w.journal.Commit(ctx, w.committed+1, image)
+	if err == nil {
+		w.committed, w.image, w.raw = w.committed+1, slices.Clone(image), slices.Clone(image)
+		return nil
+	}
+	if errors.Is(err, ErrJournalMoved) {
+		w.stop(err, w.onStop)
+		return w.Stopped()
+	}
+	// The outcome is unknown. Read it back on a context of its own: the
+	// caller's may be the reason the commit's answer was lost.
+	readback, cancel := context.WithTimeout(context.WithoutCancel(ctx), reconcileTimeout)
+	defer cancel()
+	held, sequence, loadErr := w.journal.Load(readback)
+	switch {
+	case loadErr != nil:
+		w.stop(fmt.Errorf("a commit failed (%v) and the journal could not be read back to learn whether it was applied: %w", err, loadErr), w.onStop)
+		return w.Stopped()
+	case sequence == w.committed+1 && bytes.Equal(held, image):
+		// Applied after all: the change stands.
+		w.committed, w.image, w.raw = sequence, slices.Clone(image), slices.Clone(image)
+		return nil
+	case sequence == w.committed && bytes.Equal(held, w.raw):
+		return fmt.Errorf("memstore: the transaction was not journaled, so it did not happen: %w", err)
+	}
+	w.stop(fmt.Errorf("a commit failed (%v) and the journal stands at %d, which is neither where this writer was (%d) nor where the commit would leave it: %w", err, sequence, w.committed, ErrJournalMoved), w.onStop)
+	return w.Stopped()
+}
+
+// reconcileTimeout bounds the read-back after a commit whose outcome is
+// unknown; past it the writer stops.
+const reconcileTimeout = 5 * time.Second
 
 // imageVersion names the encoding below. An image of another version is
 // refused when the store opens: state is never read as less than it was.
@@ -55,6 +183,9 @@ type image struct {
 	Views           map[string]domain.RoleView
 	Access          []domain.AccessGrant
 	AccessRevisions map[string]uint64
+	// Marks are the host's own flags (Store.Mark): what it has done once and
+	// must not do again after a restart.
+	Marks map[string]bool `json:",omitempty"`
 }
 
 // moduleRecord is a module with the two fields its JSON form leaves out of
@@ -96,7 +227,7 @@ func (s *Store) encode() ([]byte, error) {
 		Modules: recordsOf(s.modules), Installations: s.installations, Grants: s.grants, Revisions: s.revisions,
 		PersonEpochs: s.personEpochs, GrantEpochs: s.grantEpochs, OwnerAware: s.ownerAware, Delegations: s.delegations,
 		Tombstones: s.tombstones, Clients: s.clients, Approved: recordsOf(s.approved), Views: s.views,
-		Access: grants, AccessRevisions: s.accessRevisions})
+		Access: grants, AccessRevisions: s.accessRevisions, Marks: s.marks})
 }
 
 // decode replaces the store's state with an image's. Called before the store
@@ -117,6 +248,7 @@ func (s *Store) decode(data []byte) error {
 	s.delegations, s.tombstones = orEmpty(in.Delegations, fresh.delegations), orEmpty(in.Tombstones, fresh.tombstones)
 	s.clients, s.views = orEmpty(in.Clients, fresh.clients), orEmpty(in.Views, fresh.views)
 	s.accessRevisions = orEmpty(in.AccessRevisions, fresh.accessRevisions)
+	s.marks = orEmpty(in.Marks, fresh.marks)
 	s.access = fresh.access
 	for _, g := range in.Access {
 		s.access[g.AccessKey] = g
@@ -136,55 +268,133 @@ func orEmpty[K comparable, V any](read, empty map[K]V) map[K]V {
 // installations and what each owns, role grants, revisions and epochs,
 // delegations, clients, approved declarations, role views, access grants)
 // survive the process. A transaction is still one lock and one snapshot in
-// memory; a commit the journal refuses is undone and its error answered, so
-// nothing stands in memory that a restart would lose.
+// memory; a commit the journal did not take is undone and its error
+// answered, so nothing stands in memory that a restart would lose.
 //
-// It is one process's store. A second process over the same journal is
-// refused every write (ErrJournalMoved); a host that runs replicas keeps its
-// state in a store its replicas share and holds it to storetest instead.
-// The access sequence's epoch is this process's, as it is in memory: a
-// revision minimum taken before a restart is of an epoch no longer served.
+// It is one process's store, and holds the journal to stay so: a second
+// process is refused when it opens (ErrJournalHeld). A store that can no
+// longer know its memory is the committed state stops serving, reads
+// included (ErrStopped): when its hold is lost, when the journal moved under
+// it, and when a commit's outcome could not be read back. A host that runs
+// replicas keeps its state in a store they share and holds it to storetest
+// instead. The access sequence's epoch is this process's, as it is in
+// memory: a revision minimum taken before a restart is of an epoch no longer
+// served.
 func Open(ctx context.Context, journal Journal) (*Store, error) {
-	if journal == nil {
-		return nil, errors.New("memstore: a durable store needs a journal")
-	}
 	s := New()
-	data, sequence, err := journal.Load(ctx)
+	writer, data, err := Hold(ctx, journal, nil)
 	if err != nil {
-		return nil, fmt.Errorf("memstore: reading the journal: %w", err)
+		return nil, err
 	}
 	if data != nil {
 		if err := s.decode(data); err != nil {
+			writer.Release()
 			return nil, err
 		}
+		s.restored = true
 	}
 	// The image as this process encodes it, so a transaction that changes
 	// nothing commits nothing.
-	if s.journaled, err = s.encode(); err != nil {
+	if writer.image, err = s.encode(); err != nil {
+		writer.Release()
 		return nil, err
 	}
-	s.journal, s.committed = journal, sequence
+	s.writer = writer
 	return s, nil
+}
+
+// Restored reports whether the store was opened on a journal that already
+// held state: what it holds was written by an earlier process, and a host
+// that seeds a fresh store must not seed this one again.
+func (s *Store) Restored() bool { return s.restored }
+
+// Close releases the journal, as the process ending does. A store with no
+// journal has nothing to release.
+func (s *Store) Close() {
+	if s.writer != nil {
+		s.writer.Release()
+	}
+}
+
+// stopped is why a journaled store serves nothing more, or nil.
+func (s *Store) stopped() error {
+	if s.writer == nil {
+		return nil
+	}
+	return s.writer.Stopped()
 }
 
 // persist journals the state a transaction leaves, before it stands. Called
 // with mu held; a store with no journal does nothing.
 func (s *Store) persist(ctx context.Context) error {
-	if s.journal == nil {
+	if s.writer == nil {
 		return nil
 	}
 	data, err := s.encode()
 	if err != nil {
 		return err
 	}
-	if bytes.Equal(data, s.journaled) {
-		return nil
+	return s.writer.Commit(ctx, data)
+}
+
+// Marked reports whether the host marked key. A mark is the host's own
+// journaled flag: something it did once, on a fresh store, and must not do
+// again when it restarts over what it wrote (seeding a fixture's grants,
+// which an administrator may since have revoked).
+func (s *Store) Marked(key string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.marks[key]
+}
+
+// Mark sets key, journaled as any write is.
+func (s *Store) Mark(ctx context.Context, key string) error {
+	return s.Write(ctx, func(t authority.Tx) error { t.(tx).s.marks[key] = true; return nil })
+}
+
+// Unmarker is the transaction of this store, for a host that clears a mark
+// in the transaction that makes it stale (an uninstall, through the
+// journal hook).
+type Unmarker interface{ Unmark(key string) }
+
+// Unmark clears key in this transaction.
+func (t tx) Unmark(key string) {
+	t.mustWrite()
+	delete(t.s.marks, key)
+}
+
+// MemberWriter is the transaction of this store, for a host whose directory
+// is the store: a member's teams are written in the transaction that ends
+// what they were issued, and undone with it. OnRollback registers what else
+// the host must put back if the transaction does not commit (its own record
+// beside the member's).
+type MemberWriter interface {
+	PutMember(domain.Person)
+	OnRollback(func())
+}
+
+// OnRollback runs undo if this transaction fails or is not journaled.
+func (t tx) OnRollback(undo func()) {
+	t.mustWrite()
+	t.s.undo = append(t.s.undo, undo)
+}
+
+// PutMember records a person's membership in this transaction: undone if
+// the transaction fails or is not journaled.
+func (t tx) PutMember(p domain.Person) {
+	t.mustWrite()
+	before, existed := t.s.people[p.ID][p.Organization]
+	t.s.undo = append(t.s.undo, func() {
+		if existed {
+			t.s.people[p.ID][p.Organization] = before
+		} else {
+			delete(t.s.people[p.ID], p.Organization)
+		}
+	})
+	if t.s.people[p.ID] == nil {
+		t.s.people[p.ID] = map[string]domain.Person{}
 	}
-	if err := s.journal.Commit(ctx, s.committed+1, data); err != nil {
-		return fmt.Errorf("memstore: the transaction was not journaled, so it did not happen: %w", err)
-	}
-	s.committed, s.journaled = s.committed+1, data
-	return nil
+	t.s.people[p.ID][p.Organization] = clonePerson(p)
 }
 
 // MemoryJournal is a Journal in the process: what a test opens a store on,
@@ -193,16 +403,56 @@ type MemoryJournal struct {
 	mu       sync.Mutex
 	image    []byte
 	sequence uint64
-	// Fail, when set, refuses every commit with it.
+	held     bool
+	lost     func(error)
+	// Fail, when set, refuses every commit with it, applying nothing.
 	Fail error
+	// FailAfterApply, when set, applies the next commit and then answers it:
+	// a commit whose acknowledgement was lost. It is cleared by that commit.
+	FailAfterApply error
+	// FailLoad, when set, fails every read.
+	FailLoad error
 }
 
 var _ Journal = (*MemoryJournal)(nil)
+
+// Hold makes the caller the one writer.
+func (j *MemoryJournal) Hold(_ context.Context, lost func(error)) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.held {
+		return ErrJournalHeld
+	}
+	j.held, j.lost = true, lost
+	return nil
+}
+
+// Release gives the journal up.
+func (j *MemoryJournal) Release() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.held, j.lost = false, nil
+}
+
+// Lose takes the hold away from its writer, as a dropped connection does,
+// and tells it.
+func (j *MemoryJournal) Lose(cause error) {
+	j.mu.Lock()
+	lost := j.lost
+	j.held, j.lost = false, nil
+	j.mu.Unlock()
+	if lost != nil {
+		lost(cause)
+	}
+}
 
 // Load answers the committed image.
 func (j *MemoryJournal) Load(context.Context) ([]byte, uint64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.FailLoad != nil {
+		return nil, 0, j.FailLoad
+	}
 	return slices.Clone(j.image), j.sequence, nil
 }
 
@@ -217,5 +467,18 @@ func (j *MemoryJournal) Commit(_ context.Context, sequence uint64, image []byte)
 		return fmt.Errorf("%w: it stands at %d and this commit is %d", ErrJournalMoved, j.sequence, sequence)
 	}
 	j.image, j.sequence = slices.Clone(image), sequence
+	if err := j.FailAfterApply; err != nil {
+		j.FailAfterApply = nil
+		return err
+	}
 	return nil
+}
+
+// Overwrite commits image past whatever writer holds the journal: what a
+// second writer that ignored the hold would do. For a test of a writer that
+// finds the journal moved.
+func (j *MemoryJournal) Overwrite(image []byte) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.image, j.sequence = slices.Clone(image), j.sequence+1
 }

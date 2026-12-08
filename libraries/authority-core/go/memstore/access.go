@@ -23,6 +23,9 @@ var (
 func (s *Store) ReadAccess(_ context.Context, fn func(access.Tx) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if err := s.stopped(); err != nil {
+		return err
+	}
 	return fn(tx{s: s})
 }
 
@@ -30,6 +33,9 @@ func (s *Store) ReadAccess(_ context.Context, fn func(access.Tx) error) error {
 func (s *Store) WriteAccess(ctx context.Context, fn func(access.Tx) error) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.stopped(); err != nil {
+		return err
+	}
 	before, committed := s.snapshot(), false
 	defer func() {
 		if !committed {
