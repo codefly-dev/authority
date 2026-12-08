@@ -147,8 +147,12 @@ func (cl *claim) missing() []string {
 // Every entry point then runs the claimed profiles' cases alone; an entry
 // point of a profile the host does not claim fails where it is called; and
 // after a whole run a required entry point or case of a claimed profile that
-// never ran fails the binary, naming it. A run narrowed with -run, -skip or
-// -list proves what it ran and is not held to the whole claim.
+// never ran fails the binary, naming it.
+//
+// A run narrowed with -run, -skip or -list cannot be held to the whole claim,
+// and never passes for one silently: it prints "claim NOT checked", and with
+// RequireClaimEnv set to 1 (as CI sets it) it fails. A sharded run sets the
+// variable only where the shards together are checked some other way.
 func Main(m interface{ Run() int }, profiles ...Profile) int {
 	cl, err := newClaim(profiles...)
 	if err != nil {
@@ -157,7 +161,15 @@ func Main(m interface{ Run() int }, profiles ...Profile) int {
 	}
 	declared = cl
 	code := m.Run()
-	if code != 0 || narrowed() {
+	if code != 0 {
+		return code
+	}
+	if how := narrowed(); how != "" {
+		fmt.Fprintf(os.Stderr, "conformance: claim NOT checked: narrowed run (%s): the claim %v is proven only by a run of every test\n", how, cl.profiles)
+		if os.Getenv(RequireClaimEnv) == "1" {
+			fmt.Fprintf(os.Stderr, "conformance: %s=1 requires the claim to be checked: run without -run, -skip and -list\n", RequireClaimEnv)
+			return 1
+		}
 		return code
 	}
 	if missing := cl.missing(); len(missing) > 0 {
@@ -168,14 +180,20 @@ func Main(m interface{ Run() int }, profiles ...Profile) int {
 	return code
 }
 
-// narrowed reports whether the run was asked for less than every test.
-func narrowed() bool {
-	for _, name := range []string{"test.run", "test.skip", "test.list"} {
-		if f := flag.Lookup(name); f != nil && f.Value.String() != "" {
-			return true
+// RequireClaimEnv, set to 1, turns a run that did not check its claim into a
+// failure. CI sets it, so a conformance job cannot pass on a narrowed run.
+const RequireClaimEnv = "CONFORMANCE_REQUIRE_CLAIM"
+
+// narrowed names the flags that asked the run for less than every test, as
+// "-run=X -skip=Y"; empty when it ran them all.
+func narrowed() string {
+	var how []string
+	for _, name := range []string{"run", "skip", "list"} {
+		if f := flag.Lookup("test." + name); f != nil && f.Value.String() != "" {
+			how = append(how, "-"+name+"="+f.Value.String())
 		}
 	}
-	return false
+	return strings.Join(how, " ")
 }
 
 // enter is called first by every entry point.

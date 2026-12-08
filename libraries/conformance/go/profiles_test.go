@@ -259,13 +259,19 @@ func TestMainFailsAClaimTheRunDidNotProve(t *testing.T) {
 		t.Fatalf("an unprovable claim: exit %d, tests ran: %v", code, ran)
 	}
 	// This binary runs no host: a claim of core is unproven. Under -run the
-	// run is narrowed and is not held to the whole claim.
+	// run is narrowed: it is not held to the whole claim, says so, and fails
+	// where the claim is required to be checked.
+	t.Setenv(RequireClaimEnv, "")
 	want := 1
-	if narrowed() {
+	if narrowed() != "" {
 		want = 0
 	}
 	if code := Main(passing, Core); code != want || !ran {
 		t.Fatalf("a claim no test proved: exit %d, want %d", code, want)
+	}
+	t.Setenv(RequireClaimEnv, "1")
+	if code := Main(passing, Core); code != 1 {
+		t.Fatalf("a claim that must be checked, unproven or unchecked: exit %d, want 1", code)
 	}
 	if code := Main(runner(func() int { return 3 }), Core); code != 3 {
 		t.Fatalf("a failing run keeps its own exit code, got %d", code)

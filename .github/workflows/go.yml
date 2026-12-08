@@ -70,6 +70,11 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.modules.outputs.modules) }}
+    # A package that claims conformance profiles (conformance.Main) fails when
+    # its run did not check the claim: a run narrowed with -run or -skip
+    # cannot pass for a whole one.
+    env:
+      CONFORMANCE_REQUIRE_CLAIM: "1"
     defaults:
       run:
         working-directory: ${{ matrix.module }}

@@ -2,6 +2,9 @@ CODEFLY ?= codefly
 GO_MODULES := $(sort $(patsubst %/go.mod,%,$(shell git ls-files '*/go.mod')))
 ROLE_PLAN := github.com/codefly-dev/authority/libraries/authority-core/go/roleplan
 export GOWORK := off
+# A package that claims conformance profiles fails when its run did not check
+# the claim (a narrowed run): see libraries/conformance/go/README.md.
+export CONFORMANCE_REQUIRE_CLAIM := 1
 
 .PHONY: verify policy-gate unit role-plan playground-check scenarios
 
