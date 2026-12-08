@@ -151,12 +151,12 @@ func TestAClaimIsRefusedUnlessItCanBeProven(t *testing.T) {
 		profiles []Profile
 		want     string
 	}{
-		"nothing":                   {nil, "at least one profile"},
-		"an unregistered profile":   {[]Profile{"gold"}, `"gold" is not registered`},
-		"a profile twice":           {[]Profile{Core, Core}, "claimed twice"},
-		"installations alone":       {[]Profile{Installations}, `"installations" rests on "core"`},
-		"access without its base":   {[]Profile{Core, Access}, `"access" rests on "installations"`},
-		"the empty production slot": {[]Profile{Core, Production}, `"production" is registered and holds no case yet`},
+		"nothing":                     {nil, "at least one profile"},
+		"an unregistered profile":     {[]Profile{"gold"}, `"gold" is not registered`},
+		"a profile twice":             {[]Profile{Core, Core}, "claimed twice"},
+		"installations alone":         {[]Profile{Installations}, `"installations" rests on "core"`},
+		"access without its base":     {[]Profile{Core, Access}, `"access" rests on "installations"`},
+		"production without its base": {[]Profile{Core, Production}, `"production" rests on "installations"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := newClaim(tc.profiles...); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -171,14 +171,28 @@ func TestAClaimIsRefusedUnlessItCanBeProven(t *testing.T) {
 	}
 }
 
-// The production profile is registered and empty: it is in the registry for
-// its cases to land in, and nothing can be claimed of it until they do.
-func TestTheProductionProfileIsRegisteredAndHoldsNoCaseYet(t *testing.T) {
+// The production profile holds its cases behind one entry point of its own:
+// a claim of it requires RunProduction to run, and none of its cases is a
+// case of the host suite.
+func TestTheProductionProfileIsHeldByItsOwnEntryPoint(t *testing.T) {
 	if !slices.Contains(Profiles(), Production) {
 		t.Fatal("the production profile is not registered")
 	}
-	if len(casesOf(Production)) != 0 || len(required(Production)) != 0 {
-		t.Fatalf("the production profile holds cases %v and entry points %v: claim it for a host that passes them, and delete this test", casesOf(Production), required(Production))
+	if got := required(Production); len(got) != 1 || got[0] != SuiteProduction {
+		t.Fatalf("a claim of production requires %v, want %s alone", got, SuiteProduction)
+	}
+	if len(casesOf(Production)) != 0 {
+		t.Fatalf("cases of the host suite are registered as production: %v", casesOf(Production))
+	}
+	cl, err := newClaim(Core, Installations, Production)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing := cl.missing(); !slices.ContainsFunc(missing, func(m string) bool { return strings.Contains(m, string(SuiteProduction)+" never ran") }) {
+		t.Fatalf("a claim of production that never ran RunProduction is missing %v", missing)
+	}
+	if err := (&claim{profiles: []Profile{Core, Installations}, entered: map[Suite]bool{}, ran: map[string]bool{}}).enter(SuiteProduction); err == nil {
+		t.Fatal("RunProduction ran for a host that does not claim production")
 	}
 }
 
@@ -255,7 +269,7 @@ func TestMainFailsAClaimTheRunDidNotProve(t *testing.T) {
 	t.Cleanup(func() { declared = before })
 	ran := false
 	passing := runner(func() int { ran = true; return 0 })
-	if code := Main(passing, Core, Production); code != 2 || ran {
+	if code := Main(passing, Core, Profile("gold")); code != 2 || ran {
 		t.Fatalf("an unprovable claim: exit %d, tests ran: %v", code, ran)
 	}
 	// This binary runs no host: a claim of core is unproven. Under -run the

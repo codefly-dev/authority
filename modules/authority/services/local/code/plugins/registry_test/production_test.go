@@ -138,23 +138,18 @@ func runProduction(t *testing.T, o *testkit.Outliving) {
 	})
 }
 
-// The local authority meets the production profile when what the profile
-// says must outlive the process does: its records on a journal, its replay
-// store and its signing keys. Here the three are in the test's memory, so
-// the case runs with every go test and proves the core, the host and the
-// suite; the next test puts the first two in Postgres.
-func TestTheLocalAuthorityMeetsTheProductionProfileOnStateThatOutlivesIt(t *testing.T) {
-	t.Parallel()
-	runProduction(t, testkit.NewOutliving(t))
-}
-
-// The same profile with the authority's records and its replay store in the
-// authority's own store (services/store, migration 2), as a run with
-// host-profile DURABILITY=store keeps them.
+// The local authority meets the production profile with its records and its
+// replay store in its own store (services/store, migration 2), as a run with
+// host-profile DURABILITY=store keeps them; its signing keys are the test's,
+// standing in for a key service's. Without a Postgres the binary does not
+// claim the profile (main_test.go) and this is skipped by name: the default
+// local authority does not pass it. What the core, the journal and the host
+// do across a restart is still proven without one, by pkg/business/state
+// restart_test.go and the core's own tests.
 func TestTheLocalAuthorityMeetsTheProductionProfileOnItsPostgresStore(t *testing.T) {
-	dsn := os.Getenv("AUTHORITY_STORE_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("AUTHORITY_STORE_TEST_DATABASE_URL unset: no Postgres to keep the authority's state in; the profile still runs above on state in memory")
+	dsn := os.Getenv(storeEnvironment)
+	if !claimsProduction() {
+		t.Skip(storeEnvironment + " unset: no Postgres to keep the authority's state in, so this run does not claim the production profile")
 	}
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, dsn)

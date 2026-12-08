@@ -2745,7 +2745,7 @@ exactly what it claims. The registry is one small file,
 | `core` | the authority and session interfaces: `Issue`, `Check`, `Keys`, delegations, the hop's admission keys, sign-in and `Current` | the core cases of `Run` / `RunParallel` | nothing |
 | `installations` | the installation and composition interfaces, role views and team casts, artifact approvals | the installations cases of `Run` / `RunParallel`, `RunSolutionPrincipalTarget`, `RunArtifacts` | `core` |
 | `access` | the access interface | `RunAccess`, and `RunAccessRevisions` for a host that serves revision minimums | `core`, `installations` |
-| `production` | what a real host adds: an identity provider behind the session interface, managed keys with rotation overlap, durable state | none yet | `core` |
+| `production` | what a real host adds: signing keys that rotate with an overlap, installations and spent single-use capabilities that survive a restart, teams fed by identity-provider groups ([docs/production-profile.md](docs/production-profile.md)) | `RunProduction` | `core`, `installations` |
 
 A host declares its claim once per test binary, because a test binary drives
 one host:
@@ -2794,15 +2794,21 @@ added without a profile fails by name when it runs, and
 `TestEveryCaseOfTheHostSuiteIsInOneProfile` fails first, from the source.
 
 **The local authority claims `core`, `installations` and `access`**
-(`modules/authority/services/local/code/plugins/registry_test/main_test.go`):
-what it passes today. It never claims `production`, by design.
+(`modules/authority/services/local/code/plugins/registry_test/main_test.go`),
+**and `production` only when it runs on its durable store**: when
+`AUTHORITY_STORE_TEST_DATABASE_URL` names a Postgres, the test binary claims
+it and `RunProduction` drives the local authority with its records and its
+replay store in that Postgres, as `host-profile` `DURABILITY=store` keeps
+them. CI names one. Without it the claim is the first three and the
+production tests are skipped by name: the default local authority (memory)
+does not meet the restart case and is never said to.
 
-**The `production` profile is registered and empty.** Its cases are the
-proposal's A6 (key rotation overlap, a restart that keeps installations and
-spent nonces) and arrive with that work: a new entry point registered in
-`suites` in `profiles.go`, or cases of `Run` registered in
-`profile_cases.go`. Until then no host can claim it, and
-`TestTheProductionProfileIsRegisteredAndHoldsNoCaseYet` says so.
+**The `production` profile holds three cases** behind `RunProduction`: a key
+rotation that overlaps, a restart that keeps installations and spent
+single-use capabilities, and a person removed from an identity-provider
+group losing the team's roles on the next check. It holds none yet for
+sign-in by a real identity provider; `docs/production-profile.md` lists what
+no case holds.
 
 ### The build-time policy check
 
@@ -2838,7 +2844,7 @@ was written in it.
 
 [`docs/invariants.md`](docs/invariants.md) lists each security property the
 contract promises, its status (held, partly, open) and the conformance case
-or test that holds it: 48 today, 29 held, 11 partly, 8 open. The partly-held
+or test that holds it: 51 today, 31 held, 12 partly, 8 open. The partly-held
 and open rows say what is missing and where it is expected from.
 `TestTheInvariantCatalogueCitesWhatExists`
 (`libraries/conformance/go/catalogue_test.go`) fails when a cited case or

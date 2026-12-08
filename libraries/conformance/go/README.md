@@ -448,8 +448,8 @@ organization is refused naming it (`held_installations.go`). A contract without
 
 Every case belongs to a profile (`profiles.go`, the registry): `core` (the
 authority and session interfaces), `installations` (installations and
-composition, role views and casts, artifacts), `access`, and `production`,
-which is registered and holds no case yet. A host declares what it claims
+composition, role views and casts, artifacts), `access`, and `production`
+(`RunProduction`, [below](#the-production-profile-runproduction)). A host declares what it claims
 once per test binary:
 
 ```go
@@ -586,10 +586,10 @@ that claims one passes every case of it. `RunHostServices` runs the two alone.
 
 `RunProduction(t, ProductionCase)` holds a host to the production host
 profile ([docs/production-profile.md](../../../docs/production-profile.md)).
-It is an entry point of its own, named `ProductionProfile`, with its case
-names in `ProductionCases`; it shares no fixture with `Run`, so a host runs
-it on a host of its own, and a profile registry lists it by registering that
-one function.
+It is the one entry point of the `production` profile (`SuiteProduction` in
+`profiles.go`): a host that claims
+`production` must run it, and a host that does not is refused where it calls
+it. It shares no fixture with `Run`, so a host runs it on a host of its own.
 
 The three things it proves happen behind the interfaces: a key service
 rotates, a process restarts, an identity provider changes a group. Each is a
@@ -605,8 +605,10 @@ harness declares that delivery workload and nothing else.
 | A restart keeps installations and spent nonces | `Restart.Restart`, `Restart.SingleUse`; `Connect` is asked again | Before: the organization's installations are listed, a capability is held, and a single-use capability (minted by the host's own signer: the interfaces issue none) passes `Check` once and is refused `Unauthenticated` `already consumed` the second time. After, with nothing redelivered or granted again: every installation is listed by the same id, state and principal; the role granted before still issues; the capability issued before still passes `Check`; the spent capability is still refused. |
 | A person removed from a group loses the team's roles | `Groups.RemoveFromGroup`, `AddToGroup`, and two members of `Group`, which feeds `Team` | The member holds nothing at the page until `Team` is granted its `user`; then both members are issued and checked. Removed, the member's capability is refused `PermissionDenied` naming the revocation by the next `Check` and a fresh ask holds no role; the other member is untouched. Put back, they are issued again and the capability from before stays refused. |
 
-The local authority runs it twice
-(`plugins/registry_test/production_test.go`): on state held in the test's
-memory, with every `go test`, and on its Postgres store when
-`AUTHORITY_STORE_TEST_DATABASE_URL` names one. Its default profile (memory)
-does not meet the restart case and is not run against it.
+The local authority claims `production` only where it can pass it: when
+`AUTHORITY_STORE_TEST_DATABASE_URL` names a Postgres, so that its records
+and its replay store are in its own store as `DURABILITY=store` keeps them
+(`plugins/registry_test/main_test.go`, `production_test.go`). CI names one.
+Without it the binary claims `core`, `installations` and `access`, and the
+production tests are skipped by name. Its default profile (memory) does not
+meet the restart case and is never run against it.

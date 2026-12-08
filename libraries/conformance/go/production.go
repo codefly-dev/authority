@@ -10,22 +10,12 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// ProductionProfile names the profile these cases belong to: what a host
-// that serves real people must add to the interfaces every host serves. A
-// profile registry lists it beside the others by registering RunProduction
-// under this name; the cases are in this file alone and share no fixture
-// with Run, RunAccess or RunSolutionPrincipalTarget.
-const ProductionProfile = "production"
-
-// ProductionCases are the names of the profile's cases, in the order
-// RunProduction runs them, each a subtest of that name.
-var ProductionCases = []string{productionRotation, productionRestart, productionGroups}
+// The production profile (Production, profiles.go) is what a host that
+// serves real people must add to the interfaces every host serves. Its cases
+// are in this file alone, behind one entry point (SuiteProduction), and share
+// no fixture with Run, RunAccess or RunSolutionPrincipalTarget.
 
 const (
-	productionRotation = "a key rotation overlaps: the next key is published before it signs, the previous one verifies while published, a withdrawn one verifies nothing"
-	productionRestart  = "a restart keeps installations, the roles granted on them and the single-use capabilities already spent"
-	productionGroups   = "a person removed from an identity-provider group loses the team's roles on the next check"
-
 	productionModule = "conformance-production"
 	productionKind   = "conformance.production"
 )
@@ -97,12 +87,13 @@ type GroupTeamsCase struct {
 	AddToGroup      func(ctx context.Context, personID, group string) error
 }
 
-// RunProduction proves a host meets the production profile: the three
-// ProductionCases, each a named subtest on the one host Connect answers. The
+// RunProduction proves a host meets the production profile: three cases,
+// each a named subtest on the one host Connect answers. The
 // cases run in order and not in parallel: a rotation and a restart are the
 // whole host's.
 func RunProduction(t *testing.T, f ProductionCase) {
 	t.Helper()
+	enter(t, SuiteProduction)
 	if f.Connect == nil || len(f.Descriptors) == 0 {
 		t.Fatal("required production fixture missing: Connect and the published descriptors")
 	}
@@ -115,9 +106,9 @@ func RunProduction(t *testing.T, f ProductionCase) {
 	p.connect(t)
 	p.c.deliverPageWithMethods(t, p.ctx, f.Host, productionModule, 1, []string{productionKind},
 		[]any{map[string]any{"method": "/conformance.Production/Read", "requires": []any{scopeAsk(productionKind, []string{"read"}, nil)}}}, f.Host.ViewerToken, "read")
-	t.Run(productionRotation, p.rotation)
-	t.Run(productionRestart, p.restart)
-	t.Run(productionGroups, p.groups)
+	t.Run("a key rotation overlaps: the next key is published before it signs, the previous one verifies while published, a withdrawn one verifies nothing", p.rotation)
+	t.Run("a restart keeps installations, the roles granted on them and the single-use capabilities already spent", p.restart)
+	t.Run("a person removed from an identity-provider group loses the team's roles on the next check", p.groups)
 }
 
 type production struct {

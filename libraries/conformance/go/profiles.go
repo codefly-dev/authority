@@ -25,11 +25,13 @@ const (
 	// Access adds the access interface: grants on a collection, a document or
 	// one version.
 	Access Profile = "access"
-	// Production is what a real host adds beyond the local authority (a real
-	// identity provider behind the session interface, managed keys with
-	// rotation overlap, durable installations and replay store). The slot is
-	// registered and holds no case yet: a host cannot claim it until its
-	// cases land here, and the local authority never claims it.
+	// Production is what a real host adds beyond the local authority's
+	// default: signing keys that rotate through next, current and previous,
+	// installations and spent single-use capabilities that survive a restart,
+	// and, where teams are fed by identity-provider groups, a removal that
+	// takes effect on the next check (RunProduction, production.go). It does
+	// not yet hold a case for sign-in by a real identity provider
+	// (docs/production-profile.md lists what no case holds).
 	Production Profile = "production"
 	// Audit and Notifications are the two optional host interfaces, which
 	// are not authority: a module files its own audit events, and asks its
@@ -49,6 +51,7 @@ const (
 	SuiteAccess            Suite = "RunAccess"                  //
 	SuiteAccessRevisions   Suite = "RunAccessRevisions"         //
 	SuiteHostServices      Suite = "RunHostServices"            // the two optional host interfaces alone
+	SuiteProduction        Suite = "RunProduction"              //
 )
 
 type profileSpec struct {
@@ -64,7 +67,7 @@ var registry = []profileSpec{
 	{Core, nil, "the authority and session interfaces"},
 	{Installations, []Profile{Core}, "the installation and composition interfaces, role views and casts, artifact approvals"},
 	{Access, []Profile{Core, Installations}, "the access interface"},
-	{Production, []Profile{Core}, "what a production host adds: identity provider, managed keys, durable state"},
+	{Production, []Profile{Core, Installations}, "what a production host adds: key rotation with overlap, durable installations and replay store, teams fed by identity-provider groups"},
 	{Audit, []Profile{Core}, "the optional audit interface: a module's own audit events"},
 	{Notifications, []Profile{Core}, "the optional notification interface: a module asks its host to tell people"},
 }
@@ -90,6 +93,7 @@ var suites = map[Suite]suiteSpec{
 	// The optional interfaces' cases are cases of the host suite; a host
 	// that qualifies them apart from Run uses this entry point instead.
 	SuiteHostServices: {Profiles: []Profile{Audit, Notifications}, Optional: true},
+	SuiteProduction:   {Profiles: []Profile{Production}},
 }
 
 // Profiles is every registered profile, in order.
