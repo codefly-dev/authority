@@ -36,12 +36,12 @@ modules:
       version: 45ffc9e40a0b8166066adea5442efbbba354c2be
 # Every store of this run shares its one PostgreSQL server, and each version of
 # the postgres agent keeps its own record of that server, so the CLI refuses a
-# mix. The authority's, the console's and the directory's stores pin 0.0.160;
-# documents and records stay at the commits the directory's page bundles their
-# clients from, whose stores pin older releases. One version for the run, until
-# the directory bundles clients built at commits whose stores pin 0.0.160.
+# mix. The authority's and the console's stores pin 0.0.165; documents, records
+# and the directory stay at the commits pinned above, whose stores pin older
+# releases (0.0.155, 0.0.155 and 0.0.160). One version for the run, until all
+# three pins move to commits whose stores pin 0.0.165 themselves.
 agent-overrides:
-    codefly.dev/postgres: 0.0.160
+    codefly.dev/postgres: 0.0.165
 environments:
     - name: local
       description: The local authority on a laptop, the authority of its own run
