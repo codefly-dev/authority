@@ -49,6 +49,15 @@ var hostCases = map[string]Profile{
 	"a delegation issues as its grantor through its module, until revoked":                                   Core,
 	"a delegation asked for with a lifetime carries when it ends and ends then, and none asked carries none": Core,
 
+	"revoking one delegation refuses its capabilities and their children on the next check, and no other capability in the organisation": Core,
+
+	// Kill switches. The two that also stop an installation's own work, or
+	// call the installation interface, are Installations.
+	"a suspended person is refused at Issue and at Check by a suspension's own reason; lifting restores; the history is kept":                    Core,
+	"suspend, resume and their history are an organisation administrator's for their own organisation's subjects, and denied to everyone else":   Core,
+	"a suspended installation and a suspended agent are refused at Issue and at Check; one release of an agent stops no other; lifting restores": Installations,
+	"an organisation is suspended and resumed by the host's operator alone, and what the operator placed an administrator does not lift":         Installations,
+
 	// Composition: signed delivery and what a delivery declares.
 	"a delivery that is unsigned, or changed after it was signed, is refused and composes nothing":        Installations,
 	"a manifest moves only forward and a lower generation is refused by name":                             Installations,

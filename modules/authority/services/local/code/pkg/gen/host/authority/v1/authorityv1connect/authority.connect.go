@@ -207,10 +207,12 @@ type AuthorityServiceClient interface {
 	// agent installed there. An organisation is suspended by the host's
 	// operator alone, who is not a caller of this interface and acts through
 	// the host's own operator surface; asked here, it is PermissionDenied.
-	// Nobody suspends themselves, a subject of another organisation is
-	// NotFound, a subject already suspended there is FailedPrecondition, and a
-	// caller who is suspended, or whose organisation is, is refused as
-	// suspended. A reason is required. The change is written to the host's
+	// Nobody suspends themselves, and one administrator does not suspend
+	// another: an administrator is the host operator's to suspend. A subject of
+	// another organisation is NotFound and a subject already suspended there is
+	// FailedPrecondition. A caller who is suspended, or whose organisation is,
+	// is refused as suspended, here and at every other call made on their
+	// session. A reason is required. The change is written to the host's
 	// journal with who placed it, when and why, in the same transaction; a
 	// suspension is never deleted.
 	Suspend(context.Context, *connect.Request[v1.SuspendRequest]) (*connect.Response[v1.SuspendResponse], error)
@@ -542,10 +544,12 @@ type AuthorityServiceHandler interface {
 	// agent installed there. An organisation is suspended by the host's
 	// operator alone, who is not a caller of this interface and acts through
 	// the host's own operator surface; asked here, it is PermissionDenied.
-	// Nobody suspends themselves, a subject of another organisation is
-	// NotFound, a subject already suspended there is FailedPrecondition, and a
-	// caller who is suspended, or whose organisation is, is refused as
-	// suspended. A reason is required. The change is written to the host's
+	// Nobody suspends themselves, and one administrator does not suspend
+	// another: an administrator is the host operator's to suspend. A subject of
+	// another organisation is NotFound and a subject already suspended there is
+	// FailedPrecondition. A caller who is suspended, or whose organisation is,
+	// is refused as suspended, here and at every other call made on their
+	// session. A reason is required. The change is written to the host's
 	// journal with who placed it, when and why, in the same transaction; a
 	// suspension is never deleted.
 	Suspend(context.Context, *connect.Request[v1.SuspendRequest]) (*connect.Response[v1.SuspendResponse], error)

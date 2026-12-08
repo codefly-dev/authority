@@ -91,9 +91,12 @@ func (c *client) killSwitches(t *testing.T, ctx context.Context, f Fixture) {
 		viewerHeld, installationHeld   protoreflect.Message
 		issueViewer, issueInstallation func() (protoreflect.Message, error)
 	}
-	open := func(t *testing.T, c *client, f Fixture) lines {
+	// installed says the case also holds the installed solution's own work
+	// open: an Installations case. A Core case calls the authority and
+	// session interfaces alone.
+	open := func(t *testing.T, c *client, f Fixture, installed bool) lines {
 		t.Helper()
-		if f.InstalledSolution == "" || f.InstalledAudience == "" || f.InstalledCredential == "" {
+		if installed && (f.InstalledSolution == "" || f.InstalledAudience == "" || f.InstalledCredential == "") {
 			t.Fatal("required conformance fixture missing: the kill-switch cases need an installed solution and its workload credential (InstalledSolution, InstalledAudience, InstalledCredential)")
 		}
 		var l lines
@@ -109,6 +112,9 @@ func (c *client) killSwitches(t *testing.T, ctx context.Context, f Fixture) {
 		var err error
 		if l.viewerHeld, err = l.issueViewer(); err != nil {
 			t.Fatalf("the viewer is issued nothing before anything was suspended: %v", err)
+		}
+		if !installed {
+			return l
 		}
 		if l.installationHeld, err = l.issueInstallation(); err != nil {
 			t.Fatalf("the installed solution is issued nothing before anything was suspended: %v", err)
@@ -154,7 +160,7 @@ func (c *client) killSwitches(t *testing.T, ctx context.Context, f Fixture) {
 	}
 
 	c.run(t, f, "a suspended person is refused at Issue and at Check by a suspension's own reason; lifting restores; the history is kept", func(t *testing.T, c *client, f Fixture) {
-		l := open(t, c, f)
+		l := open(t, c, f, false)
 		person := subject("PERSON", str(l.viewer, "person_id"))
 		before := len(history(t, c, l.asAdmin, "PERSON", str(l.viewer, "person_id")))
 		lifted(t, c, l.asAdmin, person)
@@ -173,7 +179,8 @@ func (c *client) killSwitches(t *testing.T, ctx context.Context, f Fixture) {
 		_, err = c.call(l.asViewer, authorityService, "Delegate", map[string]any{"module": f.WorkloadModule, "purpose": "conformance",
 			"scopes": []any{map[string]any{"resource_kind": f.ReadKind, "actions": []any{"read"}}}})
 		suspendedRefusal(t, "a suspended person delegating on their session", err)
-		standing(t, c, "the installed solution, which the person's suspension does not name", l.issueInstallation, l.installationHeld)
+		// Nobody else is stopped: the administrator still operates the switch.
+		c.must(t, l.asAdmin, authorityService, "ListSuspensions", map[string]any{})
 
 		back, err := resume(c, l.asAdmin, person)
 		if err != nil {
@@ -211,7 +218,7 @@ func (c *client) killSwitches(t *testing.T, ctx context.Context, f Fixture) {
 	})
 
 	c.run(t, f, "a suspended installation and a suspended agent are refused at Issue and at Check; one release of an agent stops no other; lifting restores", func(t *testing.T, c *client, f Fixture) {
-		l := open(t, c, f)
+		l := open(t, c, f, true)
 		for name, s := range map[string]map[string]any{
 			"installation": subject("INSTALLATION", f.InstalledSolution),
 			"agent":        subject("AGENT", f.InstalledAudience),
@@ -244,7 +251,7 @@ func (c *client) killSwitches(t *testing.T, ctx context.Context, f Fixture) {
 		if f.Suspension == nil || f.Suspension.Suspend == nil || f.Suspension.Resume == nil {
 			t.Fatal("required conformance fixture missing: how the host's operator suspends and resumes (Suspension)")
 		}
-		l := open(t, c, f)
+		l := open(t, c, f, true)
 		organisation := subject("ORGANIZATION", f.Organization)
 		_, err := suspend(c, l.asAdmin, organisation)
 		notSuspendedRefusal(t, "an administrator suspending their own organisation", err, codes.PermissionDenied)
@@ -297,7 +304,10 @@ func (c *client) killSwitches(t *testing.T, ctx context.Context, f Fixture) {
 	})
 
 	c.run(t, f, "suspend, resume and their history are an organisation administrator's for their own organisation's subjects, and denied to everyone else", func(t *testing.T, c *client, f Fixture) {
-		l := open(t, c, f)
+		l := open(t, c, f, false)
+		if f.InstalledSolution == "" {
+			t.Fatal("required conformance fixture missing: an installation's id to name (InstalledSolution)")
+		}
 		other := as(ctx, signIn(t, c, f.OtherAdminToken))
 		viewer, admin := str(l.viewer, "person_id"), str(l.admin, "person_id")
 		person := subject("PERSON", viewer)
@@ -326,7 +336,7 @@ func (c *client) killSwitches(t *testing.T, ctx context.Context, f Fixture) {
 		}
 		_, err = suspend(c, l.asAdmin, subject("PERSON", str(colleague, "person_id")))
 		notSuspendedRefusal(t, "an administrator suspending another administrator", err, codes.PermissionDenied)
-		c.must(t, as(ctx, colleague), "host.installation.v1.InstallationService", "List", map[string]any{"organization_id": f.Organization})
+		c.must(t, as(ctx, colleague), authorityService, "ListSuspensions", map[string]any{})
 		_, err = c.call(l.asAdmin, authorityService, "Suspend", map[string]any{"subject": person})
 		notSuspendedRefusal(t, "a suspension that states no reason", err, codes.InvalidArgument)
 		_, err = c.call(l.asAdmin, authorityService, "Suspend", map[string]any{"subject": map[string]any{"id": viewer}, "reason": suspensionWhy})
