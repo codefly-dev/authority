@@ -128,7 +128,12 @@ local restart even with `DURABILITY=store`; the installations, grants and
 spent nonces do.
 
 Identity is not journaled, here or anywhere: it is the host's (the fixture
-locally, the identity provider in production) and is read again at boot.
+locally, the identity provider in production) and is read again at boot. So a
+membership changed while the local authority ran (a fixture person taken out
+of a team or a group) is the fixture's again after a restart; the epoch that
+ended their capabilities is kept. The signed delivery records are not
+journaled either: the run delivers each module's manifest again, which the
+core reads as a replay of the generation it holds.
 
 ## The hop's admission key
 
