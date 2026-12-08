@@ -1886,8 +1886,14 @@ Then, with no other change to how the host calls the suite:
 - **Within a claimed profile a missing case still fails.** A fixture the
   host omits fails the case, as before. After a whole run, `Main` fails the
   binary when an entry point of a claimed profile never ran or a case of one
-  never ran, naming each. A run narrowed with `-run` or `-skip` proves what it
-  ran and is not held to the whole claim.
+  never ran, naming each. Cases are tracked by name for `Run`; the other
+  entry points are tracked as called or not, and a few subtests still skip
+  where a host declares it lacks what they probe (listed in
+  [the suite's README](libraries/conformance/go/README.md#profiles-what-a-host-claims)).
+- **A narrowed run does not check the claim, and cannot pass for one.**
+  Under `-run`, `-skip` or `-list` `Main` prints `conformance: claim NOT
+  checked: narrowed run`, and with `CONFORMANCE_REQUIRE_CLAIM=1` it fails.
+  CI and `make unit` set the variable.
 - A claim that cannot be proven is refused before any test runs: an unknown
   profile, a profile without the ones it rests on, and a profile that holds
   no case yet.
@@ -1901,7 +1907,9 @@ Each case of `Run` belongs to exactly one profile, in
 the authority and session interfaces only; a host arranges the fixture's
 roles by its own means. One case spans two: "a callee refuses what does not
 verify, by name" is `core`, and its last step, a role revoked through the
-installation interface, runs when `installations` is claimed too. A case
+installation interface, runs when `installations` is claimed too; a claim of
+`core` alone holds revocation at the next check through the delegation case
+only. A case
 added without a profile fails by name when it runs, and
 `TestEveryCaseOfTheHostSuiteIsInOneProfile` fails first, from the source.
 
@@ -1929,6 +1937,13 @@ build and the hop cannot disagree. A service that stands in for a host (the
 local authority) is not held to declaring, as before, and is still refused a
 declaration that says two things.
 
+The command holds the package to publishing what it reads: a module a run
+admits with no package manifest, a catalog that is not the manifest's and a
+contract whose digest the catalog does not match are refused, and a method of
+a served service is read whether the catalog records it or not. Comparing the
+contracts with the services' sources stays the package gate's test
+(`TestModules`); a build runs both.
+
 - As a build step: `make policy-gate`, the first step of `make verify`, runs
   `tools/packagegate/cmd/policygate` over every module. CI runs the same
   command in the `tools/packagegate` job.
@@ -1943,12 +1958,14 @@ was written in it.
 
 [`docs/invariants.md`](docs/invariants.md) lists each security property the
 contract promises, its status (held, partly, open) and the conformance case
-or test that holds it: 48 today, 31 held, 9 partly, 8 open. The partly-held
+or test that holds it: 48 today, 29 held, 11 partly, 8 open. The partly-held
 and open rows say what is missing and where it is expected from.
 `TestTheInvariantCatalogueCitesWhatExists`
 (`libraries/conformance/go/catalogue_test.go`) fails when a cited case or
 test no longer exists, when a held row cites nothing checkable, and when the
-stated count is not the rows'.
+stated count is not the rows', and when a table row does not read. It checks
+that a citation exists, not that the test asserts the whole sentence; a row
+is held only when every clause of it is asserted by something it cites.
 
 ### Impersonation
 
@@ -1980,8 +1997,10 @@ refuse. A host is held to two cases instead:
 
 - `core`: "no call of the session interface opens a session as another
   person". The only calls of the published contract that answer a session
-  are `SignIn`, `Current`, `OpenRoleView` and `OpenTeamCast`; none of their
-  requests names a person; `PersonSession` carries no field; and a header
+  are `SignIn`, `Current`, `OpenRoleView` and `OpenTeamCast`; each takes
+  exactly the request fields the contract defines today, an allowlist, so a
+  field added to one fails until it is reviewed and listed;
+  `PersonSession` carries no field; and a header
   naming another person changes neither `Current` nor the owner of what is
   issued. A host whose published contract adds a call that answers a session
   fails by that call's name.

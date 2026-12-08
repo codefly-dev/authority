@@ -459,9 +459,42 @@ func TestMain(m *testing.M) {
 `Run` and `RunParallel` then run the claimed profiles' cases alone and report
 each profile left out as one skipped subtest. An entry point of an unclaimed
 profile fails where it is called. After a whole run `Main` fails the binary
-when an entry point or a case of a claimed profile never ran: within a claimed
-profile nothing is optional, and a missing fixture still fails its case. A
-binary that declares nothing claims everything it runs, as before.
+when a required entry point of a claimed profile never ran, or a case of
+`Run` in a claimed profile never ran. A binary that declares nothing claims
+everything it runs, as before.
+
+What the claim tracks, and what it does not:
+
+- **Tracked by name:** every case of `Run` / `RunParallel`. A required
+  fixture a host omits fails its case, as before.
+- **Tracked as a whole:** `RunSolutionPrincipalTarget`, `RunArtifacts` and
+  `RunAccess`. `Main` knows each was called, not which of its subtests ran;
+  their own fixture checks fail a missing fixture.
+- **Not required:** `RunAccessRevisions`.
+- **Still skipped inside a claimed profile**, each naming why, where the
+  host declares it does not have the thing probed:
+  `ReviewOfferNotServed` (the reviewed-offer comparison of the declaration
+  case, `solution_declaration.go`); a nil `AccessCase.InstalledRead` (the
+  owner-alone subtest of H11) and a host that gives a reinstall a new
+  installation id (the last step of H13), both in `access_cases.go`; a nil
+  `AccessCase.Lag` (the cases of `RunAccessRevisions` that hold the reader
+  behind); and two subtests of `module_page_roles.go` that skip when the step
+  before them, which has already failed the case, issued nothing.
+- **A claim of `core` alone has no role-revoked-at-the-next-check step.** The
+  last step of "a callee refuses what does not verify, by name" revokes a role
+  through the installation interface and runs only when `installations` is
+  claimed. At `core`, revocation at the next check is held by the delegation
+  case alone ("a delegation issues as its grantor through its module, until
+  revoked").
+
+**A narrowed run does not check the claim.** Under `-run`, `-skip` or `-list`
+`Main` cannot tell a case that was filtered from one that is missing, so it
+checks nothing and prints `conformance: claim NOT checked: narrowed run (…)`.
+`go test` shows a passing package's output only with `-v`, so the line alone
+is not enough: set `CONFORMANCE_REQUIRE_CLAIM=1` and a run that did not check
+its claim fails. This repository's CI and `make unit` set it. A job that
+shards a claiming package with `-run` therefore fails until it runs that
+package whole.
 
 | Entry point | Profile |
 | --- | --- |
@@ -474,6 +507,12 @@ A new case of `Run` is registered in `profile_cases.go` in the change that
 adds it: unregistered, it fails by name on every host, and this package's
 `TestEveryCaseOfTheHostSuiteIsInOneProfile` fails before that. A new profile
 or entry point is one entry in `profiles.go`.
+
+The composition case "a delivery that is unsigned, or changed after it was
+signed, is refused and composes nothing" delivers under the workload
+`conformance-unsigned` (`DeliveryCredential("conformance-unsigned")`): a
+manifest with no envelope, and one under the envelope of another document,
+are each refused with a reason, and nobody is issued anything at the module.
 
 Two cases hold a host to the contract's rule on impersonation (no host may
 open a session as another person; see the repository README): the core case

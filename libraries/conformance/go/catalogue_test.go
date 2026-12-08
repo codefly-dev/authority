@@ -62,6 +62,25 @@ func TestACatalogueCitationThatWentStaleIsNamed(t *testing.T) {
 			}
 		})
 	}
+	// A subtest is a t.Run name: a string that is only a message of the file
+	// is not one.
+	message := []catalogueRow{{"INV-1", "held", "`subtest: conformance/access.go#conformance: %v`"}}
+	if problems := catalogueProblems(message, "1 invariants: 1 held, 0 partly, 0 open", sourceIndex{root: root}); len(problems) != 1 || !strings.Contains(problems[0], "does not name") {
+		t.Fatalf("a string that names no t.Run: problems = %q", problems)
+	}
+	// A table row that does not read is an error, never a row left out.
+	for name, text := range map[string]string{
+		"a row with no status cell":        "| ID | Property | Status | Held by |\n| --- | --- | --- | --- |\n| INV-1 | a property | `case: x` |\n",
+		"a row whose id is not an id":      "| ID | Property | Status | Held by |\n| --- | --- | --- | --- |\n| INV-one | a property | held | `case: x` |\n",
+		"a row written without its spaces": "|INV-1|a property|held|`case: x`|\n",
+	} {
+		if rows, _, err := parseCatalogue(text); err == nil {
+			t.Fatalf("%s was read as %v", name, rows)
+		}
+	}
+	if rows, _, err := parseCatalogue("| Status | Meaning |\n| --- | --- |\n| `held` | a table of something else |\n\n| ID | Property | Status | Held by |\n| --- | --- | --- | --- |\n| INV-1 | a property | held | `case: x` |\n"); err != nil || len(rows) != 1 {
+		t.Fatalf("a catalogue with another table beside its rows: %v, %v", rows, err)
+	}
 	// An open row may cite nothing checked, and a test that exists and does
 	// not pass yet.
 	open := []catalogueRow{{"INV-1", "open", "`pending: later`"}, {"INV-2", "open", "`test: conformance/profiles_test.go#TestAClaimIsHeldToEveryCaseOfItsProfiles`"}, {"INV-3", "held", held}}
@@ -73,9 +92,11 @@ func TestACatalogueCitationThatWentStaleIsNamed(t *testing.T) {
 type catalogueRow struct{ id, status, heldBy string }
 
 var (
-	rowPattern      = regexp.MustCompile(`^\| (INV-\d+) \| .* \| (\S+) \| (.*) \|$`)
-	countPattern    = regexp.MustCompile(`\*\*(\d+ invariants: \d+ held, \d+ partly, \d+ open)\.\*\*`)
-	citationPattern = regexp.MustCompile("`([^`]*)`")
+	headerPattern    = regexp.MustCompile(`^\|\s*ID\s*\|\s*Property\s*\|\s*Status\s*\|\s*Held by\s*\|$`)
+	separatorPattern = regexp.MustCompile(`^\|[\s:|-]+\|$`)
+	rowPattern       = regexp.MustCompile(`^\| (INV-\d+) \| .* \| (\S+) \| (.*) \|$`)
+	countPattern     = regexp.MustCompile(`\*\*(\d+ invariants: \d+ held, \d+ partly, \d+ open)\.\*\*`)
+	citationPattern  = regexp.MustCompile("`([^`]*)`")
 )
 
 // shorthands are the path prefixes the catalogue writes citations with.
@@ -91,18 +112,43 @@ func readCatalogue(path string) ([]catalogueRow, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	rows, stated, err := parseCatalogue(string(data))
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", path, err)
+	}
+	return rows, stated, nil
+}
+
+// parseCatalogue reads every row of every invariant table. A table is the
+// rows under a header "| ID | Property | Status | Held by |"; a row of one
+// that does not read, and a line anywhere that names an invariant in a table
+// row and does not read, is an error: a row is never dropped from the count.
+func parseCatalogue(text string) ([]catalogueRow, string, error) {
 	var rows []catalogueRow
 	stated := ""
-	for _, line := range strings.Split(string(data), "\n") {
+	inTable := false
+	for _, line := range strings.Split(text, "\n") {
 		if m := countPattern.FindStringSubmatch(line); m != nil {
 			stated = m[1]
 		}
-		if !strings.HasPrefix(line, "| INV-") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "|") {
+			inTable = false
+			continue
+		}
+		if headerPattern.MatchString(trimmed) {
+			inTable = true
+			continue
+		}
+		if !inTable && !strings.Contains(trimmed, "INV-") {
+			continue // a table of something else
+		}
+		if separatorPattern.MatchString(trimmed) {
 			continue
 		}
 		m := rowPattern.FindStringSubmatch(line)
 		if m == nil {
-			return nil, "", fmt.Errorf("%s: a row does not read as | id | property | status | held by |: %.80s", path, line)
+			return nil, "", fmt.Errorf("a row does not read as | INV-n | property | status | held by |: %.80s", line)
 		}
 		rows = append(rows, catalogueRow{id: m[1], status: m[2], heldBy: m[3]})
 	}
@@ -191,9 +237,15 @@ func (s sourceIndex) problem(form, file, name string) string {
 			if form == "test" && n.Recv == nil && n.Name.Name == name && strings.HasPrefix(name, "Test") {
 				found = true
 			}
-		case *ast.BasicLit:
-			if form == "subtest" && n.Kind == token.STRING {
-				if s, err := strconv.Unquote(n.Value); err == nil && s == name {
+		case *ast.CallExpr:
+			// A subtest is a t.Run given exactly that name, not any string
+			// of the file.
+			sel, ok := n.Fun.(*ast.SelectorExpr)
+			if form != "subtest" || !ok || sel.Sel.Name != "Run" || len(n.Args) != 2 {
+				return true
+			}
+			if lit, ok := n.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if s, err := strconv.Unquote(lit.Value); err == nil && s == name {
 					found = true
 				}
 			}
