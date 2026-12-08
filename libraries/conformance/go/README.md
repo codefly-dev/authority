@@ -441,3 +441,42 @@ included, is an empty list; a revoke or leaving the team drops one at once;
 another organization's installation never appears, and a caller of another
 organization is refused naming it (`held_installations.go`). A contract without
 `ListHeld` fails that case alone.
+
+## Profiles: what a host claims
+
+Every case belongs to a profile (`profiles.go`, the registry): `core` (the
+authority and session interfaces), `installations` (installations and
+composition, role views and casts, artifacts), `access`, and `production`,
+which is registered and holds no case yet. A host declares what it claims
+once per test binary:
+
+```go
+func TestMain(m *testing.M) {
+	os.Exit(conformance.Main(m, conformance.Core, conformance.Installations))
+}
+```
+
+`Run` and `RunParallel` then run the claimed profiles' cases alone and report
+each profile left out as one skipped subtest. An entry point of an unclaimed
+profile fails where it is called. After a whole run `Main` fails the binary
+when an entry point or a case of a claimed profile never ran: within a claimed
+profile nothing is optional, and a missing fixture still fails its case. A
+binary that declares nothing claims everything it runs, as before.
+
+| Entry point | Profile |
+| --- | --- |
+| `Run`, `RunParallel` | `core` and `installations`, case by case (`profile_cases.go`) |
+| `RunSolutionPrincipalTarget`, `RunArtifacts` | `installations` |
+| `RunAccess` | `access` |
+| `RunAccessRevisions` | `access`, for a host that serves revision minimums; never required by the claim |
+
+A new case of `Run` is registered in `profile_cases.go` in the change that
+adds it: unregistered, it fails by name on every host, and this package's
+`TestEveryCaseOfTheHostSuiteIsInOneProfile` fails before that. A new profile
+or entry point is one entry in `profiles.go`.
+
+Two cases hold a host to the contract's rule on impersonation (no host may
+open a session as another person; see the repository README): the core case
+"no call of the session interface opens a session as another person", and in
+`RunSolutionPrincipalTarget` "a role view and a cast stay the session of the
+person who opened them".

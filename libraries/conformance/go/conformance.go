@@ -369,7 +369,10 @@ func Run(t *testing.T, conn grpc.ClientConnInterface, descriptors []byte, f Fixt
 	if err != nil {
 		t.Fatalf("conformance: %v", err)
 	}
+	enter(t, SuiteHost)
+	c.claim = declared
 	run(t, c, f)
+	declared.unclaimed(t)
 }
 
 func run(t *testing.T, c *client, f Fixture) {
@@ -383,6 +386,7 @@ func run(t *testing.T, c *client, f Fixture) {
 	c.installationIdentity(t, ctx, f)
 	c.currentInstallation(t, ctx, f)
 	c.sessionDisplayNames(t, ctx, f)
+	c.noImpersonation(t, ctx, f)
 	c.bindingRefusals(t, ctx, f)
 	c.forwardedContext(t, ctx, f)
 	c.run(t, f, "parent per-kind limits survive audience changes", func(t *testing.T, c *client, f Fixture) {
@@ -522,6 +526,9 @@ func run(t *testing.T, c *client, f Fixture) {
 			_, err := c.call(ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": str(short, "token"), "audience": f.Audience})
 			refused(t, err, codes.Unauthenticated, "expired")
 		})
+		if !c.claims(t, Installations, "a role revoked through the installation interface is refused at the next check") {
+			return
+		}
 		if f.InstalledSolution == "" {
 			t.Fatal("required conformance fixture missing: staleness needs an installation")
 		}
@@ -1120,6 +1127,8 @@ type client struct {
 	factory Factory
 	conn    grpc.ClientConnInterface
 	files   *protoregistry.Files
+	// claim is the profiles the host claims; nil claims every profile.
+	claim *claim
 }
 
 func newClient(conn grpc.ClientConnInterface, descriptors []byte) (*client, error) {

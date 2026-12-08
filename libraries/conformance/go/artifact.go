@@ -55,6 +55,7 @@ type ArtifactCase struct {
 // RunArtifacts proves a host decides artifact consent as every host does.
 func RunArtifacts(t *testing.T, conn grpc.ClientConnInterface, descriptors []byte, f ArtifactCase) {
 	t.Helper()
+	enter(t, SuiteArtifacts)
 	c, err := newClient(conn, descriptors)
 	if err != nil {
 		t.Fatalf("conformance: %v", err)

@@ -114,6 +114,7 @@ var accessDecisionRequests = map[string][]string{
 // resources of its own and can run alone.
 func RunAccess(t *testing.T, conn grpc.ClientConnInterface, descriptors []byte, f AccessCase) {
 	t.Helper()
+	enter(t, SuiteAccess)
 	newAccessSuite(t, conn, descriptors, f).cases(t)
 }
 

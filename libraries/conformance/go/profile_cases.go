@@ -1,0 +1,98 @@
+package conformance
+
+import "slices"
+
+// hostCases is the profile of each case of the host suite (Run, RunParallel),
+// by the name the case runs under. Every case is registered: one that is not
+// fails by name when it runs, and the package's own test fails before that.
+//
+// A case is Core when it calls the authority and session interfaces only.
+// A case that delivers a manifest, reads or changes an installation, or
+// issues as an installation is Installations.
+var hostCases = map[string]Profile{
+	// Keys and sessions.
+	"keys name one Ed25519 key and an issuer":                                             Core,
+	"a fixture person signs in and an unknown token is refused":                           Core,
+	"every fixture person listed signs in as that person":                                 Core,
+	"a page asks who its bearer is, and a bearer naming no session is refused":            Core,
+	"Current names the person and organization for display":                               Core,
+	"no call of the session interface opens a session as another person":                  Core,
+	"only the hop registers an admission key, published apart from the Work Context keys": Core,
+
+	// Issue and Check for a person.
+	"a person is issued, checked, and refused elsewhere":               Core,
+	"an empty ask means everything the owner holds at the audience":    Core,
+	"the permission matrix holds, allow and deny":                      Core,
+	"a person without grants cannot use an installed audience":         Core,
+	"every refusal reaches the caller with a reason":                   Core,
+	"the authority answers which resources a context covers, by grant": Core,
+	// Its last step, a role revoked through the installation interface, runs
+	// when Installations is claimed too (client.claims).
+	"a callee refuses what does not verify, by name":                          Core,
+	"a module authenticates the forwarded context against the published keys": Core,
+
+	// Workloads, bindings and hops.
+	"an empty workload organization with ambiguous installations is refused": Core,
+	"an empty workload organization with none installations is refused":      Core,
+	"a workload is issued its own binding and nothing it did not declare":    Core,
+	"a child hop attenuates and names its actor and its binding":             Core,
+	"a child naming an undeclared binding is refused by name":                Core,
+	"a child naming the wrong binding audience is refused by name":           Core,
+	"a child naming no binding is refused by name":                           Core,
+	"a child widening its owner's current binding grants is refused by name": Core,
+	"a delegate chain inherits the owner's authority at each audience":       Core,
+	"a lookup through a binding carries only the binding's lookup scopes":    Core,
+	"parent per-kind limits survive audience changes":                        Core,
+	"child target projection preserves explicit delegation restrictions":     Core,
+
+	// Delegations.
+	"a delegation issues as its grantor through its module, until revoked":                                   Core,
+	"a delegation asked for with a lifetime carries when it ends and ends then, and none asked carries none": Core,
+
+	// Composition: signed delivery and what a delivery declares.
+	"a manifest moves only forward and a lower generation is refused by name":                             Installations,
+	"a check naming a method applies what the module's delivery declares":                                 Installations,
+	"a resource limited scope passes method admission without becoming kind wide":                         Installations,
+	"a delivery read again with a field the host learned is a re-read of its generation":                  Installations,
+	"a delivered solution role grants authority at its own audience":                                      Installations,
+	"a solution user reaches a consumed module without an organization grant":                             Installations,
+	"a solution binding root carries its delivered role grants":                                           Installations,
+	"a person with no solution role is refused with a reason":                                             Installations,
+	"a solution role cannot exceed the delivered binding ceiling":                                         Installations,
+	"a delivered solution route distinguishes requires from any checked caller":                           Installations,
+	"a signed solution role cannot exceed the served manifest ceiling":                                    Installations,
+	"a solution's roles and permissions are exactly its declaration":                                      Installations,
+	"a module page is installed by composition; its roles decide who is listed for it and who may use it": Installations,
+	"a page's call goes through its target's binding, the person present, named by the module edge alone": Installations,
+
+	// Installations: inventory, lifecycle, consent, isolation, their own work.
+	"a module tool binding carries the person's solution role":                                                            Installations,
+	"installation inventory is an administrator read":                                                                     Installations,
+	"an uninstalled audience is a failed precondition":                                                                    Installations,
+	"a module reads only its current installation":                                                                        Installations,
+	"an installation acts for itself":                                                                                     Installations,
+	"an installation issue authenticates its own solution workload":                                                       Installations,
+	"an installation issue verifies the installation exists":                                                              Installations,
+	"an installation issue authenticates the installed solution":                                                          Installations,
+	"an installation issue cannot name a different organization":                                                          Installations,
+	"an installation owner survives successive module actors":                                                             Installations,
+	"installation-owned role scopes cover only what the installation owns":                                                Installations,
+	"installation acknowledgement gates exposure and revocation ends authority":                                           Installations,
+	"an installation survives delivery":                                                                                   Installations,
+	"consent covers what a role reaches through the solution":                                                             Installations,
+	"consent covers the scopes a role names through a binding, not the operations they open":                              Installations,
+	"every installation call stays inside the caller's organization, and an absent installation answers as a foreign one": Installations,
+	"an organisation role decides administration only: an administrator with no role on an installation is refused at every module, and nobody's own session holds anything at a module that declares no roles": Installations,
+}
+
+// casesOf is the host suite's cases of one profile, sorted.
+func casesOf(p Profile) []string {
+	var out []string
+	for name, profile := range hostCases {
+		if profile == p {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}

@@ -175,6 +175,7 @@ var principalUUID = regexp.MustCompile(`^(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}
 // passes both. See the README for the list.
 func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, descriptors []byte, f SolutionPrincipalCase) {
 	t.Helper()
+	enter(t, SuiteSolutionPrincipal)
 	c, err := newClient(conn, descriptors)
 	if err != nil {
 		t.Fatalf("conformance: %v", err)
@@ -666,6 +667,9 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 	})
 	t.Run("a person casts a session onto a team they are a member of or whose roles they could grant: it holds what the team holds and nothing of their own, says so, and is refused by name otherwise", func(t *testing.T) {
 		sp.teamCast(t)
+	})
+	t.Run("a role view and a cast stay the session of the person who opened them: neither is another person's, and what each is issued is owned by the caller", func(t *testing.T) {
+		sp.sessionsStayTheCallers(t)
 	})
 	t.Run("a person leaving the organization loses the solution's data at once", func(t *testing.T) {
 		sp.grant(t, A, "user", sp.person(t, f.OrgLeaver))
