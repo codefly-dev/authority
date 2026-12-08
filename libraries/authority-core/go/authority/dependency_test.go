@@ -364,32 +364,59 @@ func TestAnApprovalOfOneDependencyApprovesNoOtherAtTheSameAudience(t *testing.T)
 	exactly(t, h.must(h.consume(maya, decide.DependencyPrefix+depSummarize)), "vault.blob", h.principalOf("desk"), []string{"read"})
 }
 
-// Nor does another method of the same module: Rewrite's approved write is
-// not Summarize's. After the desk widens Summarize, unapproved, a capability
-// narrowed to reading notes, which Rewrite refuses, gets no write through
-// Summarize, and neither does one admitted to both.
+// Nor does another method of the same module: the write approved for one
+// method is not Summarize's. This is the deputy the review reproduced: after
+// the desk redelivers Summarize widened to write, unapproved, a capability
+// narrowed to reading notes is refused for the method whose write was
+// approved, and must get no write through Summarize, nor the vault's Put.
+// Run with the approved-write method sorting before and after Summarize, so
+// no order of the approved rows hides it.
 func TestAnUnapprovedWideningIsNotGrantedOnAnotherMethodsApproval(t *testing.T) {
-	h := dependencyHarness(t)
-	if _, err := h.svc.ApplyModule(h.ctx, depDesk(2, "read", "write")); err != nil {
-		t.Fatal(err)
-	}
-	if up, err := h.svc.UpgradeAvailable(h.ctx, h.stored(acme, "front")); err != nil || !up {
-		t.Fatalf("the widening offers no upgrade: %v %v", up, err)
-	}
-	write := owned("vault.blob", h.principalOf("desk"), []string{"write"})
-	dev := h.atDesk("dev", "front")
-	_, err := h.consume(dev, decide.DependencyPrefix+depSummarize, write)
-	refused(t, err, "beyond what the approved service dependency")
-	narrowed := h.must(h.svc.IssueChild(h.ctx, h.must(h.svc.IssueForPerson(h.ctx, h.person("dev"), authority.IssueRequest{Audience: "front", Binding: "desk"})).Token,
-		authority.Workload{Module: "front"}, authority.IssueRequest{Binding: "desk", Scopes: []*basev1.WorkScopeV1{owned("desk.note", h.principal(acme, "front"), []string{"read"})}}))
-	_, err = h.consume(narrowed, decide.DependencyPrefix+depRewrite)
-	refused(t, err, "triggers no dependency")
-	_, err = h.consume(narrowed, decide.DependencyPrefix+depSummarize, write)
-	refused(t, err, "beyond what the approved service dependency")
-	out := h.must(h.consume(narrowed, decide.DependencyPrefix+depSummarize))
-	exactly(t, out, "vault.blob", h.principalOf("desk"), []string{"read"})
-	if _, _, _, err := h.svc.CheckMethod(h.ctx, out.Token, "vault", depPut, false); err == nil {
-		t.Fatal("the vault admitted Put on Summarize's approved read")
+	for _, writer := range []string{depRewrite, "/desk.Desk/Zap"} {
+		desk := func(generation uint64, summarize ...string) domain.Module {
+			m := depDesk(generation, summarize...)
+			m.Methods[writer] = m.Methods[depRewrite]
+			m.Dependencies[1].Method = writer
+			if writer != depRewrite {
+				delete(m.Methods, depRewrite)
+			}
+			return m
+		}
+		h := bareHarness(t)
+		for _, m := range []domain.Module{depVault(), desk(1, "read"), depSolution("front")} {
+			if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.install(acme, "front")
+		h.grant("front", domain.AdminRole, "dev")
+		// Approved: Summarize reads, writer writes. Now the unapproved v2.
+		if _, err := h.svc.ApplyModule(h.ctx, desk(2, "read", "write")); err != nil {
+			t.Fatal(err)
+		}
+		if up, err := h.svc.UpgradeAvailable(h.ctx, h.stored(acme, "front")); err != nil || !up {
+			t.Fatalf("%s: the widening offers no upgrade: %v %v", writer, up, err)
+		}
+		write := owned("vault.blob", h.principalOf("desk"), []string{"write"})
+		// Admitted to both methods, and still no write through Summarize.
+		_, err := h.consume(h.atDesk("dev", "front"), decide.DependencyPrefix+depSummarize, write)
+		refused(t, err, "beyond what the approved service dependency")
+		narrowed := h.must(h.svc.IssueChild(h.ctx, h.must(h.svc.IssueForPerson(h.ctx, h.person("dev"), authority.IssueRequest{Audience: "front", Binding: "desk"})).Token,
+			authority.Workload{Module: "front"}, authority.IssueRequest{Binding: "desk", Scopes: []*basev1.WorkScopeV1{owned("desk.note", h.principal(acme, "front"), []string{"read"})}}))
+		_, err = h.consume(narrowed, decide.DependencyPrefix+writer)
+		refused(t, err, "triggers no dependency")
+		_, err = h.consume(narrowed, decide.DependencyPrefix+depSummarize, write)
+		refused(t, err, "beyond what the approved service dependency")
+		// Asking for nothing in particular gives the approved read, never
+		// the delivered write, and the vault refuses Put on it.
+		out := h.must(h.consume(narrowed, decide.DependencyPrefix+depSummarize))
+		exactly(t, out, "vault.blob", h.principalOf("desk"), []string{"read"})
+		if _, _, _, err := h.svc.CheckMethod(h.ctx, out.Token, "vault", depPut, false); err == nil {
+			t.Fatalf("%s: the vault admitted Put on Summarize's approved read", writer)
+		}
+		if _, _, _, err := h.svc.CheckMethod(h.ctx, out.Token, "vault", depGet, false); err != nil {
+			t.Fatalf("%s: the approved read is refused: %v", writer, err)
+		}
 	}
 }
 
