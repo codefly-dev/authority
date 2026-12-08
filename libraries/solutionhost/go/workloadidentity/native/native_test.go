@@ -1,7 +1,9 @@
 package native
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -258,4 +260,53 @@ func TestALoadedAttesterFollowsItsRunsLaterDeclarations(t *testing.T) {
 	if _, err := attester.Attest(context.Background(), token, "accounts"); !errors.Is(err, workloadidentity.ErrUnavailable) {
 		t.Fatalf("an anchor rewritten by another run is refused, not followed: %v", err)
 	}
+}
+
+// A credential binds the key the launcher delivered to the process, and the
+// attestation reports it; one that binds none reports none.
+func TestAttestReportsTheKeyTheLauncherBound(t *testing.T) {
+	issuer, attester := issuerAndAttester(t)
+	public, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := issuer.Issue(subject().BindKey(public), "accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := attester.Attest(context.Background(), token, "accounts")
+	if err != nil || !bytes.Equal(got.Credential.BoundKey, public) {
+		t.Fatalf("bound key = %x, %v", got.Credential.BoundKey, err)
+	}
+	unbound, err := issuer.Issue(subject(), "accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := attester.Attest(context.Background(), unbound, "accounts"); err != nil || got.Credential.BoundKey != nil {
+		t.Fatalf("an unbound credential reports key %x, %v", got.Credential.BoundKey, err)
+	}
+	if strings.Contains(string(mustPayload(t, unbound)), `"key"`) {
+		t.Fatal("an unbound credential carries a key claim")
+	}
+}
+
+// A binding that is not one canonical Ed25519 public key is never issued.
+func TestAMalformedKeyBindingIsNeverIssued(t *testing.T) {
+	issuer, _ := issuerAndAttester(t)
+	for name, key := range map[string]string{"too short": "AAAA", "not base64url": "!!!", "padded": base64.StdEncoding.EncodeToString(make([]byte, 32))} {
+		s := subject()
+		s.Key = key
+		if _, err := issuer.Issue(s, "accounts"); err == nil {
+			t.Errorf("%s: issued", name)
+		}
+	}
+}
+
+func mustPayload(t *testing.T, token string) []byte {
+	t.Helper()
+	payload, err := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return payload
 }
