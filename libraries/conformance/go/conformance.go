@@ -114,6 +114,9 @@ type Fixture struct {
 	Lookup *LookupCase
 	// Delegation is a required grant a person makes to a module.
 	Delegation *DelegationCase
+	// Suspension is the host's operator, required: how an organisation is
+	// suspended and resumed, which no caller of the interface may do.
+	Suspension *SuspensionCase
 	// SignAuthority signs the authority's own document delivered with a manifest,
 	// with the key SignManifest signs with. Required for method-policy conformance.
 	SignAuthority func(document []byte) (envelope []byte, err error)
@@ -389,6 +392,8 @@ func run(t *testing.T, c *client, f Fixture) {
 	c.noImpersonation(t, ctx, f)
 	c.bindingRefusals(t, ctx, f)
 	c.forwardedContext(t, ctx, f)
+	c.killSwitches(t, ctx, f)
+	c.delegationRevocation(t, ctx, f)
 	c.run(t, f, "parent per-kind limits survive audience changes", func(t *testing.T, c *client, f Fixture) {
 		if f.ParentLimits == nil {
 			t.Fatal("fixture supplies no parent-limit round trip")
