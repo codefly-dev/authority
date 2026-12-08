@@ -638,6 +638,9 @@ func (f *fixture) module(kind string) domain.Module {
 		ResourceKinds: []*basev1.WorkScopeV1{{ResourceKind: "storetest.item", Actions: []string{"read", "write"}}},
 		Bindings:      map[string]domain.Binding{"store": {ID: "store", Audience: "store", InvokeScopes: read, HeadlessScopes: read, LookupScopes: read}},
 		Methods:       map[string]domain.MethodPolicy{"/s.S/Read": {Requires: read}, "GET /open": {AnyCheckedCaller: true}}}
+	// A declared service dependency is authority an administrator approves:
+	// a store that drops it keeps an approved declaration that grants none.
+	m.Dependencies = []domain.ServiceDependency{{Method: "/s.S/Read", Binding: "store", Scopes: read}}
 	if kind == domain.KindSolution {
 		onward := []*basev1.WorkScopeV1{{ResourceKind: "storetest.onward", Actions: []string{"read"}}}
 		m.Roles = map[string][]*basev1.WorkScopeV1{domain.AdminRole: read, "reader": append(slices.Clone(read), onward...)}
@@ -705,6 +708,10 @@ func sameModule(t *testing.T, got, want domain.Module) {
 		for id, scopes := range bindings {
 			ok = ok && sameScopes(got.Through[role][id], scopes)
 		}
+	}
+	ok = ok && len(got.Dependencies) == len(want.Dependencies)
+	for i, d := range want.Dependencies {
+		ok = ok && i < len(got.Dependencies) && got.Dependencies[i].Method == d.Method && got.Dependencies[i].Binding == d.Binding && sameScopes(got.Dependencies[i].Scopes, d.Scopes)
 	}
 	if !ok {
 		t.Errorf("module reads %+v, want %+v", got, want)

@@ -71,6 +71,12 @@ func decideRoleChange(tx Tx, caller *Person, r RoleRequest, list, revoke bool) (
 	if r.PersonID != "" {
 		if p, err := memberRecord(tx, inst.Organization, r.PersonID); err == nil {
 			change.Subject = &p
+		} else if source, serr := consentingInstallation(tx, r.PersonID); serr != nil {
+			return inst, serr
+		} else if source != nil {
+			// The subject is a solution installation's principal: a
+			// target-solution consent (decide.ConsentedRoles).
+			change.SubjectInstallation = source
 		}
 	}
 	if r.TeamID != "" && !revoke && !list {
@@ -191,6 +197,22 @@ func (s *Service) RevokeRoleReporting(ctx context.Context, caller Person, r Role
 		sealed, err := sealedAlong(tx, inst)
 		if err != nil {
 			return err
+		}
+		// A target-solution consent revoked: what its installation was
+		// issued on it is sealed to that installation, or to a module its
+		// bindings reach, never to this one.
+		if source, err := consentingInstallation(tx, r.PersonID); err != nil {
+			return err
+		} else if source != nil && source.Organization == inst.Organization {
+			along, err := sealedAlong(tx, *source)
+			if err != nil {
+				return err
+			}
+			for _, id := range along {
+				if !slices.Contains(sealed, id) {
+					sealed = append(sealed, id)
+				}
+			}
 		}
 		for _, person := range subjects {
 			for _, id := range sealed {

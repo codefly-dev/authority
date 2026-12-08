@@ -338,6 +338,11 @@ func FromCore(in *solutionhost.ModuleManifest) domain.Module {
 		m.Principal = in.Authority.Principal
 	}
 	m.SourceGovernance = scopesOf(in.Authority.SourceGovernance)
+	// Declared service dependencies ride on core's signed manifest alone, as
+	// the governing scopes do: one carrier, so nothing to disagree with.
+	for _, d := range in.Authority.ServiceDependencies {
+		m.Dependencies = append(m.Dependencies, domain.ServiceDependency{Method: d.Method, Binding: d.Binding, Scopes: scopesOf(d.Scopes)})
+	}
 	for _, kind := range in.Authority.ResourceKinds {
 		m.ResourceKinds = append(m.ResourceKinds, &basev1.WorkScopeV1{ResourceKind: kind, Actions: []string{scope.AnyAction}})
 	}

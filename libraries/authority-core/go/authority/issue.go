@@ -595,6 +595,11 @@ func (s *Service) issueForInstallation(ctx context.Context, w Workload, installa
 			return err
 		}
 		heldHere = scope.Intersect(agent, audience.ResourceKinds)
+		// Another solution's data is reached only with that solution's
+		// consent, decided before anything else about the way there.
+		if heldHere, err = withTargetConsent(tx, inst, audience, heldHere); err != nil {
+			return err
+		}
 		if audience.Principal != solution.Principal {
 			if r.Binding == "" {
 				return domain.Refuse("the installation acting for itself reaches %s only through an operation binding its solution declares; it names no binding", audience.Principal)
@@ -790,6 +795,9 @@ func (s *Service) issueChild(ctx context.Context, parent string, actor Workload,
 				return err
 			}
 			heldHere = scope.Intersect(agent, audience.ResourceKinds)
+			if heldHere, err = withTargetConsent(tx, inst, audience, heldHere); err != nil {
+				return err
+			}
 			// The agent is held to the reach its installation's consent
 			// approved, as its holders are.
 			approved, _, capped, err := s.approvedReach(tx, reachOwner{agent: inst.PrincipalID}, audience.Name)
@@ -801,6 +809,17 @@ func (s *Service) issueChild(ctx context.Context, parent string, actor Workload,
 			}
 		default:
 			heldHere = verified.EffectiveScopes()
+		}
+		// A declared service dependency is the one hop that carries what the
+		// acting module declares, not what the owner holds at the audience:
+		// decided, and bounded, in dependencyGrant. The owner was read above,
+		// so a person who left or an installation uninstalled ends it first.
+		method, dependency := decide.DependencyOperation(r.Operation)
+		if dependency {
+			if heldHere, err = s.dependencyGrant(tx, verified, am, audience, binding, r.Binding, method); err != nil {
+				return err
+			}
+			bounded, sourceCeiling, through = false, nil, heldHere
 		}
 		// A solution's roles select its principal's data; a module page's
 		// select its composition installation's at an audience that checks
@@ -817,8 +836,10 @@ func (s *Service) issueChild(ctx context.Context, parent string, actor Workload,
 		if r.Operation == "headless" && claims.GetOwnerPrincipalId() != am.Principal {
 			return domain.Refuse("binding %q's headless scopes are %s acting for nobody; a hop for %s invokes or looks up", r.Binding, am.Name, claims.GetOwnerPrincipalId())
 		}
-		if through, err = decide.ScopesFor(binding, r.Operation, "invoke"); err != nil {
-			return err
+		if !dependency {
+			if through, err = decide.ScopesFor(binding, r.Operation, "invoke"); err != nil {
+				return err
+			}
 		}
 		ceiling := scope.Intersect(heldHere, through)
 		if bounded {
@@ -839,6 +860,9 @@ func (s *Service) issueChild(ctx context.Context, parent string, actor Workload,
 			// owner-selected through a solution.
 			asked := decide.Unselect(audience, r.Scopes)
 			if !scope.Attenuates(asked, ceiling) {
+				if dependency {
+					return domain.Refuse("the ask is beyond what the approved service dependency of %s through binding %q carries", method, r.Binding)
+				}
 				return decide.Child(r.Binding, confined)
 			}
 			scopes = scope.Normalize(asked)

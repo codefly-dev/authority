@@ -128,6 +128,11 @@ type Module struct {
 	// module governs no source. It grants nothing: a host asks whether the
 	// person is issued the scope there.
 	SourceGovernance []*basev1.WorkScopeV1 `json:",omitempty"`
+	// Dependencies are the calls the module declares it makes for itself
+	// while serving one of its own methods (ServiceDependency), read from
+	// core's signed manifest. Nil and empty are one declaration, omitted from
+	// the review digest, so a module declaring none keeps the digest it had.
+	Dependencies []ServiceDependency `json:",omitempty"`
 	// OwnerAware: the module compares a resource's owner with an
 	// owner-selected scope, so it may receive one.
 	OwnerAware bool
@@ -156,6 +161,19 @@ const NoInstallationRole = "none"
 // to a live target; it is not a target UUID, route alias or binding id.
 type EdgeDependency struct {
 	Module, Presence string
+}
+
+// ServiceDependency declares that serving Method, one of the module's own
+// methods, consumes Scopes at the audience of Binding, one of its own
+// bindings. It is the one authority a module holds that no owner granted at
+// the audience, and it is held only as declared: the hop is issued on the
+// chain of an owner whose capability is admitted to Method, for exactly these
+// scopes, on the module's own data there, and only where an administrator
+// approved a reach that lists it (decide.ReachDependency). Nothing is issued
+// on the declaration alone.
+type ServiceDependency struct {
+	Method, Binding string
+	Scopes          []*basev1.WorkScopeV1
 }
 
 // MethodPolicy is one method's declaration: exactly one of its fields is set.

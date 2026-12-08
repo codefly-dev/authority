@@ -230,6 +230,13 @@ func (s *Service) listResources(ctx context.Context, token, audience, kind, acti
 				}
 				rows = scope.Intersect(effective, h)
 			}
+			// What a declared service dependency carried is its actor's own
+			// data there, held by no role of the person's.
+			own, derr := s.dependencyResources(tx, wc, effective, at)
+			if derr != nil {
+				return derr
+			}
+			rows = scope.Normalize(append(rows, own...))
 		}
 		out = grantsOf(rows, kind, action)
 		return nil

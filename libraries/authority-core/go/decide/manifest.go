@@ -33,6 +33,9 @@ func ValidateModule(m domain.Module) error {
 	if err := sourceGovernance(m); err != nil {
 		return err
 	}
+	if err := serviceDependencies(m); err != nil {
+		return err
+	}
 	return noOwners(m)
 }
 

@@ -18,6 +18,10 @@ const (
 	ReachRole    = "role"    // the role's own scopes, on the target
 	ReachBinding = "binding" // the target, then each module it reaches, acting for the holder
 	ReachPerson  = "person"  // an edge the target's page reaches on the holder's own session
+	// ReachDependency: a module the holder can call, acting for itself on the
+	// holder's chain, through a service dependency it declares for a method
+	// the holder's capability there is admitted to (domain.ServiceDependency).
+	ReachDependency = "dependency"
 )
 
 // The confinements of a solution's role on its own target
@@ -192,6 +196,7 @@ func reach(target domain.Module, literal, owned Scopes, addressed map[string]Sco
 			add(next, []string{target.Name, next.Name}, ReachPerson, "", nil)
 		}
 	}
+	dependencyRows(target, modules, rows, add)
 	out := make([]domain.ReachRow, 0, len(rows))
 	for _, key := range slices.Sorted(maps.Keys(rows)) {
 		row := *rows[key]
@@ -205,6 +210,64 @@ func reach(target domain.Module, literal, owned Scopes, addressed map[string]Sco
 		out = append(out, row)
 	}
 	return out
+}
+
+// dependencyRows adds what the holder's chains can cause through declared
+// service dependencies: wherever what a chain carries at a module is admitted
+// to a method that module declares a dependency for, the dependency's scopes
+// at its binding's audience, within the binding and what the audience serves
+// ("dependency"). A dependency row's own scopes can trigger a dependency of
+// the module it reaches, so the pass repeats until nothing grows. What is
+// carried at a module is read as the union of its rows: a static maximum, as
+// every row is; issuance admits the one capability presented to the method.
+// The consent that approves a reach therefore approves each dependency in it,
+// and one a later delivery declares or widens is a row the receipt does not
+// hold (ReachWidens).
+func dependencyRows(target domain.Module, modules map[string]domain.Module, rows map[string]*domain.ReachRow, add func(m domain.Module, path []string, via, confinement string, scopes Scopes)) {
+	textOf := func(scopes Scopes) string {
+		var b strings.Builder
+		for _, sc := range scope.Normalize(scopes) {
+			b.WriteString(scopeText(sc).key())
+		}
+		return b.String()
+	}
+	for grew := true; grew; {
+		grew = false
+		carried, paths := map[string]Scopes{}, map[string][]string{}
+		for _, key := range slices.Sorted(maps.Keys(rows)) {
+			row := rows[key]
+			if row.Via == ReachPerson {
+				continue
+			}
+			carried[row.Module] = append(carried[row.Module], row.Scopes...)
+			if _, ok := paths[row.Module]; !ok {
+				paths[row.Module] = row.Path
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(carried)) {
+			m := target
+			if name != target.Name {
+				m = moduleNamed(modules, name)
+			}
+			for _, d := range NormalizeDependencies(m.Dependencies) {
+				b, declared := m.Bindings[d.Binding]
+				next, composed := modules[b.Audience]
+				if !declared || !composed || AdmitMethod(m, d.Method, carried[name]) != nil {
+					continue
+				}
+				consumed := scope.Intersect(scope.Intersect(d.Scopes, BindingScopes(b)), next.ResourceKinds)
+				if len(consumed) == 0 {
+					continue
+				}
+				key, before := next.Name+"\x00"+ReachDependency+"\x00", ""
+				if row, ok := rows[key]; ok {
+					before = textOf(row.Scopes)
+				}
+				add(next, append(slices.Clone(paths[name]), next.Name), ReachDependency, "", consumed)
+				grew = grew || textOf(rows[key].Scopes) != before
+			}
+		}
+	}
 }
 
 // Through is what a capability holding held carries at next over one

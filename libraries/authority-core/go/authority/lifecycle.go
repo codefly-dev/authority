@@ -153,6 +153,7 @@ func asStored(m domain.Module) domain.Module {
 	if len(m.EdgeDependencies) == 0 {
 		m.EdgeDependencies = nil
 	}
+	m.Dependencies = decide.NormalizeDependencies(m.Dependencies)
 	return m
 }
 
@@ -1321,6 +1322,11 @@ func (s *Service) revoke(tx Tx, inst domain.Installation) error {
 		return err
 	}
 	if err := tx.BumpAuthorizationRevision(inst.Organization); err != nil {
+		return err
+	}
+	// The consents it held on other solutions end with it: a reinstall
+	// reuses its principal, and holds none until granted again.
+	if err := endConsentsHeldBy(tx, inst); err != nil {
 		return err
 	}
 	return tx.DeleteRoleGrants(inst.ID)

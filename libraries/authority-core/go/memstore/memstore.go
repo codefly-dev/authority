@@ -532,6 +532,13 @@ func cloneModule(m domain.Module) domain.Module {
 	m.EdgeDependencies = slices.Clone(m.EdgeDependencies)
 	m.ResourceKinds = cloneScopes(m.ResourceKinds)
 	m.SourceGovernance = cloneScopes(m.SourceGovernance)
+	if m.Dependencies != nil {
+		dependencies := make([]domain.ServiceDependency, len(m.Dependencies))
+		for i, d := range m.Dependencies {
+			dependencies[i] = domain.ServiceDependency{Method: d.Method, Binding: d.Binding, Scopes: cloneScopes(d.Scopes)}
+		}
+		m.Dependencies = dependencies
+	}
 	bindings := make(map[string]domain.Binding, len(m.Bindings))
 	for id, b := range m.Bindings {
 		b.InvokeScopes, b.HeadlessScopes, b.LookupScopes = cloneScopes(b.InvokeScopes), cloneScopes(b.HeadlessScopes), cloneScopes(b.LookupScopes)

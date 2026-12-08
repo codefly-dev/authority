@@ -95,6 +95,7 @@ func Widens(approved, next domain.Module) []string {
 			}
 		}
 	}
+	out = append(out, dependencyWidens(approved, next)...)
 	if next.InstallationRole != approved.InstallationRole && next.InstallationRole != domain.NoInstallationRole {
 		if next.InstallationRole == "" {
 			out = append(out, "installation role left to the installer")

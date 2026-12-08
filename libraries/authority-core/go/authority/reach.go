@@ -196,6 +196,9 @@ func (s *Service) reconvergeReach(ctx context.Context, tx Tx, applied string, be
 type reachCell struct {
 	scopes   Scopes
 	policies map[string]domain.MethodPolicy
+	// dependency is what the role's holders cause there through declared
+	// service dependencies alone (decide.ReachDependency).
+	dependency Scopes
 }
 
 // reachIndex is a reach by role, then by module, for enforcement.
@@ -214,6 +217,9 @@ func indexReach(reach map[string][]domain.ReachRow) reachIndex {
 				cell = reachCell{policies: map[string]domain.MethodPolicy{}}
 			}
 			cell.scopes = scope.Normalize(append(cell.scopes, row.Scopes...))
+			if row.Via == decide.ReachDependency {
+				cell.dependency = scope.Normalize(append(cell.dependency, row.Scopes...))
+			}
 			for op, p := range row.Policies {
 				cell.policies[op] = p
 			}
