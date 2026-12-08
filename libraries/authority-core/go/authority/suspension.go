@@ -16,8 +16,11 @@ import (
 // SuspensionTx is the part of a transaction that keeps suspensions: the
 // record behind Suspend and Resume. A host's store implements it on the same
 // transaction as Tx, so a suspension commits with its journal row and a check
-// reads it in the snapshot it decides in. It has no delete: a suspension is
-// lifted, never removed.
+// reads it in the snapshot it decides in. Every transaction of such a store
+// implements it, Read's and Write's alike, a decorator's included: one that
+// kept a suspension on Write and hid it on Read would place what no check
+// enforces (storetest.RunSuspensions holds both). It has no delete: a
+// suspension is lifted, never removed.
 //
 // It is apart from Tx so that a store written before kill switches existed
 // still compiles. Over such a store nothing can be suspended (Suspend, Resume
