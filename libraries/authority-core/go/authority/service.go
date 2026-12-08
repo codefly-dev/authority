@@ -224,8 +224,23 @@ func (s *Service) verifier(ctx context.Context, audience string) (*workcontext.V
 	return &workcontext.Verifier{Issuer: s.cfg.Issuer, Audience: audience, Keys: keys, VerificationKeys: typed, Revisions: s.src, Replay: s.cfg.Replay, Seals: s.src, Grants: grants, Now: s.cfg.Clock}, nil
 }
 
-// Verify checks a capability for the audience the caller is.
+// Verify checks a capability for the audience the caller is: core's verifier
+// (signature, window, replay, revision, seal, epoch), the host's session
+// ledger, and what none of those carries, read live (stillStands): a
+// delegation it was issued under revoked since, and a standing suspension of
+// anything it names.
 func (s *Service) Verify(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
+	verified, err := s.verify(ctx, token, audience)
+	if err != nil {
+		return nil, err
+	}
+	return verified, nil
+}
+
+// verify is Verify that, when it refuses a capability core's verifier and the
+// session ledger admitted, still answers that capability beside the refusal:
+// what a decision told to the host names as proven.
+func (s *Service) verify(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
 	v, err := s.verifier(ctx, audience)
 	if err != nil {
 		return nil, err
@@ -235,12 +250,15 @@ func (s *Service) Verify(ctx context.Context, token, audience string) (*workcont
 		// A seal, a grant or a membership moved since issue: say so by name.
 		return nil, fmt.Errorf("the capability was revoked: %w", err)
 	}
-	if err == nil && s.cfg.CheckSession != nil && verified.Context().GetOwnerPrincipalKind() == "human" {
+	if err != nil {
+		return nil, err
+	}
+	if s.cfg.CheckSession != nil && verified.Context().GetOwnerPrincipalKind() == "human" {
 		if err = s.cfg.CheckSession(ctx, rootSession(verified.Context())); err != nil {
 			return nil, err
 		}
 	}
-	return verified, err
+	return verified, s.stillStands(ctx, verified.Context())
 }
 
 type noGrants struct{}

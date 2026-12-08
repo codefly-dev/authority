@@ -927,6 +927,12 @@ func (s *Service) derive(ctx context.Context, verified *workcontext.Verified, am
 			if err := v.Recheck(ctx, verified); err != nil {
 				return Issued{}, err
 			}
+			// The recheck reads revisions and seals; a delegation the parent
+			// was issued under, revoked while the child was signed, moves
+			// neither, and nor does a suspension placed meanwhile.
+			if err := s.stillStands(ctx, claims); err != nil {
+				return Issued{}, err
+			}
 			return Issued{token, signed}, nil
 		}
 	}

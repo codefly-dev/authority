@@ -3,11 +3,13 @@ package authority
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/decide"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/scope"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/workcontext"
 )
 
@@ -97,7 +99,11 @@ const DefaultMaxDelegationTTL = 7 * 24 * time.Hour
 
 // RevokeDelegation ends a delegation: its grantor may, and so may an
 // administrator of its organization acting there. Anyone else learns nothing,
-// not even that it exists. Its capabilities are refused at once.
+// not even that it exists. Its capabilities are refused at once: every
+// capability carries, on its actor chain, the id of each delegation it was
+// issued under, a child keeps its parent's chain, and every verification
+// reads those delegations (delegationsStandIn). Nothing else in the
+// organization is invalidated.
 func (s *Service) RevokeDelegation(ctx context.Context, who Person, id string) (domain.Delegation, error) {
 	var d domain.Delegation
 	err := s.store.Write(ctx, func(tx Tx) error {
@@ -121,9 +127,9 @@ func (s *Service) RevokeDelegation(ctx context.Context, who Person, id string) (
 		if err := tx.PutDelegation(d); err != nil {
 			return err
 		}
-		if err := tx.BumpAuthorizationRevision(d.Organization); err != nil {
-			return err
-		}
+		// No organization revision moves: only what was issued under this
+		// delegation ends (delegationsStandIn), not every capability in the
+		// organization.
 		return s.journal(ctx, tx, domain.Event{Kind: domain.DelegationRevoked, Organization: d.Organization, Actor: who.ID, Subject: d.ID,
 			Detail: map[string]string{"module": d.Module}})
 	})
@@ -296,4 +302,36 @@ func delegableScopes(tx Tx, p domain.Person, m domain.Module, scopes Scopes) (Sc
 	}
 
 	return holdings, nil
+}
+
+// delegationsStandIn refuses a capability issued under a delegation revoked
+// since: its own, or one a parent it descends from was issued under. An actor
+// chain names each delegation it came through (a hop made without one names
+// its session there, which is no delegation and is passed over), and a child
+// is built from its parent's chain, so one revoked delegation ends exactly
+// the capabilities derived from it and no other in its organization. A
+// delegation that ended by expiring is not read here: the signed expiry of
+// what it issued was bounded by its end.
+//
+// It is read at every verification, so the refusal comes on the next check,
+// and again after a child is signed, so a revocation concurrent with an
+// issuance is never refreshed into new authority (Service.stillStands).
+func delegationsStandIn(tx Tx, wc *basev1.WorkContextV1) error {
+	for _, hop := range wc.GetActorChain() {
+		id := hop.GetDelegationId()
+		if id == "" {
+			continue
+		}
+		d, err := tx.Delegation(id)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err // the store's own failure: nothing is admitted on it
+		}
+		if d.Revoked {
+			return fmt.Errorf("the capability was revoked: delegation %s, which it was issued under, is revoked: %w", id, workcontext.ErrRevoked)
+		}
+	}
+	return nil
 }
