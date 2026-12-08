@@ -281,6 +281,12 @@ func (c *client) deliver(ctx context.Context, f Fixture, alias, kind string, gen
 // deliverPage delivers as deliver does, with page as core's manifest's
 // frontend: nil delivers a component without a page.
 func (c *client) deliverPage(ctx context.Context, f Fixture, page *solutionhost.Frontend, alias, kind string, generation uint64, kinds []string, document map[string]any, skew uint64, bindings ...solutionhost.AuthorityBinding) (protoreflect.Message, error) {
+	return c.deliverDeclaring(ctx, f, page, alias, kind, generation, kinds, document, skew, nil, bindings...)
+}
+
+// deliverDeclaring delivers as deliverPage does, with dependencies as the
+// service dependencies core's signed manifest declares.
+func (c *client) deliverDeclaring(ctx context.Context, f Fixture, page *solutionhost.Frontend, alias, kind string, generation uint64, kinds []string, document map[string]any, skew uint64, dependencies []solutionhost.ServiceDependency, bindings ...solutionhost.AuthorityBinding) (protoreflect.Message, error) {
 	if f.SignManifest == nil || f.DeliveryCredential == nil {
 		return nil, fmt.Errorf("composition requires a release signer and delivery workload credential")
 	}
@@ -307,6 +313,7 @@ func (c *client) deliverPage(ctx context.Context, f Fixture, page *solutionhost.
 	if len(bindings) > 0 {
 		manifest.Authority.Bindings = bindings
 	}
+	manifest.Authority.ServiceDependencies = dependencies
 	// The two signed carriers are projections of one authored declaration:
 	// what the authority document says of the installation role, core's
 	// manifest says too.
@@ -1091,6 +1098,8 @@ func run(t *testing.T, c *client, f Fixture) {
 	c.installationSurvivesDelivery(t, ctx, f)
 	c.reachConsent(t, ctx, f)
 	c.reachThroughConsent(t, ctx, f)
+	c.serviceDependencies(t, ctx, f)
+	c.targetSolutionConsent(t, ctx, f)
 	c.installationReread(t, ctx, f)
 	c.organizationIsolation(t, ctx, f)
 	c.admissionKeys(t, ctx, f)
