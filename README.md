@@ -2677,6 +2677,37 @@ shared core's tests (`unattended_composition_test.go`).
 and what it already minted lives out its window (fifteen minutes at most)
 unless the identity or the minter is suspended.
 
+## The production host profile (2026-12-08)
+
+What a host that serves real people adds to what the local authority does is
+stated in [docs/production-profile.md](docs/production-profile.md), with the
+cases that hold a host to it (`conformance.RunProduction`). In short:
+
+- **Tokens (decided).** Every host issues Work Contexts; the contract's token
+  format does not change. A production host holds the signing key in a key
+  service, behind a `crypto.Signer`, in either suite the contract admits
+  (Ed25519, ML-DSA-87).
+- **Keys.** `authority.Keyring` publishes the next, current and previous key
+  versions through `Keys`: a key is published before it signs, the one it
+  replaces verifies while it stays published, and a withdrawn one verifies
+  nothing from the next `Check`.
+- **Durable state.** Installations, what they own and the spent single-use
+  capabilities survive a restart. The local authority keeps them in memory by
+  default and in its own store with `host-profile` `DURABILITY=store`
+  (`memstore.Open`, the store's migration 2): this is the durable ownership
+  the 0.3.1 note above says a host keeps.
+- **The hop's admission key.** The window the 0.3.4 note above leaves open (a
+  captured hop credential registering first) is closed when the launcher
+  binds the key in the credential (`native.Subject.Key`):
+  `RegisterAdmissionKey` then admits that key and no other, and
+  `REQUIRE_BOUND_ADMISSION_KEY=true` refuses a credential that binds none.
+  The CLI does not bind it yet, so a local run's window is unchanged until it
+  does.
+- **Teams from the identity provider.** A host may feed teams from verified
+  groups through the core's `GroupSource` port
+  (`Service.ApplyVerifiedGroups`); a person removed from a group loses the
+  team's roles on the next check.
+
 ## Verify the authority
 
 Run `make verify` with Go, Node 24, uv, Docker, Codefly and access to the
@@ -2684,6 +2715,10 @@ playground's pinned modules and native agents. The edge UI package requires
 GitHub Packages read access through `NODE_AUTH_TOKEN`. Set `HOP_TEST_POSTGRES` to a
 disposable PostgreSQL connection URI usable by both pgx and asyncpg. The Go
 and Python replay-store suites create their test state there, as in CI.
+`AUTHORITY_STORE_TEST_DATABASE_URL`, an owner login that may create databases,
+runs the local authority's own store tests (approvals, the durable journal and
+replay store, the service restarted over its store, the production profile on
+Postgres); unset, those are skipped by name and the rest still runs.
 
 The gate checks every tracked Go module with vet and the race detector, the
 ordinary-build reach performance guard, both language clients, the role plan

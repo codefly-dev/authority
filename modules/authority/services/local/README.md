@@ -37,7 +37,10 @@ populated-parent fixture or cross-host conformance coverage.
 |---|---|---|
 | who exists, what they hold, what is installed by fixture | `code/fixtures/<name>.yaml`, selected by the run | re-read: fixture, not state |
 | the composition: each module's manifest, generation and bindings | memory, re-delivered by the run | re-delivered |
-| sessions, delegations, installations and role grants made at runtime | memory (the core's `memstore`) | forgotten |
+| delegations, installations and what each owns, role grants, revisions, role views and access grants made at runtime | memory (the core's `memstore`) by default; **the store**, `authority_state`, with `host-profile` `DURABILITY=store` | forgotten by default; **kept** with `DURABILITY=store` |
+| single-use capabilities already spent | memory by default; **the store**, `spent_capabilities`, with `DURABILITY=store` | forgotten by default; **kept** with `DURABILITY=store` |
+| the hop's registered admission keys and each instance's pin | memory by default; **the store** with `DURABILITY=store` | forgotten by default; **kept** until each lease lapses |
+| sessions, and the signing key | memory | forgotten: people sign in again, and nothing issued before verifies |
 | **approvals**: a person's consent to one exact artifact for one installation | **the module's [store](../store/README.md)**, `approvals` table, when the run composes it; memory otherwise | **kept**: a run of the approved artifact is answered after a restart, and a revoked one stays refused |
 
 **How it chooses.** `code/work.go` (`storeFor`) reads the store's
@@ -479,6 +482,28 @@ header-list limit and accepted that same call with a 16 KiB limit. Before
 enabling v2, test the largest expected signed context and its companion
 metadata through every client, proxy and server on the request path. The
 required limit depends on the claims and other headers that travel with them.
+
+### Host profile
+
+`configurations/local/host-profile.env` states what a run asks beyond the
+local profile; the shipped values are the local profile, and a run that
+delivers none boots the same way. `DURABILITY=store` keeps the authority's
+records, the spent single-use capabilities and the hop's registrations in the
+module's store (it refuses to boot when the run composes no store);
+`REQUIRE_BOUND_ADMISSION_KEY=true` refuses a hop credential that binds no
+admission key. An unknown value prevents startup.
+[docs/production-profile.md](../../../../docs/production-profile.md) states
+what each is for and what a production host needs beyond both.
+
+A fixture may state identity-provider groups that feed teams:
+
+```yaml
+groups:
+  - {organization: acme, id: idp-finance, team: finance, members: [maya]}
+```
+
+A team a group feeds holds exactly the group's people, whatever `teams:` says
+of it, and this host's own membership calls refuse it.
 
 ## Work nobody is present for, and the two optional interfaces
 
