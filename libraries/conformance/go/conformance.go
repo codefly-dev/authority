@@ -1081,6 +1081,7 @@ func run(t *testing.T, c *client, f Fixture) {
 		refused(t, err, codes.FailedPrecondition, "generation")
 	})
 	c.resourceMethod(t, ctx, f)
+	c.unsignedDelivery(t, ctx, f)
 	c.installationLifecycle(t, ctx, f)
 	c.installationSurvivesDelivery(t, ctx, f)
 	c.reachConsent(t, ctx, f)

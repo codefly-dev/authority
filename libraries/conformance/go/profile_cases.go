@@ -50,6 +50,7 @@ var hostCases = map[string]Profile{
 	"a delegation asked for with a lifetime carries when it ends and ends then, and none asked carries none": Core,
 
 	// Composition: signed delivery and what a delivery declares.
+	"a delivery that is unsigned, or changed after it was signed, is refused and composes nothing":        Installations,
 	"a manifest moves only forward and a lower generation is refused by name":                             Installations,
 	"a check naming a method applies what the module's delivery declares":                                 Installations,
 	"a resource limited scope passes method admission without becoming kind wide":                         Installations,

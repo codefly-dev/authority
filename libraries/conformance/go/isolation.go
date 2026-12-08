@@ -14,6 +14,7 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-client/go/stamp"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // organizationIsolation: an administrator acts on no organization but their
@@ -141,6 +142,21 @@ func (c *client) admissionKeys(t *testing.T, ctx context.Context, f Fixture) {
 			if str(k, "key_id") == id || str(k, "purpose") != "work-context" {
 				t.Fatalf("an admission key is never a Work Context key: %v", k)
 			}
+		}
+		// The registered key signs admissions and nothing else: a capability
+		// re-signed with it, while it is published, does not verify.
+		sess := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.ViewerToken})
+		token := str(c.must(t, as(ctx, sess), "host.authority.v1.AuthorityService", "Issue", map[string]any{"person": map[string]any{}, "audience": f.Audience}), "token")
+		c.must(t, ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": token, "audience": f.Audience})
+		payload, _, _ := strings.Cut(token, ".")
+		raw, err := base64.RawURLEncoding.DecodeString(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged := payload + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(ed25519.NewKeyFromSeed(seed[:]), raw))
+		_, err = c.call(ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": forged, "audience": f.Audience})
+		if status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("a capability signed by the hop's published admission key must be Unauthenticated, got %v", err)
 		}
 		_, err = register(f.WorkloadCredential, public)
 		refused(t, err, codes.PermissionDenied, "hop")

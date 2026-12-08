@@ -3,7 +3,6 @@ package conformance
 import (
 	"context"
 	"slices"
-	"strings"
 	"testing"
 
 	"google.golang.org/grpc/metadata"
@@ -16,7 +15,9 @@ import (
 // held to is that its published contract adds none and that nothing a caller
 // writes beside its bearer changes who the session is:
 //   - the only calls answering a session are SignIn, Current, OpenRoleView and
-//     OpenTeamCast, and none of their requests names a person;
+//     OpenTeamCast, and each takes exactly the request fields the contract
+//     defines, none of which names a person: a field added to one fails here
+//     until it is reviewed and listed;
 //   - a person-owned Issue names nobody (PersonSession carries no field);
 //   - a header naming another person changes neither Current nor the owner of
 //     what is issued.
@@ -25,11 +26,17 @@ import (
 // (principalSuite.sessionsStayTheCallers), and they only narrow, or exchange
 // the caller's own holdings for one team's.
 
-// sessionOpeners are the calls of the session interface that answer a session.
-var sessionOpeners = []string{"SignIn", "Current", "OpenRoleView", "OpenTeamCast"}
-
-// personNaming are the words a field naming a person is spelled with.
-var personNaming = []string{"person", "user", "subject", "principal", "email", "member", "impersonat", "act_as", "behalf"}
+// sessionOpeners are the calls of the session interface that answer a
+// session, each with every field its request may carry. It is an allowlist:
+// SignIn takes the caller's own credential, a view the caller's installation
+// and roles, a cast a team, and none a person. A new call or a new field is
+// refused until it is added here, by someone who checked it names nobody.
+var sessionOpeners = map[string][]string{
+	"SignIn":       {"fixture_token"},
+	"Current":      {},
+	"OpenRoleView": {"installation_id", "roles"},
+	"OpenTeamCast": {"team_id"},
+}
 
 // claimedIdentityHeaders are headers a caller could write to name a person.
 var claimedIdentityHeaders = []string{"x-person-id", "x-user-id", "x-impersonate", "x-act-as", "x-on-behalf-of", "x-forwarded-user", "x-original-user", "person-id", "sub"}
@@ -77,11 +84,12 @@ func (c *client) impersonationProblems() []string {
 		if m.Output().FullName() != "host.session.v1.Session" {
 			continue
 		}
-		if !slices.Contains(sessionOpeners, string(m.Name())) {
+		allowed, defined := sessionOpeners[string(m.Name())]
+		if !defined {
 			problems = append(problems, "host.session.v1.SessionService."+string(m.Name())+" answers a session and the contract defines no such call: no host may offer impersonation")
 			continue
 		}
-		problems = append(problems, personFields(m.Input())...)
+		problems = append(problems, unlistedFields(m.Input(), allowed)...)
 	}
 	if person, err := c.files.FindDescriptorByName("host.authority.v1.PersonSession"); err == nil {
 		if fields := person.(protoreflect.MessageDescriptor).Fields(); fields.Len() > 0 {
@@ -91,15 +99,14 @@ func (c *client) impersonationProblems() []string {
 	return problems
 }
 
-// personFields names each field of a session-opening request that could name
-// a person.
-func personFields(request protoreflect.MessageDescriptor) []string {
+// unlistedFields names each field of a session-opening request the contract
+// does not define for it.
+func unlistedFields(request protoreflect.MessageDescriptor, allowed []string) []string {
 	var problems []string
 	fields := request.Fields()
 	for i := range fields.Len() {
-		name := string(fields.Get(i).Name())
-		if slices.ContainsFunc(personNaming, func(word string) bool { return strings.Contains(name, word) }) {
-			problems = append(problems, string(request.FullName())+"."+name+" names a person on a call that answers a session: a session is the caller's own")
+		if name := string(fields.Get(i).Name()); !slices.Contains(allowed, name) {
+			problems = append(problems, string(request.FullName())+"."+name+" is a field the contract does not define on a call that answers a session: a session is the caller's own, and a new field is reviewed before it is allowed")
 		}
 	}
 	return problems
