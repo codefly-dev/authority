@@ -187,6 +187,8 @@ type fixtureFile struct {
 	SyntheticIdentities []FixtureSyntheticIdentity `yaml:"synthetic_identities"`
 	AgentTools          []FixtureAgentTools        `yaml:"agent_tools"`
 	AgentBounds         string                     `yaml:"agent_bounds"`
+	// Groups are identity-provider groups that feed teams (groups.go).
+	Groups []FixtureGroup `yaml:"groups"`
 }
 
 // FixtureModule is one module the fixture composes: its name, which is its
@@ -234,8 +236,11 @@ type State struct {
 	named       map[string]bool
 	members     map[string]map[string][]string
 	installStep InstallStep
+	// groups are the identity-provider groups the fixture states, each
+	// feeding a team (groups.go).
+	groups groups
 	// Approvals are the artifacts people have consented to: in memory until a
-	// run that composes the store swaps in its Postgres (work.go approvalsFor).
+	// run that composes the store swaps in its Postgres (work.go storeFor).
 	Approvals Approvals
 	// unattended is the host's synthetic identities, agent tool declarations
 	// and the decisions it was told (unattended.go).
@@ -348,6 +353,11 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 // Service is the core this host issues and decides through.
 func (s *State) Service() *authority.Service { return s.svc }
 
+// Store is the store the core writes to: the process's own, or one opened on
+// a journal (NewOn). It is the host's to seed and to inspect; every decision
+// goes through Service.
+func (s *State) Store() *memstore.Store { return s.store }
+
 // Access is the access service (codefly.dev/access) over the same core and
 // the same in-memory store: grants on a collection, a document or a version.
 func (s *State) Access() *access.Service { return s.access }
@@ -434,6 +444,12 @@ func (s *State) LoadFixture(ctx context.Context, data []byte) error {
 			s.store.PutTeam(p.Organization, team)
 		}
 	}
+	if err := s.loadGroupsLocked(f.Groups); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	// A team a group feeds holds exactly the group's people, from the start.
+	s.seatGroupsLocked()
 	s.mu.Unlock()
 	if err := s.loadUnattended(f); err != nil {
 		return err
@@ -668,6 +684,10 @@ func (s *State) LeaveTeam(ctx context.Context, person, team string) error {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: person %q", ErrUnknown, person)
 	}
+	if s.groupFedLocked(p.Organization, team) {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: team %q is fed by an identity-provider group; its members change in the provider", ErrForbidden, team)
+	}
 	p.Teams = slices.DeleteFunc(slices.Clone(p.Teams), func(t string) bool { return t == team })
 	s.people[person] = p
 	s.store.PutPerson(domain.Person{ID: p.ID, Organization: p.Organization, Roles: slices.Clone(p.Roles), Teams: slices.Clone(p.Teams)})
@@ -691,6 +711,9 @@ func (s *State) JoinTeam(ctx context.Context, person, team string) error {
 	}
 	if !exists {
 		return fmt.Errorf("%w: team %q", ErrUnknown, team)
+	}
+	if s.groupFed(p.Organization, team) {
+		return fmt.Errorf("%w: team %q is fed by an identity-provider group; its members change in the provider", ErrForbidden, team)
 	}
 	s.mu.Lock()
 	p, ok = s.people[person]

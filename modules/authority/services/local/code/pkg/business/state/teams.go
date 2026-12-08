@@ -96,7 +96,8 @@ func (s *State) seat(person, org, team string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.people[person]
-	if !ok || p.Organization != org || slices.Contains(p.Teams, team) {
+	// A team a group feeds holds the provider's people and no others.
+	if !ok || p.Organization != org || slices.Contains(p.Teams, team) || s.groupFedLocked(org, team) {
 		return
 	}
 	p.Teams = append(slices.Clone(p.Teams), team)

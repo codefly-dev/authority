@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/core/resources"
 	"github.com/codefly-dev/core/workcontext"
 )
@@ -23,7 +24,11 @@ func TestAdviceIsServedOnlyInTheRunNamedLocal(t *testing.T) {
 		if got := localRun(); got != want {
 			t.Errorf("%s=%q: local run %v, want %v", resources.EnvironmentPrefix, environment, got, want)
 		}
-		if got := coreConfig("k", key).Advisory; got != want {
+		ring, err := authority.NewKeyring(authority.SigningKey{ID: "k", Signer: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := coreConfig(ring).Advisory; got != want {
 			t.Errorf("%s=%q: the core serves advice %v, want %v", resources.EnvironmentPrefix, environment, got, want)
 		}
 		// The same signal makes the host the local profile, the one that

@@ -9,7 +9,7 @@ agent:
 # Declared, so a run starts the store first and delivers its read-write
 # connection as this service's `store` postgres/read-write-connection secret.
 # A run that composes no store delivers none, and the local authority keeps approvals in
-# memory, saying so at boot (code/work.go approvalsFor).
+# memory, saying so at boot (code/work.go storeFor).
 # federation: the host coordinate a signed delivery is checked against.
 # fixture-composition: what the composition adds to the fixture (grants on its
 # roles at the modules it composes, installations of its solutions, stand-in

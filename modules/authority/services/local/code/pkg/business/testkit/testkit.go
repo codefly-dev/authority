@@ -490,23 +490,7 @@ func bareWithClock(t *testing.T, clock func() time.Time) *Kit {
 
 func bareWithSigner(t *testing.T, clock func() time.Time, signing crypto.Signer) *Kit {
 	t.Helper()
-	launcher, err := native.NewIssuer()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The launcher declares the processes it starts, one per module; its anchor
-	// vouches for exactly those.
-	// The suite's own modules are declared too: the suite delivers their
-	// manifests from their own workloads.
-	// robin and assistant are declared for the artifact tests, which compose
-	// them themselves.
-	for _, module := range []string{"model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault",
-		"conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended",
-		"conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
-		launcher.Declare(Workload(module))
-	}
-	launcher.Declare(HopWorkload())
-	launcher.Declare(EdgeWorkload())
+	launcher := newLauncher(t)
 	// The kit is a local run: it serves advice, as the local authority does
 	// when the composition names its run "local".
 	cfg := issuer.Config(Audience, "local-1", signing, clock)
@@ -524,6 +508,29 @@ func bareWithSigner(t *testing.T, clock func() time.Time, signing crypto.Signer)
 		t.Fatal(err)
 	}
 	return &Kit{State: st, Launcher: launcher, Now: clock(), Issuer: is, decisions: made}
+}
+
+// newLauncher is a run's launcher with every workload the kit's tests start
+// declared.
+func newLauncher(t *testing.T) *native.Issuer {
+	t.Helper()
+	launcher, err := native.NewIssuer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The launcher declares the processes it starts, one per module; its anchor
+	// vouches for exactly those.
+	// The suite's own modules are declared too: the suite delivers their
+	// manifests from their own workloads.
+	// robin and assistant are declared for the artifact tests, which compose
+	// them themselves.
+	for _, module := range []string{"production-page", "model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault",
+		"conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended", "conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
+		launcher.Declare(Workload(module))
+	}
+	launcher.Declare(HopWorkload())
+	launcher.Declare(EdgeWorkload())
+	return launcher
 }
 
 // New composes the suite's modules, loads the fixture, applies the test

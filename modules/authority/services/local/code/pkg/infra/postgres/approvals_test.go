@@ -19,9 +19,12 @@ import (
 	"gateway/pkg/infra/postgres"
 )
 
-// The store's schema, as the agent applies it: the migration file itself, so
-// the test and the run share one source.
-const migration = "../../../../../store/migrations/1_approvals.up.sql"
+// The store's schema, as the agent applies it: the migration files
+// themselves, in order, so the test and the run share one source.
+var migrations = []string{
+	"../../../../../store/migrations/1_approvals.up.sql",
+	"../../../../../store/migrations/2_durable_state.up.sql",
+}
 
 // database gives the suite a fresh database on the Postgres named by
 // AUTHORITY_STORE_TEST_DATABASE_URL (an owner login that may create databases),
@@ -56,12 +59,14 @@ func database(t *testing.T) (owner, runtime *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.Close)
-	sql, err := os.ReadFile(filepath.FromSlash(migration))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := owner.Exec(ctx, string(sql)); err != nil {
-		t.Fatalf("the store's migration: %v", err)
+	for _, migration := range migrations {
+		sql, err := os.ReadFile(filepath.FromSlash(migration))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := owner.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("the store's migration %s: %v", filepath.Base(migration), err)
+		}
 	}
 	cfg = cfg.Copy()
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {

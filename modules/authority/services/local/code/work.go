@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity/native"
 	"github.com/codefly-dev/core/resources"
@@ -22,6 +23,7 @@ import (
 	"github.com/codefly-dev/core/workcontext"
 	codefly "github.com/codefly-dev/sdk-go"
 	scopedpostgres "github.com/codefly-dev/service-postgres/libs/go"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gateway/pkg/adapters"
 	"gateway/pkg/business/delivery"
@@ -78,11 +80,11 @@ func selectedFixture() (string, error) {
 	return name, nil
 }
 
-// coreConfig is the core's configuration for this run's signing key. Advice
+// coreConfig is the core's configuration for this run's signing keys. Advice
 // (an advisory Check answered with the capability and the refusal it did not
 // make) is served in a local run only; any other run enforces every check.
-func coreConfig(keyID string, signing crypto.Signer) authority.Config {
-	cfg := issuer.Config(issuerName, keyID, signing, time.Now)
+func coreConfig(ring *authority.Keyring) authority.Config {
+	cfg := issuer.KeyringConfig(issuerName, ring, time.Now)
 	cfg.Advisory = localRun()
 	// The local profile, by the same signal: the one host that may observe
 	// agent bounds while it rolls its tool declarations out (a fixture's
@@ -90,6 +92,37 @@ func coreConfig(keyID string, signing crypto.Signer) authority.Config {
 	// on a fixture that asks to observe.
 	cfg.LocalProfile = localRun()
 	return cfg
+}
+
+// hostProfile is what the run asks beyond the local profile
+// (configurations/local/host-profile.env). A run delivered no such
+// configuration (a composition pinned before it existed) is the local
+// profile; a value this service does not know prevents startup.
+type hostProfile struct {
+	// durable keeps the authority's records, the spent single-use
+	// capabilities and the hop's registrations in the authority's store.
+	durable bool
+	// requireBoundKey refuses a hop credential that binds no admission key.
+	requireBoundKey bool
+}
+
+func readHostProfile(ctx context.Context) (hostProfile, error) {
+	var profile hostProfile
+	switch durability, err := codefly.For(ctx).Configuration("host-profile", "durability"); {
+	case err != nil || durability == "" || durability == "memory":
+	case durability == "store":
+		profile.durable = true
+	default:
+		return profile, fmt.Errorf("host-profile DURABILITY is %q: it is memory or store", durability)
+	}
+	switch bound, err := codefly.For(ctx).Configuration("host-profile", "require_bound_admission_key"); {
+	case err != nil || bound == "" || bound == "false":
+	case bound == "true":
+		profile.requireBoundKey = true
+	default:
+		return profile, fmt.Errorf("host-profile REQUIRE_BOUND_ADMISSION_KEY is %q: it is true or false", bound)
+	}
+	return profile, nil
 }
 
 // runSigner creates an ephemeral Work Context signing key for the selected
@@ -137,13 +170,52 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 		return nil, err
 	}
 	keyID := fmt.Sprintf("run-%x", sha256.Sum256(publicBytes))
-	st, err := state.New(anchor, Audience, coreConfig(keyID, signing))
+	// One key, current for the whole run: the local profile never rotates.
+	// It signs through the keyring every host signs through, so Keys is
+	// published the same way here as where a rotation overlaps.
+	ring, err := authority.NewKeyring(authority.SigningKey{ID: keyID, Signer: signing})
 	if err != nil {
 		return nil, err
 	}
 	name, err := selectedFixture()
 	if err != nil {
 		return nil, err
+	}
+	profile, err := readHostProfile(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pool, clean, err := storeFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Past this point a refusal to boot releases the store's connections.
+	booted := false
+	defer func() {
+		if !booted && clean != nil {
+			clean()
+		}
+	}()
+	cfg, store := coreConfig(ring), memstore.New()
+	w := wool.Get(ctx).In("local")
+	if profile.durable {
+		if pool == nil {
+			return nil, errors.New("host-profile DURABILITY=store, and this run composes no store: the authority's records would live in the process, which is what the setting refuses")
+		}
+		if store, err = memstore.Open(ctx, postgres.NewJournal(pool, postgres.StoreImage)); err != nil {
+			return nil, fmt.Errorf("the authority's records in the store: %w", err)
+		}
+		cfg.Replay = postgres.NewReplay(pool, time.Now)
+		w.Info("installations, grants and spent single-use capabilities persist in the authority's store")
+	} else {
+		w.Info("installations, grants and spent single-use capabilities live in memory: a restart re-derives installations from the fixture and forgets the rest (host-profile DURABILITY=store keeps them)")
+	}
+	st, err := state.NewOn(store, anchor, Audience, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if pool != nil {
+		st.Approvals = postgres.NewApprovals(pool)
 	}
 	data, err := fixtures.ReadFile("fixtures/" + name + ".yaml")
 	if errors.Is(err, os.ErrNotExist) {
@@ -166,15 +238,17 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	for _, unbound := range st.UnboundAgentTools() {
 		wool.Get(ctx).In("local").Warn("agent_tools bounds no agent yet, so undeclared agents of its organization are issued nothing: " + unbound)
 	}
-	clean, err := approvalsFor(ctx, st)
-	if err != nil {
-		return nil, err
-	}
 	// Keys publishes the hop's admission key once the hop registers it
 	// (RegisterAdmissionKey): nothing about the hop is configured here.
-	issuedBy, err := issuer.NewWithSigningKey(st, issuerName, keyID, signing.Public())
-	if err != nil {
-		return nil, err
+	issuedBy := issuer.NewWithKeyring(st, issuerName, ring)
+	if profile.durable {
+		if err := issuedBy.KeepAdmissions(ctx, postgres.NewJournal(pool, postgres.AdmissionsImage)); err != nil {
+			return nil, err
+		}
+	}
+	if profile.requireBoundKey {
+		issuedBy.RequireBoundAdmissionKey()
+		w.Info("a hop registers its admission key only under a credential that binds it")
 	}
 	wiring.Set(st, issuedBy)
 	// The run selected this fixture, in a local run (selectedFixture): its
@@ -208,6 +282,7 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 			return nil
 		})
 	}
+	booted = true
 	return clean, nil
 }
 
@@ -238,20 +313,22 @@ func applyComposition(ctx context.Context, st *state.State) error {
 	return nil
 }
 
-// approvalsFor chooses where consent lives. The store is a declared dependency
-// (service.codefly.yaml), so a run that composes it starts it first and
-// delivers its read-write connection: approvals then persist there, and a
-// restart still answers a run. A run that composes no store — `go test`
-// through the testkit, a run selecting the local authority alone — delivers no
-// connection and keeps them in memory. The boot line says which. A delivered
-// connection that does not answer is refused, not fallen back from: the store
-// was composed, so a local authority forgetting consent would be the wrong local authority.
-func approvalsFor(ctx context.Context, st *state.State) (Clean, error) {
+// storeFor connects to the authority's own store when the run composes it.
+// The store is a declared dependency (service.codefly.yaml), so a run that
+// composes it starts it first and delivers its read-write connection:
+// approvals then persist there, and a restart still answers a run. A run
+// that composes no store — `go test` through the testkit, a run selecting
+// the local authority alone — delivers no connection, answers a nil pool and
+// keeps approvals in memory. The boot line says which. A delivered
+// connection that does not answer is refused, not fallen back from: the
+// store was composed, so a local authority forgetting consent would be the
+// wrong local authority.
+func storeFor(ctx context.Context) (*pgxpool.Pool, Clean, error) {
 	w := wool.Get(ctx).In("local")
 	connection, err := codefly.For(ctx).Service("store").Secret("postgres", "read-write-connection")
 	if err != nil || strings.TrimSpace(connection) == "" {
 		w.Info("approvals live in memory: this run composes no store, so a restart forgets consent")
-		return nil, nil
+		return nil, nil, nil
 	}
 	// The library's connection tier: approvals carry no tenant binding, so the
 	// pool binds none and assumes no role. Its first connection has succeeded
@@ -259,9 +336,8 @@ func approvalsFor(ctx context.Context, st *state.State) (Clean, error) {
 	// diagnostic may contain credentials.
 	pool, closePool, err := scopedpostgres.OpenPool(ctx, connection, scopedpostgres.ConnectionProfile{})
 	if err != nil {
-		return nil, errors.New("the store is composed but its read-write connection is invalid or does not answer")
+		return nil, nil, errors.New("the store is composed but its read-write connection is invalid or does not answer")
 	}
-	st.Approvals = postgres.NewApprovals(pool)
 	w.Info("approvals persist in the authority's store")
-	return closePool, nil
+	return pool, closePool, nil
 }

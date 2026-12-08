@@ -40,7 +40,7 @@ populated-parent fixture or cross-host conformance coverage.
 | sessions, delegations, installations and role grants made at runtime | memory (the core's `memstore`) | forgotten |
 | **approvals**: a person's consent to one exact artifact for one installation | **the module's [store](../store/README.md)**, `approvals` table, when the run composes it; memory otherwise | **kept**: a run of the approved artifact is answered after a restart, and a revoked one stays refused |
 
-**How it chooses.** `code/work.go` (`approvalsFor`) reads the store's
+**How it chooses.** `code/work.go` (`storeFor`) reads the store's
 `postgres/read-write-connection` secret through the SDK. Delivered: approvals
 are `pkg/infra/postgres`, as the runtime role `app_authority` (read, insert,
 update, never delete), and the boot log says `approvals persist in the

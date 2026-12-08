@@ -1,0 +1,253 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gateway/pkg/business/delivery"
+	"gateway/pkg/business/state"
+	"gateway/pkg/business/testkit"
+	"gateway/pkg/wiring"
+
+	"github.com/codefly-dev/authority/libraries/authority-client/go/stamp"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity/native"
+	"github.com/codefly-dev/core/configurations"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
+	"github.com/codefly-dev/core/resources"
+	"github.com/codefly-dev/core/workcontext"
+	codefly "github.com/codefly-dev/sdk-go"
+	"github.com/jackc/pgx/v5"
+)
+
+// bootEnvironment is a local run as the CLI delivers one to this service:
+// its anchor, its fixture, the shipped composition document and the signing
+// profile. It answers the key a host-profile value is delivered under.
+func bootEnvironment(t *testing.T) (profileKey func(name string) string, kit *testkit.Kit) {
+	t.Helper()
+	ctx := context.Background()
+	kit = testkit.New(t)
+	launcher := kit.Launcher
+	anchorPath := filepath.Join(t.TempDir(), "anchor.json")
+	if err := launcher.Anchor().WriteFile(anchorPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(native.AnchorEnvironment, anchorPath)
+	t.Setenv(resources.EnvironmentPrefix, "local")
+	t.Setenv(resources.FixturePrefix, "local")
+	t.Setenv(resources.ModulePrefix, "authority")
+	t.Setenv(resources.ServicePrefix, "local")
+	t.Setenv(delivery.TrustAnchorEnvironment, "")
+	oldState, oldIssuer, oldFixture := wiring.State(), wiring.Issuer(), wiring.FixtureRun()
+	t.Cleanup(func() {
+		wiring.Set(oldState, oldIssuer)
+		wiring.SetFixtureRun(oldFixture)
+		_ = codefly.InjectConfigurations()
+	})
+	infos, err := configurations.LoadConfigurationInformationsFromFiles(ctx, filepath.Dir(testkit.DefaultCompositionPath()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codefly.InjectConfigurations(&basev1.Configuration{Origin: resources.ConfigurationWorkspace, Infos: infos}); err != nil {
+		t.Fatal(err)
+	}
+	unique := resources.ServiceUnique("authority", "local")
+	t.Setenv(resources.ServiceConfigurationKeyFromUnique(unique, "work-context-signing", "algorithm"), workcontext.Algorithm)
+	return func(name string) string {
+		return resources.ServiceConfigurationKeyFromUnique(unique, "host-profile", name)
+	}, kit
+}
+
+// The shipped host profile is the local profile, and it is what this
+// service's own configuration file states: a run that delivers no
+// host-profile at all boots the same way.
+func TestTheShippedHostProfileIsTheLocalProfile(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "configurations", "local", "host-profile.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"\nDURABILITY=memory\n", "\nREQUIRE_BOUND_ADMISSION_KEY=false\n"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("the shipped host-profile.env does not state %q", strings.TrimSpace(want))
+		}
+	}
+	_, _ = bootEnvironment(t)
+	profile, err := readHostProfile(context.Background())
+	if err != nil || profile.durable || profile.requireBoundKey {
+		t.Fatalf("with no host-profile delivered: %+v %v", profile, err)
+	}
+}
+
+// A value this service does not know prevents startup, and asking for the
+// store's durability in a run that composes no store is refused rather than
+// served from memory.
+func TestAHostProfileThisServiceCannotHonourPreventsStartup(t *testing.T) {
+	ctx := context.Background()
+	key, kit := bootEnvironment(t)
+	for name, tc := range map[string]struct{ setting, value, reason string }{
+		"an unknown durability":   {"durability", "disk", "it is memory or store"},
+		"an unknown binding rule": {"require_bound_admission_key", "sometimes", "it is true or false"},
+		"the store, not composed": {"durability", "store", "this run composes no store"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(key(tc.setting), tc.value)
+			clean, err := configureLocalAuthority(ctx, nil)
+			if clean != nil {
+				clean()
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("booted with %s=%s: %v", tc.setting, tc.value, err)
+			}
+		})
+	}
+	t.Run("a bound key required", func(t *testing.T) {
+		t.Setenv(key("require_bound_admission_key"), "true")
+		clean, err := configureLocalAuthority(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if clean != nil {
+			t.Cleanup(clean)
+		}
+		// The run's launcher signed this credential and bound no key in it.
+		hop, err := stamp.NewSigner(strings.Repeat("ab", 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		credential := kit.HopCredential(t)
+		proof, err := hop.ProveRegistration(credential, Audience, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, public := hop.Admission()
+		if _, _, err := wiring.Issuer().RegisterAdmissionKey(ctx, credential, public, proof); err == nil || !strings.Contains(err.Error(), "binds no admission key") {
+			t.Fatalf("an unbound hop credential at an authority that requires the binding: %v", err)
+		}
+	})
+}
+
+// storeDatabase is a fresh database on the Postgres named by
+// AUTHORITY_STORE_TEST_DATABASE_URL, migrated with the store's migrations,
+// and its connection string; skipped when none is named, as the store's own
+// tests are (pkg/infra/postgres).
+func storeDatabase(t *testing.T) string {
+	t.Helper()
+	dsn := os.Getenv("AUTHORITY_STORE_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("AUTHORITY_STORE_TEST_DATABASE_URL unset: no Postgres to boot the durable local authority on")
+	}
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connecting to the test Postgres: %v", err)
+	}
+	name := fmt.Sprintf("authority_boot_%d", time.Now().UnixNano())
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatalf("creating %s: %v", name, err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
+		_ = admin.Close(ctx)
+	})
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Database = name
+	owner, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	for _, migration := range []string{"1_approvals.up.sql", "2_durable_state.up.sql"} {
+		sql, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", migration))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := owner.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("the store's migration %s: %v", migration, err)
+		}
+	}
+	// The run's read-write principal acts as app_authority, the role the
+	// migrations grant: the boot is held to the local authority's privileges.
+	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable&options=-c%%20role%%3Dapp_authority", cfg.User, cfg.Password, cfg.Host, cfg.Port, name)
+}
+
+// The service itself, restarted: booted by its own Configure with
+// DURABILITY=store, changed at runtime, booted again over the same store.
+// The installation an administrator made, what an installation owns and a
+// role granted since boot are all there after the restart, which the default
+// profile loses (pkg/business/state restart_test.go).
+func TestTheDurableLocalAuthorityKeepsItsInstallationsAcrossARestart(t *testing.T) {
+	connection := storeDatabase(t)
+	ctx := context.Background()
+	key, _ := bootEnvironment(t)
+	t.Setenv(key("durability"), "store")
+	t.Setenv(resources.ServiceSecretConfigurationKeyFromUnique(resources.ServiceUnique("authority", "store"), "postgres", "read-write-connection"), connection)
+
+	boot := func() (*state.State, func()) {
+		t.Helper()
+		clean, err := configureLocalAuthority(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wiring.State(), clean
+	}
+	read := func(st *state.State, id string) (domain.Installation, bool) { return st.Installation(id) }
+
+	first, stop := boot()
+	proposals := testkit.Proposals(1)
+	if _, err := first.ApplyManifest(proposals); err != nil {
+		t.Fatal(err)
+	}
+	installed, err := first.InstallAsHost(ctx, "acme", "proposals", "", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Store().Write(ctx, func(tx authority.Tx) error {
+		inst, err := tx.Installation(installed.ID)
+		if err != nil {
+			return err
+		}
+		inst.Owned = map[string][]string{"proposals.item": {"q3-plan"}}
+		return tx.PutInstallation(inst)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.GrantRole(domain.RoleGrant{InstallationID: installed.ID, Role: state.UserRole, PersonID: "carol"}); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := read(first, installed.ID)
+	stop() // the process ends: its pool closes, its memory is gone
+
+	second, stop := boot()
+	defer stop()
+	if second == first {
+		t.Fatal("the second boot answered the first boot's state")
+	}
+	got, kept := read(second, installed.ID)
+	if !kept || got.Status != domain.Active || got.Revision != want.Revision || got.PrincipalID != want.PrincipalID ||
+		len(got.Owned["proposals.item"]) != 1 || got.Owned["proposals.item"][0] != "q3-plan" {
+		t.Fatalf("the installation after the restart: %+v (kept %v), before it %+v", got, kept, want)
+	}
+	var grants []domain.RoleGrant
+	if err := second.Store().Read(ctx, func(tx authority.Tx) (err error) { grants, err = tx.RoleGrants(installed.ID); return err }); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, g := range grants {
+		found = found || (g.PersonID == "carol" && g.Role == state.UserRole)
+	}
+	if !found {
+		t.Fatalf("the role granted before the restart is gone: %v", grants)
+	}
+	if _, composed := second.Module("proposals"); !composed {
+		t.Fatal("the module composed before the restart is not composed after it")
+	}
+}
