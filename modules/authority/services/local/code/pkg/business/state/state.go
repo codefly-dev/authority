@@ -261,6 +261,11 @@ func New(anchor native.Anchor, audience string, cfg authority.Config) (*State, e
 	// An uninstall forgets the installation's access grants in its own
 	// transaction: the store carries both, and a reinstall revives none.
 	cfg.Journal = access.Journal(cfg.Journal)
+	// The local authority serves the kill switches. It keeps no journal of
+	// any change (the hook above forgets access grants and records nothing):
+	// its record of a suspension is the suspension history itself, which is
+	// never deleted (README, "Kill switches").
+	cfg.Suspensions = true
 	svc, err := authority.New(store, cfg)
 	if err != nil {
 		return nil, err

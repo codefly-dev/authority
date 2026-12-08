@@ -169,6 +169,10 @@ func (c *client) killSwitches(t *testing.T, ctx context.Context, f Fixture) {
 			t.Fatalf("the suspension as placed: %v", su)
 		}
 		stopped(t, c, "the suspended person", l.issueViewer, l.viewerHeld)
+		// A suspended person does nothing on their session either.
+		_, err = c.call(l.asViewer, authorityService, "Delegate", map[string]any{"module": f.WorkloadModule, "purpose": "conformance",
+			"scopes": []any{map[string]any{"resource_kind": f.ReadKind, "actions": []any{"read"}}}})
+		suspendedRefusal(t, "a suspended person delegating on their session", err)
 		standing(t, c, "the installed solution, which the person's suspension does not name", l.issueInstallation, l.installationHeld)
 
 		back, err := resume(c, l.asAdmin, person)
@@ -260,6 +264,9 @@ func (c *client) killSwitches(t *testing.T, ctx context.Context, f Fixture) {
 		}
 		_, err = suspend(c, l.asAdmin, subject("PERSON", str(l.viewer, "person_id")))
 		suspendedRefusal(t, "an administrator of a suspended organisation suspending a member", err)
+		// Nor is anything else administered from inside it.
+		_, err = c.call(l.asAdmin, "host.installation.v1.InstallationService", "List", map[string]any{"organization_id": f.Organization})
+		suspendedRefusal(t, "an administrator of a suspended organisation listing its installations", err)
 		if err := f.Suspension.Resume(ctx, operator, "conformance: lifted"); err != nil {
 			t.Fatalf("the host's operator lifts the organisation's suspension: %v", err)
 		}
@@ -309,6 +316,17 @@ func (c *client) killSwitches(t *testing.T, ctx context.Context, f Fixture) {
 		notSuspendedRefusal(t, "another organisation's administrator, naming this organisation's installation", err, codes.NotFound)
 		_, err = suspend(c, l.asAdmin, subject("PERSON", admin))
 		notSuspendedRefusal(t, "an administrator suspending themselves", err, codes.PermissionDenied)
+		// One administrator does not stop another: the host's operator does.
+		if f.OrganisationRoles == nil || f.OrganisationRoles.Administrator == "" {
+			t.Fatal("required conformance fixture missing: a second administrator of the organisation (OrganisationRoles.Administrator)")
+		}
+		colleague := signIn(t, c, f.OrganisationRoles.Administrator)
+		if str(colleague, "person_id") == admin {
+			t.Fatal("required conformance fixture invalid: OrganisationRoles.Administrator and AdminToken sign in the same person")
+		}
+		_, err = suspend(c, l.asAdmin, subject("PERSON", str(colleague, "person_id")))
+		notSuspendedRefusal(t, "an administrator suspending another administrator", err, codes.PermissionDenied)
+		c.must(t, as(ctx, colleague), "host.installation.v1.InstallationService", "List", map[string]any{"organization_id": f.Organization})
 		_, err = c.call(l.asAdmin, authorityService, "Suspend", map[string]any{"subject": person})
 		notSuspendedRefusal(t, "a suspension that states no reason", err, codes.InvalidArgument)
 		_, err = c.call(l.asAdmin, authorityService, "Suspend", map[string]any{"subject": map[string]any{"id": viewer}, "reason": suspensionWhy})
