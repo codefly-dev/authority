@@ -466,3 +466,133 @@ func TestGroupChangesArrivingAtOnceLeaveTheTeamAsTheProviderStands(t *testing.T)
 		agree("after a later change", k)
 	}
 }
+
+// durableUnattended is what a fixture configures for work nobody is present
+// for: two synthetic identities, and the tools of the wiki's agent at Acme,
+// which declare nothing, so the agent is issued nothing.
+const durableUnattended = `synthetic_identities:
+  - {id: "synthetic:removed", organization: acme, minters: [evaluation]}
+  - {id: "synthetic:kept", organization: acme, minters: [evaluation]}
+agent_tools:
+  - {organization: acme, target: wiki, tools: []}
+  - organization: globex
+    target: wiki
+    tools:
+      - name: read-pages
+        audience: wiki
+        scopes: [{kind: wiki.page, actions: [read]}]
+`
+
+// Synthetic identities and agent tool declarations are as they were left
+// across a restart, whatever the fixture says: an identity removed is not
+// configured again and the roles it held are gone, one configured while the
+// host ran is still minted for, a declaration withdrawn stays withdrawn and
+// one that stands still bounds its agent. A removal the process died in the
+// middle of is finished by the next one before it serves.
+func TestSyntheticIdentitiesAndAgentToolsAreAsTheyWereLeftAcrossARestart(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	o.Extra = []byte(durableUnattended)
+	k := o.Boot(t)
+	ctx := context.Background()
+	wiki, globexWiki := state.InstallationID("acme", "wiki"), state.InstallationID("globex", "wiki")
+	mint := func(k *testkit.Kit, identity string) error {
+		_, err := k.State.Service().IssueForSynthetic(ctx, authority.Workload{Module: "evaluation"}, identity, authority.IssueRequest{Audience: "wiki"})
+		return err
+	}
+	agent := func(k *testkit.Kit, installation string) error {
+		_, err := k.State.Service().IssueForInstallation(ctx, authority.Workload{Module: "wiki"}, installation, authority.IssueRequest{Audience: "wiki"})
+		return err
+	}
+	holds := func(k *testkit.Kit, identity string) bool {
+		t.Helper()
+		var grants []domain.RoleGrant
+		if err := k.State.Store().Read(ctx, func(tx authority.Tx) (err error) { grants, err = tx.RoleGrants(wiki); return err }); err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(grants, func(g domain.RoleGrant) bool { return g.PersonID == identity })
+	}
+	if err := k.State.ConfigureSyntheticIdentity(domain.SyntheticIdentity{ID: "synthetic:runtime", Organization: "acme", Minters: []string{"evaluation"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, identity := range []string{"synthetic:removed", "synthetic:kept", "synthetic:runtime", "synthetic:dying"} {
+		if identity == "synthetic:dying" {
+			if err := k.State.ConfigureSyntheticIdentity(domain.SyntheticIdentity{ID: identity, Organization: "acme", Minters: []string{"evaluation"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := k.State.GrantRole(domain.RoleGrant{InstallationID: wiki, Role: state.UserRole, PersonID: identity}); err != nil {
+			t.Fatal(err)
+		}
+		if err := mint(k, identity); err != nil {
+			t.Fatalf("minting for %s before anything was removed: %v", identity, err)
+		}
+	}
+	if err := agent(k, wiki); err == nil {
+		t.Fatal("the fixture's declaration of no tool does not bound the agent: the case would prove nothing of it")
+	}
+	if err := agent(k, globexWiki); err != nil {
+		t.Fatalf("globex's agent, whose tools declare reading: %v", err)
+	}
+
+	if err := k.State.RemoveSyntheticIdentity(ctx, "synthetic:removed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.State.WithdrawAgentTools("acme", "wiki"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.State.DeclareAgentTools("globex", "wiki", nil); err != nil {
+		t.Fatal(err)
+	}
+	// The process dies in the middle of a removal: the removal is kept, and
+	// the store refuses the transaction that removes the identity's grants.
+	down := errors.New("the store is unreachable")
+	journalOf(o).FailOn = func(n int) error {
+		if n >= 2 {
+			return down
+		}
+		return nil
+	}
+	if err := k.State.RemoveSyntheticIdentity(ctx, "synthetic:dying"); !errors.Is(err, down) {
+		t.Fatalf("a removal the store took half of: %v", err)
+	}
+	journalOf(o).FailOn = nil
+	if !holds(k, "synthetic:dying") {
+		t.Fatal("the grants were removed after all: the case would prove nothing of a removal cut short")
+	}
+
+	left := func(when string, k *testkit.Kit) {
+		t.Helper()
+		for _, identity := range []string{"synthetic:removed", "synthetic:dying"} {
+			if err := mint(k, identity); err == nil {
+				t.Errorf("%s: a capability is minted for %s, which was removed", when, identity)
+			}
+		}
+		if holds(k, "synthetic:removed") {
+			t.Errorf("%s: the removed identity holds a role", when)
+		}
+		for _, identity := range []string{"synthetic:kept", "synthetic:runtime"} {
+			if err := mint(k, identity); err != nil {
+				t.Errorf("%s: nothing is minted for %s, which nobody removed: %v", when, identity, err)
+			}
+		}
+		if err := agent(k, wiki); err != nil {
+			t.Errorf("%s: the agent whose declaration was withdrawn is bounded by it: %v", when, err)
+		}
+		if err := agent(k, globexWiki); err == nil {
+			t.Errorf("%s: the agent whose tools now declare nothing is issued", when)
+		}
+	}
+	left("before the restart", k)
+	k = o.Boot(t)
+	left("after the restart", k)
+	if holds(k, "synthetic:dying") {
+		t.Error("the removal the last process died in was not finished: the identity's role is still granted")
+	}
+	// Configured again under its id, a removed identity starts with nothing.
+	if err := k.State.ConfigureSyntheticIdentity(domain.SyntheticIdentity{ID: "synthetic:dying", Organization: "acme", Minters: []string{"evaluation"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mint(k, "synthetic:dying"); err == nil {
+		t.Fatal("an identity configured again under a removed id holds what the removed one held")
+	}
+}

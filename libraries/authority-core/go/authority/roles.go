@@ -303,7 +303,9 @@ func (s *Service) PersonChanged(ctx context.Context, person string) error {
 // leaves a membership changed and a capability alive.
 func (s *Service) PeopleChangedWith(ctx context.Context, change func(Tx) (people []string, err error)) error {
 	return s.store.Write(ctx, func(tx Tx) error {
-		people, err := change(tx)
+		// The host writes its directory through the transaction its own
+		// store opened, under the overlay of synthetic identities.
+		people, err := change(underOverlay(tx))
 		if err != nil {
 			return err
 		}

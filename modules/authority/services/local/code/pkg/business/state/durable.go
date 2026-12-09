@@ -45,13 +45,19 @@ import (
 //     anyone in.
 //   - groupsRecord: the fixture's identity provider as it stands (who is in
 //     which group, the version of each person's answer and the one applied).
+//   - unattendedRecord: the synthetic identities configured, each agent's
+//     tool declarations and whether agent bounds are observed, as they stand:
+//     a synthetic identity removed is not configured again by the fixture,
+//     and a removal the process died in the middle of is finished at the
+//     next start.
 //
 // A store with no journal holds the same marks and records in memory, for
 // the life of the process.
 const (
-	seededMark   = "host/seeded"
-	endedRecord  = "host/ended-sessions"
-	groupsRecord = "host/groups"
+	seededMark       = "host/seeded"
+	endedRecord      = "host/ended-sessions"
+	groupsRecord     = "host/groups"
+	unattendedRecord = "host/unattended"
 )
 
 // endedAllowance is how long past the longest capability lifetime an ended
@@ -120,6 +126,91 @@ func (s *State) readKept() error {
 			s.applied = kept.Applied
 		}
 	}
+	return s.readUnattended()
+}
+
+// keptUnattended is unattendedRecord.
+type keptUnattended struct {
+	Identities map[string]domain.SyntheticIdentity
+	// Tools are the declarations by "<organization>/<target>".
+	Tools map[string][]domain.AgentTool
+	// Purging are the identities removed whose grants are still to be removed.
+	Purging []string `json:",omitempty"`
+	Observe bool     `json:",omitempty"`
+}
+
+// readUnattended takes the unattended configuration an earlier process
+// left, and finishes every removal it did not: the grants of an identity it
+// had removed are removed now, before anything is served.
+func (s *State) readUnattended() error {
+	s.purging = map[string]bool{}
+	data := s.store.Record(unattendedRecord)
+	if data == nil {
+		return nil
+	}
+	var kept keptUnattended
+	if err := json.Unmarshal(data, &kept); err != nil {
+		return fmt.Errorf("state: the kept synthetic identities and agent tools do not read: %w", err)
+	}
+	s.unattended.mu.Lock()
+	if kept.Identities != nil {
+		s.unattended.identities = kept.Identities
+	}
+	if kept.Tools != nil {
+		s.unattended.tools = kept.Tools
+	}
+	s.unattended.mu.Unlock()
+	if kept.Observe {
+		if err := s.svc.ObserveAgentBounds(true); err != nil {
+			return fmt.Errorf("state: the kept agent bounds mode: %w", err)
+		}
+	}
+	for _, id := range kept.Purging {
+		s.purging[id] = true
+	}
+	for _, id := range kept.Purging {
+		if _, err := s.svc.ForgetSyntheticIdentity(context.Background(), id); err != nil {
+			return fmt.Errorf("state: finishing the removal of synthetic identity %q: %w", id, err)
+		}
+		if err := s.keepUnattended(context.Background(), func(purging map[string]bool) { delete(purging, id) }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keepUnattended journals the unattended configuration as it stands, after
+// change (which may be nil) is applied to the identities still to be purged.
+// One write at a time, so the record kept last is the newest.
+func (s *State) keepUnattended(ctx context.Context, change func(purging map[string]bool)) error {
+	s.keepMu.Lock()
+	defer s.keepMu.Unlock()
+	purging := maps.Clone(s.purging)
+	if purging == nil {
+		purging = map[string]bool{}
+	}
+	if change != nil {
+		change(purging)
+	}
+	s.unattended.mu.RLock()
+	kept := keptUnattended{Identities: maps.Clone(s.unattended.identities), Tools: maps.Clone(s.unattended.tools),
+		Purging: slices.Sorted(maps.Keys(purging)), Observe: s.svc.ObservingAgentBounds()}
+	s.unattended.mu.RUnlock()
+	data, err := json.Marshal(kept)
+	if err != nil {
+		return err
+	}
+	if err := s.store.Write(ctx, func(tx authority.Tx) error {
+		records, ok := tx.(memstore.RecordWriter)
+		if !ok {
+			return errors.New("state: the authority transaction keeps no record of this host's, so the unattended configuration would not outlive the process")
+		}
+		records.PutRecord(unattendedRecord, data)
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.purging = purging
 	return nil
 }
 

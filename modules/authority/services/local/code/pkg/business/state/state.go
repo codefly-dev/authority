@@ -253,6 +253,11 @@ type State struct {
 	// keptGroups is the provider's membership as an earlier process left it
 	// (durable.go), which a fixture loaded over a seeded store adopts.
 	keptGroups map[string]map[string][]string // organisation → group → members
+	// keepMu makes one write of the unattended record at a time, and
+	// purging are the synthetic identities removed whose grants are still to
+	// be removed (durable.go). keepMu is never taken inside a transaction.
+	keepMu  sync.Mutex
+	purging map[string]bool
 	// seeded says the store this process opened was seeded by an earlier
 	// one: a fixture loaded over it writes nothing to it (durable.go).
 	seeded bool

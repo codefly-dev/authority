@@ -134,8 +134,21 @@ func (s *State) ConfigureSyntheticIdentity(identity domain.SyntheticIdentity) er
 	}
 	identity.Minters = slices.Clone(identity.Minters)
 	s.unattended.mu.Lock()
-	defer s.unattended.mu.Unlock()
+	before, replaced := s.unattended.identities[identity.ID]
 	s.unattended.identities[identity.ID] = identity
+	s.unattended.mu.Unlock()
+	// Kept for the process that starts next (durable.go); one the store did
+	// not take is not configured here either.
+	if err := s.keepUnattended(context.Background(), nil); err != nil {
+		s.unattended.mu.Lock()
+		if replaced {
+			s.unattended.identities[identity.ID] = before
+		} else {
+			delete(s.unattended.identities, identity.ID)
+		}
+		s.unattended.mu.Unlock()
+		return fmt.Errorf("synthetic identity %q was not kept, so it is not configured: %w", identity.ID, err)
+	}
 	return nil
 }
 
@@ -148,8 +161,17 @@ func (s *State) RemoveSyntheticIdentity(ctx context.Context, id string) error {
 	s.unattended.mu.Lock()
 	delete(s.unattended.identities, id)
 	s.unattended.mu.Unlock()
-	_, err := s.svc.ForgetSyntheticIdentity(ctx, id)
-	return err
+	// The removal is kept first, with the id as one whose grants are still
+	// to be removed: a process that dies between the two finishes the
+	// removal when the next one starts, and never reads the identity as
+	// configured. An error leaves it removed in this process all the same.
+	if err := s.keepUnattended(ctx, func(purging map[string]bool) { purging[id] = true }); err != nil {
+		return fmt.Errorf("synthetic identity %q is removed in this process and the removal was not kept for the next: %w", id, err)
+	}
+	if _, err := s.svc.ForgetSyntheticIdentity(ctx, id); err != nil {
+		return err
+	}
+	return s.keepUnattended(ctx, func(purging map[string]bool) { delete(purging, id) })
 }
 
 // DeclareAgentTools states what the tools of organization's installation of
@@ -218,24 +240,59 @@ func (s *State) keepAgentTools(organization, target string, tools []domain.Agent
 			return fmt.Errorf("agent tools of %s at %s: a tool names itself and the audience it is held at", target, organization)
 		}
 	}
+	key := organization + "/" + target
 	s.unattended.mu.Lock()
-	defer s.unattended.mu.Unlock()
-	s.unattended.tools[organization+"/"+target] = slices.Clone(tools)
+	before, replaced := s.unattended.tools[key]
+	s.unattended.tools[key] = slices.Clone(tools)
+	s.unattended.mu.Unlock()
+	if err := s.keepUnattended(context.Background(), nil); err != nil {
+		s.unattended.mu.Lock()
+		if replaced {
+			s.unattended.tools[key] = before
+		} else {
+			delete(s.unattended.tools, key)
+		}
+		s.unattended.mu.Unlock()
+		return fmt.Errorf("agent tools of %s at %s were not kept, so they are not declared: %w", target, organization, err)
+	}
 	return nil
 }
 
 // WithdrawAgentTools forgets the declaration for one agent: it is bounded by
-// its role, its binding and its approved reach alone again.
-func (s *State) WithdrawAgentTools(organization, target string) {
+// its role, its binding and its approved reach alone again. A withdrawal the
+// store did not keep is not made: the agent stays bounded.
+func (s *State) WithdrawAgentTools(organization, target string) error {
+	key := organization + "/" + target
 	s.unattended.mu.Lock()
-	defer s.unattended.mu.Unlock()
-	delete(s.unattended.tools, organization+"/"+target)
+	before, declared := s.unattended.tools[key]
+	delete(s.unattended.tools, key)
+	s.unattended.mu.Unlock()
+	if err := s.keepUnattended(context.Background(), nil); err != nil {
+		if declared {
+			s.unattended.mu.Lock()
+			s.unattended.tools[key] = before
+			s.unattended.mu.Unlock()
+		}
+		return fmt.Errorf("the withdrawal of the agent tools of %s at %s was not kept, so it is not made: %w", target, organization, err)
+	}
+	return nil
 }
 
 // ObserveAgentBounds turns the rollout mode on or off: agent bounds recorded
 // as what they would refuse instead of enforced. The core refuses it on any
 // host that is not the local profile.
-func (s *State) ObserveAgentBounds(observe bool) error { return s.svc.ObserveAgentBounds(observe) }
+func (s *State) ObserveAgentBounds(observe bool) error {
+	was := s.svc.ObservingAgentBounds()
+	if err := s.svc.ObserveAgentBounds(observe); err != nil {
+		return err
+	}
+	if err := s.keepUnattended(context.Background(), nil); err != nil {
+		// Not kept: the mode stays as it was, or enforces, never looser.
+		_ = s.svc.ObserveAgentBounds(was && observe)
+		return err
+	}
+	return nil
+}
 
 // Decisions are the newest decisions the authority made here, oldest first:
 // every issue, check and resource listing, admitted and refused alike.

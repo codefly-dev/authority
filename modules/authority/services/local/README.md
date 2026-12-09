@@ -554,3 +554,9 @@ The host keeps the newest 4096 decisions of the core in memory
 They are not authority: neither plugin holds the issuer. A module's events
 and the notifications it asked for are kept in memory, the newest 1024 of
 each (`State.AuditEvents`, `State.Notifications`), and forgotten at a restart.
+
+With `DURABILITY=store` the synthetic identities, the agent tool declarations
+and the bounds mode are kept in the store as they stand, and the fixture's
+are applied to an empty store only: an identity removed while the host ran is
+not configured again by the next start, and its grants are gone. The
+decisions, audit events and notifications are memory with either setting.

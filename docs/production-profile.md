@@ -164,6 +164,13 @@ Approvals were already kept, in the authority's store.
 - **ended sessions.** A session ended is kept until nothing issued under it
   can be alive (the longest capability lifetime plus five minutes), so what
   it was issued stays refused by the process that starts next;
+- **work nobody is present for.** The synthetic identities configured, each
+  agent's tool declarations and whether agent bounds are observed are kept
+  as they stand: an identity removed is not configured again by the fixture,
+  and a removal is kept before the identity's grants are removed, so one the
+  process died in the middle of is finished by the next process before it
+  serves. The decisions, audit events and notifications the host recorded
+  are still its memory, the newest of each, and are forgotten;
 - **spent capabilities.** `postgres.Replay`, one statement per capability;
 - **the hop's registrations.** `issuer.KeepAdmissions`.
 

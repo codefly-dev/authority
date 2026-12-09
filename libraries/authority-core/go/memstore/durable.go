@@ -553,6 +553,11 @@ type MemoryJournal struct {
 	FailAfterApply error
 	// FailLoad, when set, fails every read.
 	FailLoad error
+	// FailOn, when set, is asked before each commit, counted from 1 since it
+	// was set, and refuses the commit with what it answers, applying
+	// nothing: a store that takes some commits and then none.
+	FailOn  func(commit int) error
+	commits int
 }
 
 var _ Journal = (*MemoryJournal)(nil)
@@ -603,6 +608,14 @@ func (j *MemoryJournal) Commit(_ context.Context, sequence uint64, image []byte)
 	defer j.mu.Unlock()
 	if j.Fail != nil {
 		return j.Fail
+	}
+	if j.FailOn == nil {
+		j.commits = 0
+	} else {
+		j.commits++
+		if err := j.FailOn(j.commits); err != nil {
+			return err
+		}
 	}
 	if sequence != j.sequence+1 {
 		return fmt.Errorf("%w: it stands at %d and this commit is %d", ErrJournalMoved, j.sequence, sequence)

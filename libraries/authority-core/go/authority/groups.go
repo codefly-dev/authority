@@ -179,7 +179,10 @@ func (s *Service) ApplyVerifiedGroups(ctx context.Context, g GroupSync, organiza
 				return domain.Missing("group %q feeds team %q, which is not a team of %s", group, feeds[group], organization)
 			}
 		}
-		applied, err := g.Directory.Version(ctx, tx, organization, person)
+		// The directory is the host's, and takes the transaction its own
+		// store opened: under the overlay of synthetic identities, which
+		// answers people and writes none.
+		applied, err := g.Directory.Version(ctx, underOverlay(tx), organization, person)
 		if err != nil {
 			return err
 		}
@@ -192,7 +195,7 @@ func (s *Service) ApplyVerifiedGroups(ctx context.Context, g GroupSync, organiza
 		if !change.Changed() && verified.Version == applied {
 			return nil
 		}
-		if err := g.Directory.SetTeams(ctx, tx, organization, person, slices.Clone(change.Teams), verified.Version); err != nil {
+		if err := g.Directory.SetTeams(ctx, underOverlay(tx), organization, person, slices.Clone(change.Teams), verified.Version); err != nil {
 			return fmt.Errorf("authority: the directory did not record the teams of %s at %s: %w", person, organization, err)
 		}
 		if !change.Changed() {
