@@ -43,12 +43,17 @@ type RecordedDecision struct {
 // another organization the host holds. Recorded reads the host's journal of
 // decisions.
 //
+// MinterModule is the name of the module whose workload Minter proves: the
+// agent a suspension names to stop what that workload mints
+// (unattendedSuspension).
+//
 // Remove makes the host withdraw the identity from its configuration, and
 // Restore configure it again exactly as it was, granting it nothing: what it
 // was granted before does not come back with it.
 type SyntheticCase struct {
 	Identity, Organization, OtherOrganization string
 	Minter, Stranger                          string
+	MinterModule                              string
 	RealMember, MemberToken                   string
 	Audience, Kind, Action                    string
 	HopCredential, HopBinding, HopAudience    string
@@ -101,6 +106,12 @@ func (f AgentBoundsCase) complete() bool {
 // identities and agents held to what their tools declare. Both are required
 // of every host: a fixture that states neither fails.
 func (c *client) unattended(t *testing.T, ctx context.Context, f Fixture) {
+	// The kill switches over both, first: the cases after it end with the
+	// identity withdrawn and the agent's declaration narrowed, on a host
+	// that runs the whole suite as one.
+	c.run(t, f, "a suspended organisation, agent, synthetic identity and minter stop unattended work at Issue, at Check and at a hop; lifting restores", func(t *testing.T, c *client, f Fixture) {
+		c.unattendedSuspension(t, ctx, f)
+	})
 	c.run(t, f, "a synthetic identity is minted only as configured, never signs in, and is journaled as synthetic", func(t *testing.T, c *client, f Fixture) {
 		if f.Synthetic == nil || !f.Synthetic.complete() {
 			t.Fatal("required conformance fixture missing: the fixture states no synthetic identity case")
