@@ -14,6 +14,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
+	solutionhost "github.com/codefly-dev/authority/libraries/solutionhost/go"
 )
 
 // What this host holds across a restart, when its store was opened on a
@@ -45,6 +46,12 @@ import (
 //     anyone in.
 //   - groupsRecord: the fixture's identity provider as it stands (who is in
 //     which group, the version of each person's answer and the one applied).
+//   - deliveriesRecord: every delivery admitted, by binding: the attested
+//     bytes of its manifest and who signed them, the authority's document
+//     delivered beside it, and the fixture installations it left to finish.
+//     It is what admission decides from: the generation a binding stands at,
+//     a withdrawal, which is terminal, and the workloads a generation lists.
+//     It is kept before the core applies what it admits.
 //   - unattendedRecord: the synthetic identities configured, each agent's
 //     tool declarations and whether agent bounds are observed, as they stand:
 //     a synthetic identity removed is not configured again by the fixture,
@@ -58,6 +65,8 @@ const (
 	endedRecord      = "host/ended-sessions"
 	groupsRecord     = "host/groups"
 	unattendedRecord = "host/unattended"
+	fixturesRecord   = "host/fixtures"
+	deliveriesRecord = "host/deliveries"
 )
 
 // endedAllowance is how long past the longest capability lifetime an ended
@@ -100,7 +109,11 @@ type keptGroups struct {
 	// Members is organisation → group → the people the provider holds in it.
 	Members  map[string]map[string][]string
 	Versions map[string]uint64
-	Applied  map[string]uint64
+	// Applied is the answer applied to each person (appliedKey), Baselines
+	// each organisation's baseline, ProviderBaselines the provider's own.
+	Applied           map[string]authority.AppliedGroups
+	Baselines         map[string]uint64
+	ProviderBaselines map[string]uint64
 }
 
 // readKept reads what an earlier process left in the store: whether it was
@@ -108,6 +121,11 @@ type keptGroups struct {
 // is shared.
 func (s *State) readKept() error {
 	s.seeded = s.store.Marked(seededMark)
+	if data := s.store.Record(fixturesRecord); data != nil {
+		if err := json.Unmarshal(data, &s.fixtures); err != nil {
+			return fmt.Errorf("state: the kept fixture digests do not read: %w", err)
+		}
+	}
 	if data := s.store.Record(endedRecord); data != nil {
 		if err := json.Unmarshal(data, &s.ended); err != nil {
 			return fmt.Errorf("state: the kept ended sessions do not read: %w", err)
@@ -125,8 +143,107 @@ func (s *State) readKept() error {
 		if kept.Applied != nil {
 			s.applied = kept.Applied
 		}
+		if kept.Baselines != nil {
+			s.baselines = kept.Baselines
+		}
+		if kept.ProviderBaselines != nil {
+			s.providerBaselines = kept.ProviderBaselines
+		}
+	}
+	if err := s.readDeliveries(); err != nil {
+		return err
 	}
 	return s.readUnattended()
+}
+
+// keptDelivery is one admitted delivery in deliveriesRecord.
+type keptDelivery struct {
+	// Payload is the manifest's attested bytes and Signer who signed them,
+	// as the verifier answered both (solutionhost.Delivered).
+	Payload []byte
+	Signer  solutionhost.SignerIdentity
+	// Sidecar says an authority document was delivered beside it.
+	Sidecar            bool
+	Document, Envelope []byte
+	IDs                []string
+	Pending            []keptPending `json:",omitempty"`
+}
+
+type keptPending struct {
+	Installation FixtureInstallation
+	Revision     uint64
+	Done         bool
+}
+
+// keepDeliveriesLocked journals the deliveries admitted as they stand.
+// Caller holds mu.
+func (s *State) keepDeliveriesLocked() error {
+	kept := map[string]keptDelivery{}
+	for binding, record := range s.deliveries {
+		k := keptDelivery{Payload: record.carrier.Payload(), Signer: record.carrier.Signer(), IDs: slices.Clone(record.ids)}
+		if record.sidecar != nil {
+			k.Sidecar, k.Document, k.Envelope = true, record.sidecar.Document, record.sidecar.Envelope
+		}
+		for _, p := range record.pending {
+			k.Pending = append(k.Pending, keptPending{Installation: p.FixtureInstallation, Revision: p.revision, Done: p.done})
+		}
+		kept[binding] = k
+	}
+	data, err := json.Marshal(kept)
+	if err != nil {
+		return err
+	}
+	return s.store.Write(context.Background(), func(tx authority.Tx) error {
+		records, ok := tx.(memstore.RecordWriter)
+		if !ok {
+			return errors.New("state: the authority transaction keeps no record of this host's, so an admitted delivery would not outlive the process")
+		}
+		records.PutRecord(deliveriesRecord, data)
+		return nil
+	})
+}
+
+// readDeliveries takes the deliveries an earlier process admitted, and
+// finishes every withdrawal it admitted and did not apply: a module whose
+// binding was withdrawn is withdrawn now, before anything is served.
+func (s *State) readDeliveries() error {
+	data := s.store.Record(deliveriesRecord)
+	if data == nil {
+		return nil
+	}
+	var kept map[string]keptDelivery
+	if err := json.Unmarshal(data, &kept); err != nil {
+		return fmt.Errorf("state: the kept deliveries do not read: %w", err)
+	}
+	for binding, k := range kept {
+		carrier, err := solutionhost.HeldDelivered(k.Payload, k.Signer)
+		if err != nil {
+			return fmt.Errorf("state: the kept delivery of binding %s does not read: %w", binding, err)
+		}
+		record := &appliedDelivery{carrier: carrier, ids: k.IDs, completion: make(chan struct{}, 1)}
+		if k.Sidecar {
+			record.sidecar = &SignedDocument{Document: k.Document, Envelope: k.Envelope}
+			if record.sidecar.Document == nil {
+				record.sidecar.Document = []byte{}
+			}
+		}
+		for _, p := range k.Pending {
+			record.pending = append(record.pending, &pendingInstallation{FixtureInstallation: p.Installation, revision: p.Revision, done: p.Done})
+		}
+		s.deliveries[binding] = record
+		manifest, err := carrier.Manifest()
+		if err != nil {
+			return err
+		}
+		if manifest.Removed {
+			if _, standing := s.Module(manifest.Alias); standing {
+				if err := s.svc.WithdrawModule(context.Background(), manifest.Alias); err != nil {
+					return fmt.Errorf("state: finishing the withdrawal of %s: %w", manifest.Alias, err)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // keptUnattended is unattendedRecord.
@@ -214,11 +331,71 @@ func (s *State) keepUnattended(ctx context.Context, change func(purging map[stri
 	return nil
 }
 
-// Seeded records that this process finished booting on its store: the
-// fixture and the composition are loaded. The process that starts next on
-// the same store seeds nothing. A host calls it once, when it has booted.
-func (s *State) Seeded(ctx context.Context) error {
-	return s.store.Mark(ctx, seededMark)
+// Start runs load, this host's whole start over its store (the fixture, the
+// composition, whatever else it seeds), and journals it as one commit with
+// the mark that says the store is seeded (memstore.Store.Seed). A process
+// that dies anywhere in it leaves the store as it found it: empty the first
+// time, so the next process seeds it whole, and never half-seeded, where the
+// fixture loaded again would overwrite what the first half had seated.
+//
+// A host calls it once, before it serves. When it fails the store has
+// stopped and the process starts again.
+func (s *State) Start(ctx context.Context, load func() error) error {
+	err := s.store.Seed(ctx, func() error {
+		if err := load(); err != nil {
+			return err
+		}
+		if !s.seeded {
+			digests, err := json.Marshal(s.fixtures)
+			if err != nil {
+				return err
+			}
+			if err := s.store.Write(ctx, func(tx authority.Tx) error {
+				tx.(memstore.RecordWriter).PutRecord(fixturesRecord, digests)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return s.store.Mark(ctx, seededMark)
+	})
+	s.mu.Lock()
+	s.started = true
+	s.mu.Unlock()
+	return err
+}
+
+// fixtureDigest names one fixture document by its content.
+func fixtureDigest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// noteFixture records a fixture loaded while the store is seeded for the
+// first time, or, over a seeded store, notes one the store was not seeded
+// from. Caller holds no lock.
+func (s *State) noteFixture(data []byte) {
+	digest := fixtureDigest(data)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.started:
+	case !s.seeded:
+		s.fixtures = append(s.fixtures, digest)
+	case !slices.Contains(s.fixtures, digest):
+		s.drift = append(s.drift, digest)
+	}
+}
+
+// FixtureDrift names each fixture document this start loaded that the store
+// was not seeded from (by its digest): the fixture was edited since. Nothing
+// of it was applied, because a seeded store is the state and the fixture
+// only its first seed; a host says so at boot rather than let an edit pass
+// for applied. Empty on a store this process seeded.
+func (s *State) FixtureDrift() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Clone(s.drift)
 }
 
 // Restarted reports whether this process started over a store an earlier one
@@ -309,7 +486,7 @@ func (s *State) adoptFixture(f fixtureFile) error {
 // groupsKeptLocked is the fixture's provider as it stands, for the record.
 // applied is filled by the transaction that writes it. Caller holds mu.
 func (s *State) groupsKeptLocked() keptGroups {
-	kept := keptGroups{Members: map[string]map[string][]string{}, Versions: maps.Clone(s.groupVersions)}
+	kept := keptGroups{Members: map[string]map[string][]string{}, Versions: maps.Clone(s.groupVersions), ProviderBaselines: maps.Clone(s.providerBaselines)}
 	for organization, byID := range s.groups {
 		kept.Members[organization] = map[string][]string{}
 		for id, g := range byID {

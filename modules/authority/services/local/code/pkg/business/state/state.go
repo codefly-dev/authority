@@ -246,7 +246,11 @@ type State struct {
 	// taken inside the store's transaction, where mu never is.
 	groupVersions map[string]uint64
 	appliedMu     sync.Mutex
-	applied       map[string]uint64
+	applied       map[string]authority.AppliedGroups // by appliedKey
+	// baselines are each organisation's baseline in the directory's record,
+	// under appliedMu; providerBaselines the fixture provider's own, under mu.
+	baselines         map[string]uint64
+	providerBaselines map[string]uint64
 	// groupMu makes one change of the fixture's provider at a time, from the
 	// change to the transaction that applies it (SetGroupMember).
 	groupMu sync.Mutex
@@ -258,6 +262,11 @@ type State struct {
 	// be removed (durable.go). keepMu is never taken inside a transaction.
 	keepMu  sync.Mutex
 	purging map[string]bool
+	// fixtures are the digests of the fixture documents the store was seeded
+	// from; drift those this start loaded that are not among them; started
+	// says Start returned (durable.go).
+	fixtures, drift []string
+	started         bool
 	// seeded says the store this process opened was seeded by an earlier
 	// one: a fixture loaded over it writes nothing to it (durable.go).
 	seeded bool
@@ -378,7 +387,7 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 		orgs: map[string]string{}, people: map[string]Person{}, byToken: map[string]string{}, roles: map[string]Role{},
 		sessions: map[string]Session{}, deliveries: map[string]*appliedDelivery{}, Approvals: &MemoryApprovals{},
 		unattended: extras, services: newHostServices(),
-		groupVersions: map[string]uint64{}, applied: map[string]uint64{}, ended: map[string]time.Time{}}
+		groupVersions: map[string]uint64{}, applied: map[string]authority.AppliedGroups{}, baselines: map[string]uint64{}, providerBaselines: map[string]uint64{}, ended: map[string]time.Time{}}
 	extras.unbound = state.unboundAgentTools
 	state.endedRetention = cmp.Or(cfg.MaxTTL, authority.DefaultMaxTTL) + endedAllowance
 	if err := state.readKept(); err != nil {
@@ -435,6 +444,7 @@ func (s *State) LoadFixture(ctx context.Context, data []byte) error {
 	if err := yaml.Unmarshal(data, &f); err != nil {
 		return fmt.Errorf("fixture: %w", err)
 	}
+	s.noteFixture(data)
 	if s.seeded {
 		// The store holds what an earlier process seeded and everything
 		// done since: the fixture is read for what only it says and writes
@@ -613,9 +623,16 @@ func (s *State) performInstall(ctx context.Context, i FixtureInstallation, inten
 	if !found || existing.Status != domain.Active {
 		inst, err := s.svc.InstallAsHost(ctx, i.Organization, i.Target, "", i.Owner, s.installStep)
 		if intent != nil && inst.Revision != 0 {
+			// The revision the attempt took is kept with the delivery: a
+			// replay by the process that starts next resumes this attempt
+			// and no other, as one by this process does.
 			s.mu.Lock()
 			intent.revision = inst.Revision
+			kept := s.keepDeliveriesLocked()
 			s.mu.Unlock()
+			if err == nil {
+				err = kept
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("fixture installation of %s at %s: %w", i.Target, i.Organization, classify(err))
@@ -874,6 +891,11 @@ func (s *State) ChangeFixtureTeam(ctx context.Context, administrator, team, pers
 // person epoch), and it is granted nothing more. Its grants stay listed and
 // revocable.
 func (s *State) DeleteTeam(ctx context.Context, organization, team string) error {
+	// A team a group feeds is the provider's: deleted here, every group that
+	// feeds it would dangle, and its members are the provider's to change.
+	if s.groupFed(organization, team) {
+		return fmt.Errorf("%w: team %q is fed by an identity-provider group; it is removed by removing the group that feeds it", ErrForbidden, team)
+	}
 	s.mu.RLock()
 	var candidates []string
 	for _, id := range s.order {

@@ -119,11 +119,14 @@ func held(pool *pgxpool.Pool) *postgres.Journal {
 
 // endSession ends the database session that holds the store's advisory lock,
 // as the server closing the connection does, and answers how many it ended.
+// Only in this test's own database: pg_locks is the whole server's, and other
+// test binaries hold stores of their own on it at the same moment.
 func endSession(t *testing.T, owner *pgxpool.Pool) int {
 	t.Helper()
 	var ended int
 	if err := owner.QueryRow(context.Background(), `SELECT count(*) FROM (
-		SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid()) ended`).Scan(&ended); err != nil {
+		SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid()
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) ended`).Scan(&ended); err != nil {
 		t.Fatal(err)
 	}
 	return ended
@@ -165,6 +168,13 @@ func TestOneProcessHoldsTheStoreOnPostgresAndOneThatLosesItsSessionStops(t *test
 	}
 	if err := bump(first, "maya"); err != nil {
 		t.Fatalf("the refused second process disturbed the first: %v", err)
+	}
+
+	// While its session answers, the hold is confirmed again at each
+	// heartbeat and the store goes on serving past its first lease.
+	time.Sleep(4 * testHeartbeat)
+	if _, err := epoch(t, first, "maya"); err != nil {
+		t.Fatalf("a store whose session still holds stopped serving after its first lease: %v", err)
 	}
 
 	// The first loses its session. It is told, and serves nothing more.
@@ -368,5 +378,109 @@ func TestTheRuntimeRoleCannotDeleteDurableState(t *testing.T) {
 		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
 			t.Fatalf("%s as app_authority: %v", stmt, err)
 		}
+	}
+}
+
+// The session is the fence, not the sequence alone. A process whose session
+// is gone, and whose successor holds the store and has not written yet, finds
+// the sequence exactly where it left it: committing through any connection it
+// can reach, it would write beside the process that holds the store, which
+// would then serve a memory the journal no longer matches. Its commit goes
+// through the session it lost, so it commits nothing.
+func TestAStaleWriterCommitsNothingEvenBeforeItsSuccessorWrites(t *testing.T) {
+	owner, runtime := database(t)
+	ctx := context.Background()
+	slow := held(runtime)
+	slow.Heartbeat = time.Hour // nothing notices but the commit itself
+	first, err := memstore.Open(ctx, slow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(first.Close)
+	if err := bump(first, "maya"); err != nil {
+		t.Fatal(err)
+	}
+	if ended := endSession(t, owner); ended != 1 {
+		t.Fatalf("%d sessions held the store's lock", ended)
+	}
+	second, err := memstore.Open(ctx, held(reconnected(t, runtime)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+
+	// The successor has written nothing: the sequence is the stale writer's.
+	if err := bump(first, "maya"); err == nil {
+		t.Fatal("a process whose session is gone committed beside the process that holds the store")
+	}
+	if err := bump(second, "remi"); err != nil {
+		t.Fatalf("the process that holds the store, after the stale one tried: %v", err)
+	}
+	second.Close()
+	third, err := memstore.Open(ctx, held(reconnected(t, runtime)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer third.Close()
+	if got, err := epoch(t, third, "maya"); err != nil || got != 2 {
+		t.Fatalf("the journal holds epoch %d of maya (%v), want the 2 committed before the session was lost", got, err)
+	}
+}
+
+// A store that gave the image up commits nothing after: released, it holds
+// no lock, and a commit then would land beside whoever holds it now.
+func TestAReleasedStoreCommitsNothing(t *testing.T) {
+	_, runtime := database(t)
+	ctx := context.Background()
+	first, err := memstore.Open(ctx, held(runtime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bump(first, "maya"); err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	if err := bump(first, "maya"); err == nil {
+		t.Fatal("a store that released the image committed to it")
+	}
+	second, err := memstore.Open(ctx, held(reconnected(t, runtime)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if got, err := epoch(t, second, "maya"); err != nil || got != 2 {
+		t.Fatalf("the journal holds epoch %d of maya (%v), want the 2 committed before the release", got, err)
+	}
+}
+
+// A caller that walks away in the middle of a write does not end the store:
+// the commit runs to its end on a context of its own, on the session that
+// holds the image, which a cancelled statement would have closed.
+func TestACancelledCallerDoesNotStopTheStoreOnPostgres(t *testing.T) {
+	_, runtime := database(t)
+	stopped := make(chan error, 1)
+	s, err := memstore.OpenWith(context.Background(), held(runtime), func(err error) { stopped <- err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for range 20 {
+		gone, cancel := context.WithCancel(context.Background())
+		go cancel()
+		_ = s.Write(gone, func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") })
+		cancel()
+	}
+	already, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.Write(already, func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") }); err != nil {
+		t.Fatalf("a write whose caller had walked away was not committed: %v", err)
+	}
+	select {
+	case err := <-stopped:
+		t.Fatalf("a caller that walked away stopped the store: %v", err)
+	default:
+	}
+	if got, err := epoch(t, s, "maya"); err != nil || got != 22 {
+		t.Fatalf("after 21 writes whose callers walked away: epoch %d, %v", got, err)
 	}
 }

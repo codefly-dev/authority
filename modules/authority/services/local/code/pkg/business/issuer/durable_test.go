@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
@@ -594,5 +597,212 @@ func TestSyntheticIdentitiesAndAgentToolsAreAsTheyWereLeftAcrossARestart(t *test
 	}
 	if err := mint(k, "synthetic:dying"); err == nil {
 		t.Fatal("an identity configured again under a removed id holds what the removed one held")
+	}
+}
+
+// A team a group feeds is not deleted in this host's directory: its members
+// are the provider's. Deleted, every group that fed it dangled, and each
+// later change of the provider in the organisation was refused whole, so a
+// person the provider removed kept their teams.
+func TestAGroupFedTeamIsNotDeletedSoTheProvidersRemovalsKeepApplying(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	k := grouped(t, o)
+	ctx := context.Background()
+	if err := k.State.DeleteTeam(ctx, "acme", "readers"); !errors.Is(err, state.ErrForbidden) {
+		t.Fatalf("deleting a team a group feeds: %v", err)
+	}
+	if !holds(t, k, "gus", "wiki") {
+		t.Fatal("the refused deletion took the team from its members")
+	}
+	if err := k.State.SetGroupMember(ctx, "acme", "idp-readers", "gus", false); err != nil {
+		t.Fatalf("the provider's removal after the refused deletion: %v", err)
+	}
+	if holds(t, k, "gus", "wiki") {
+		t.Fatal("the person the provider removed keeps the team")
+	}
+}
+
+// The fixture's provider starts its counter again. Until the host is told,
+// its answers are of a baseline the organisation is not at and change
+// nothing; an administrator of the organisation, and nobody else, tells it;
+// then the provider's removals apply again, in this process and in the next.
+func TestAProviderResetIsRebaselinedByAnAdministratorAndHeldAcrossARestart(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	k := grouped(t, o)
+	ctx := context.Background()
+	for _, member := range []bool{false, true} {
+		if err := k.State.SetGroupMember(ctx, "acme", "idp-readers", "gus", member); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := func(k *testkit.Kit, token string) string {
+		t.Helper()
+		sess, err := k.State.SignIn(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.ID
+	}
+	k.State.ResetFixtureGroupProvider("acme")
+	if err := k.State.SetGroupMember(ctx, "acme", "idp-readers", "gus", false); !errors.Is(err, authority.ErrOtherBaseline) {
+		t.Fatalf("an answer of the reset provider before the host was told: %v", err)
+	}
+	if !holds(t, k, "gus", "wiki") || !slices.Contains(k.State.GroupMembers("acme", "idp-readers"), "gus") {
+		t.Fatal("an answer of a baseline the organisation is not at changed a membership")
+	}
+	if err := k.State.RebaselineGroups(ctx, session(k, "fixture-maya"), "the directory was rebuilt"); !errors.Is(err, state.ErrForbidden) {
+		t.Fatalf("a member who administers nothing re-baselined the organisation: %v", err)
+	}
+	if err := k.State.RebaselineGroups(ctx, session(k, "fixture-alex"), "the directory was rebuilt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.State.SetGroupMember(ctx, "acme", "idp-readers", "gus", false); err != nil {
+		t.Fatalf("the provider's removal once the host was told: %v", err)
+	}
+	if holds(t, k, "gus", "wiki") {
+		t.Fatal("the removal the reset provider made was not applied")
+	}
+
+	k = o.Boot(t)
+	if holds(t, k, "gus", "wiki") {
+		t.Fatal("after the restart the removed member is back")
+	}
+	if err := k.State.SetGroupMember(ctx, "acme", "idp-readers", "gus", true); err != nil {
+		t.Fatalf("the provider's change after the restart, under the baseline the host was told of before it: %v", err)
+	}
+	if !holds(t, k, "gus", "wiki") {
+		t.Fatal("put back by the provider after the restart, the member is issued nothing")
+	}
+}
+
+// A first start that dies at any commit leaves nothing behind. The start is
+// one commit of the journal, so the store is seeded entire or is as the
+// process found it. Failed at each commit in turn, and started again, the
+// store is the one a clean start makes, byte for byte: where each commit of
+// a start stood by itself, a death between two left a store the next start
+// read as unseeded, loaded the fixture over, and people lost the seats the
+// first half had marked as made.
+func TestAFirstStartThatDiesAtAnyCommitLeavesTheStoreAsACleanStartMakesIt(t *testing.T) {
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	fresh := func() *testkit.Outliving {
+		o := testkit.NewOutliving(t)
+		o.Clock = func() time.Time { return now }
+		o.Ring.Clock = o.Clock
+		o.Extra = []byte(durableGroups + durableUnattended)
+		return o
+	}
+	cleanly := fresh()
+	cleanly.Boot(t)
+	want, sequence := committed(t, cleanly)
+	if sequence != 1 {
+		t.Fatalf("a clean first start is %d commits of the journal, want one", sequence)
+	}
+	down := errors.New("the process died here")
+	for n := 1; n <= 200; n++ {
+		o := fresh()
+		died := false
+		journalOf(o).FailOn = func(commit int) error {
+			if commit == n {
+				died = true
+				return down
+			}
+			return nil
+		}
+		k, err := o.BootBeside(t)
+		journalOf(o).FailOn = nil
+		if !died {
+			// The start has fewer commits than n: every one of them was tried.
+			if err != nil {
+				t.Fatal(err)
+			}
+			k.Issuer.ReleaseAdmissions()
+			k.State.Close()
+			if n == 1 {
+				t.Fatal("no commit of the first start was failed: the case proves nothing")
+			}
+			return
+		}
+		if !errors.Is(err, down) {
+			t.Fatalf("the start whose commit %d failed: %v", n, err)
+		}
+		// The dead process's holds end with it.
+		journalOf(o).Lose(down)
+		o.Admissions.(*memstore.MemoryJournal).Lose(down)
+		o.Boot(t)
+		if got, _ := committed(t, o); !bytes.Equal(got, want) {
+			t.Fatalf("after a first start that died at commit %d, the next start left a store that is not a clean start's:\n%s", n, firstDifference(got, want))
+		}
+		o.Stop()
+	}
+	t.Fatal("the first start never ran out of commits to fail")
+}
+
+// firstDifference is where two images first differ, with what surrounds it.
+func firstDifference(got, want []byte) string {
+	n := 0
+	for n < len(got) && n < len(want) && got[n] == want[n] {
+		n++
+	}
+	around := func(b []byte) string { return string(b[max(0, n-120):min(len(b), n+120)]) }
+	return fmt.Sprintf("at byte %d\n got: %s\nwant: %s", n, around(got), around(want))
+}
+
+// A removal the store did not keep still removes the identity's grants: gone
+// in this process, it holds no role in it, and the caller is told the
+// removal will not outlive the process. Returning at the failed write left
+// an identity nobody could mint for and every role it had been granted.
+func TestARemovalTheStoreDidNotKeepStillRemovesTheGrants(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	o.Extra = []byte(durableUnattended)
+	k := o.Boot(t)
+	ctx := context.Background()
+	wiki := state.InstallationID("acme", "wiki")
+	if err := k.State.GrantRole(domain.RoleGrant{InstallationID: wiki, Role: state.UserRole, PersonID: "synthetic:removed"}); err != nil {
+		t.Fatal(err)
+	}
+	down := errors.New("the store did not answer")
+	journalOf(o).FailOn = func(commit int) error {
+		if commit == 1 {
+			return down
+		}
+		return nil
+	}
+	err := k.State.RemoveSyntheticIdentity(ctx, "synthetic:removed")
+	journalOf(o).FailOn = nil
+	if !errors.Is(err, down) {
+		t.Fatalf("a removal the store did not keep: %v", err)
+	}
+	var grants []domain.RoleGrant
+	if err := k.State.Store().Read(ctx, func(tx authority.Tx) (err error) { grants, err = tx.RoleGrants(wiki); return err }); err != nil {
+		t.Fatalf("the store stopped serving after one write it did not take: %v", err)
+	}
+	if slices.ContainsFunc(grants, func(g domain.RoleGrant) bool { return g.PersonID == "synthetic:removed" }) {
+		t.Fatal("the removed identity still holds its role")
+	}
+	if _, err := k.State.Service().IssueForSynthetic(ctx, authority.Workload{Module: "evaluation"}, "synthetic:removed", authority.IssueRequest{Audience: "wiki"}); err == nil {
+		t.Fatal("a capability is minted for the removed identity")
+	}
+}
+
+// A fixture edited after the store was seeded is said, not applied: the
+// start names the document the store was not seeded from, and nothing of it
+// is in the store. One that is the seed's own says nothing.
+func TestAFixtureThatDiffersFromTheSeedIsNamedAndNotApplied(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	o.Extra = []byte(durableGroups)
+	k := o.Boot(t)
+	if drift := k.State.FixtureDrift(); len(drift) != 0 {
+		t.Fatalf("the start that seeded the store names a drift: %v", drift)
+	}
+	if drift := o.Boot(t).State.FixtureDrift(); len(drift) != 0 {
+		t.Fatalf("a start on the fixture the store was seeded from names a drift: %v", drift)
+	}
+	o.Extra = []byte(durableGroups + "  - {organization: acme, id: idp-late, team: latecomers, members: [gia]}\n")
+	k = o.Boot(t)
+	if drift := k.State.FixtureDrift(); len(drift) != 1 || !strings.HasPrefix(drift[0], "sha256:") {
+		t.Fatalf("a start on an edited fixture names %v, want the one document that changed", drift)
+	}
+	if members := k.State.GroupMembers("acme", "idp-late"); slices.Contains(teamsOf(k, "gia"), "latecomers") {
+		t.Fatalf("the edit was applied to the seeded store: gia is in latecomers (group %v)", members)
 	}
 }

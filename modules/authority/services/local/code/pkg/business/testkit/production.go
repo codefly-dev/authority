@@ -122,15 +122,17 @@ func (o *Outliving) BootBeside(t *testing.T) (*Kit, error) {
 		return nil, err
 	}
 	k := &Kit{State: st, Launcher: o.Launcher, Now: o.Clock(), Issuer: is}
-	compose(t, k, whole)
-	if o.Extra != nil {
-		if err := st.LoadFixture(ctx, o.Extra); err != nil {
-			stop(k)
-			return nil, err
+	// The whole start is one commit of the journal: the process that starts
+	// next finds the store seeded entire, or as this one found it.
+	if err := st.Start(ctx, func() error {
+		if err := composed(k, whole); err != nil {
+			return err
 		}
-	}
-	// The process booted: the one that starts next seeds nothing.
-	if err := st.Seeded(ctx); err != nil {
+		if o.Extra != nil {
+			return st.LoadFixture(ctx, o.Extra)
+		}
+		return nil
+	}); err != nil {
 		stop(k)
 		return nil, err
 	}

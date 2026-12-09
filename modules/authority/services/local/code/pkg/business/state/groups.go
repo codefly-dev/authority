@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
@@ -76,11 +77,11 @@ type fixtureGroups struct{ s *State }
 
 // VerifiedGroups is the groups the fixture's provider holds person in, at
 // the version of its last change to them (the first, for a person it never
-// changed).
+// changed) and under the provider's baseline for the organisation.
 func (f fixtureGroups) VerifiedGroups(_ context.Context, organization, person string) (authority.VerifiedGroups, error) {
 	f.s.mu.RLock()
 	defer f.s.mu.RUnlock()
-	out := authority.VerifiedGroups{Version: max(1, f.s.groupVersions[person])}
+	out := authority.VerifiedGroups{Version: max(1, f.s.groupVersions[person]), Baseline: f.s.providerBaselines[organization]}
 	for id, g := range f.s.groups[organization] {
 		if slices.Contains(g.Members, person) {
 			out.Groups = append(out.Groups, id)
@@ -102,16 +103,49 @@ type fixtureDirectory struct {
 	provider *keptGroups
 }
 
-// Version is the version of the provider's answer last applied to person.
-func (f fixtureDirectory) Version(_ context.Context, _ authority.Tx, _, person string) (uint64, error) {
+// appliedKey names one person's applied answer in one organisation.
+func appliedKey(organization, person string) string { return organization + "\x00" + person }
+
+// Applied is the provider's answer last applied to person.
+func (f fixtureDirectory) Applied(_ context.Context, _ authority.Tx, organization, person string) (authority.AppliedGroups, error) {
 	f.s.appliedMu.Lock()
 	defer f.s.appliedMu.Unlock()
-	return f.s.applied[person], nil
+	return f.s.applied[appliedKey(organization, person)], nil
 }
 
-// SetTeams records a person's teams and the version applied, in tx: both are
+// Baseline is the organisation's baseline.
+func (f fixtureDirectory) Baseline(_ context.Context, _ authority.Tx, organization string) (uint64, error) {
+	f.s.appliedMu.Lock()
+	defer f.s.appliedMu.Unlock()
+	return f.s.baselines[organization], nil
+}
+
+// Rebaseline moves the organisation's baseline and forgets the answer
+// applied to each of its people, in tx: both are put back if the
+// transaction does not commit.
+func (f fixtureDirectory) Rebaseline(_ context.Context, tx authority.Tx, organization string, baseline uint64) error {
+	w, ok := tx.(memstore.MemberWriter)
+	if !ok {
+		return errors.New("state: the directory is the authority's store, and this transaction cannot record a baseline")
+	}
+	f.s.appliedMu.Lock()
+	was, applied := f.s.baselines[organization], maps.Clone(f.s.applied)
+	f.s.baselines[organization] = baseline
+	maps.DeleteFunc(f.s.applied, func(key string, _ authority.AppliedGroups) bool {
+		return strings.HasPrefix(key, appliedKey(organization, ""))
+	})
+	f.s.appliedMu.Unlock()
+	w.OnRollback(func() {
+		f.s.appliedMu.Lock()
+		defer f.s.appliedMu.Unlock()
+		f.s.baselines[organization], f.s.applied = was, applied
+	})
+	return f.keep(tx)
+}
+
+// SetTeams records a person's teams and the answer applied, in tx: both are
 // put back if the transaction does not commit.
-func (f fixtureDirectory) SetTeams(_ context.Context, tx authority.Tx, organization, person string, teams []string, version uint64) error {
+func (f fixtureDirectory) SetTeams(_ context.Context, tx authority.Tx, organization, person string, teams []string, applied authority.AppliedGroups) error {
 	w, ok := tx.(memstore.MemberWriter)
 	if !ok {
 		return errors.New("state: the directory is the authority's store, and this transaction cannot write a member")
@@ -120,37 +154,84 @@ func (f fixtureDirectory) SetTeams(_ context.Context, tx authority.Tx, organizat
 	if err != nil {
 		return fmt.Errorf("%w: person %q of %s", ErrUnknown, person, organization)
 	}
+	key := appliedKey(organization, person)
 	f.s.appliedMu.Lock()
-	before := f.s.applied[person]
-	f.s.applied[person] = version
+	before, had := f.s.applied[key]
+	f.s.applied[key] = applied
 	f.s.appliedMu.Unlock()
 	w.OnRollback(func() {
 		f.s.appliedMu.Lock()
 		defer f.s.appliedMu.Unlock()
-		f.s.applied[person] = before
+		if had {
+			f.s.applied[key] = before
+		} else {
+			delete(f.s.applied, key)
+		}
 	})
 	member.Teams = slices.Clone(teams)
 	w.PutMember(member)
-	// The provider as it stands and the version applied are this host's
-	// record, journaled with the membership: the process that starts next
-	// reads the provider this one left, not the fixture's first answer, and
-	// refuses an answer older than the one applied here.
-	if f.provider != nil {
-		records, ok := tx.(memstore.RecordWriter)
-		if !ok {
-			return errors.New("state: the authority transaction keeps no record of this host's, so the provider's groups would not outlive the process")
-		}
-		kept := *f.provider
-		f.s.appliedMu.Lock()
-		kept.Applied = maps.Clone(f.s.applied)
-		f.s.appliedMu.Unlock()
-		data, err := json.Marshal(kept)
-		if err != nil {
-			return err
-		}
-		records.PutRecord(groupsRecord, data)
+	return f.keep(tx)
+}
+
+// keep journals the provider as it stands, the answers applied and the
+// baselines as this host's record, with the transaction: the process that
+// starts next reads the provider this one left, not the fixture's first
+// answer, and refuses an answer older than the one applied here.
+func (f fixtureDirectory) keep(tx authority.Tx) error {
+	if f.provider == nil {
+		return nil
 	}
+	records, ok := tx.(memstore.RecordWriter)
+	if !ok {
+		return errors.New("state: the authority transaction keeps no record of this host's, so the provider's groups would not outlive the process")
+	}
+	kept := *f.provider
+	f.s.appliedMu.Lock()
+	kept.Applied, kept.Baselines = maps.Clone(f.s.applied), maps.Clone(f.s.baselines)
+	f.s.appliedMu.Unlock()
+	data, err := json.Marshal(kept)
+	if err != nil {
+		return err
+	}
+	records.PutRecord(groupsRecord, data)
 	return nil
+}
+
+// ResetFixtureGroupProvider is the fixture's provider starting its counter
+// again for organization, as a directory rebuilt or a tenant restored does:
+// every person's version is the first again, under the provider's next
+// baseline. The host is not told: until RebaselineGroups, every answer of
+// the provider is of a baseline the organisation is not at, and is refused.
+func (s *State) ResetFixtureGroupProvider(organization string) {
+	s.groupMu.Lock()
+	defer s.groupMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, p := range s.people {
+		if p.Organization == organization {
+			delete(s.groupVersions, id)
+		}
+	}
+	s.providerBaselines[organization]++
+}
+
+// RebaselineGroups is the administrator the open session authenticates
+// telling this host that the provider's counter of their organisation
+// started again: the organisation moves to the provider's baseline, in the
+// core (authority.Service.RebaselineGroups: an administrator's act,
+// journaled, with its reason), and the provider's answers apply again.
+func (s *State) RebaselineGroups(ctx context.Context, administrator, reason string) error {
+	caller, err := s.Caller(administrator)
+	if err != nil {
+		return err
+	}
+	s.groupMu.Lock()
+	defer s.groupMu.Unlock()
+	s.mu.RLock()
+	provider := s.groupsKeptLocked()
+	baseline := s.providerBaselines[caller.Organization]
+	s.mu.RUnlock()
+	return classify(s.svc.RebaselineGroups(ctx, caller, s.groupSync(&provider), caller.Organization, baseline, reason))
 }
 
 // GroupMembers is the people the fixture's provider holds in group now.

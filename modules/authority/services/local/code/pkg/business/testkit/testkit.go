@@ -4,6 +4,8 @@ package testkit
 
 import (
 	"crypto"
+	"maps"
+	"slices"
 
 	"context"
 	"crypto/ed25519"
@@ -96,6 +98,22 @@ func Workload(module string) workloadidentity.Workload {
 func (k *Kit) Credential(t *testing.T, module string) string {
 	t.Helper()
 	token, err := k.Launcher.Issue(native.Subject{Workload: Workload(module), Container: module}, Audience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+// ServiceWorkload is one service of a module, where a module runs more than
+// the one named after it.
+func ServiceWorkload(module, service string) workloadidentity.Workload {
+	return workloadidentity.Workload{TrustDomain: "local.test", Module: module, Service: service, Instance: service + "-1"}
+}
+
+// ServiceCredential is what the launcher signed for one service of a module.
+func (k *Kit) ServiceCredential(t *testing.T, module, service string) string {
+	t.Helper()
+	token, err := k.Launcher.Issue(native.Subject{Workload: ServiceWorkload(module, service), Container: service}, Audience)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,17 +391,19 @@ func Seated() map[string][]string {
 
 // seat grants each role of each module page the kit composes to the people
 // Seated names, at Acme.
-func (k *Kit) seat(t *testing.T) {
-	t.Helper()
+func (k *Kit) seated() error {
 	for _, page := range []string{"records", "org-directory", "evaluation", "model"} {
-		for role, people := range Seated() {
-			for _, person := range people {
+		// In one order every time: two starts seat alike, grant for grant.
+		seats := Seated()
+		for _, role := range slices.Sorted(maps.Keys(seats)) {
+			for _, person := range seats[role] {
 				if err := k.State.GrantRole(domain.RoleGrant{InstallationID: state.InstallationID("acme", page), Role: role, PersonID: person}); err != nil {
-					t.Fatal(err)
+					return err
 				}
 			}
 		}
 	}
+	return nil
 }
 
 // Matrix states what the fixture grants, allow and deny: the roles of an
@@ -524,11 +544,13 @@ func newLauncher(t *testing.T) *native.Issuer {
 	// manifests from their own workloads.
 	// robin and assistant are declared for the artifact tests, which compose
 	// them themselves.
-	for _, module := range []string{"conformance-production-revoked", "conformance-production-uninstalled", "conformance-production", "model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault", "conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended", "conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
+	for _, module := range []string{"conformance-production-withdrawn", "conformance-production-narrowed", "conformance-production-late", "conformance-production-revoked", "conformance-production-uninstalled", "conformance-production", "model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault", "conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended", "conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
 		launcher.Declare(Workload(module))
 	}
 	launcher.Declare(HopWorkload())
 	launcher.Declare(EdgeWorkload())
+	// The production suite's narrowed module runs a second service.
+	launcher.Declare(ServiceWorkload("conformance-production-narrowed", "probe"))
 	return launcher
 }
 
@@ -588,9 +610,17 @@ func withoutStanding(data []byte) []byte {
 
 func compose(t *testing.T, k *Kit, fixture func([]byte) []byte) *Kit {
 	t.Helper()
+	if err := composed(k, fixture); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// composed is compose, answering why it could not.
+func composed(k *Kit, fixture func([]byte) []byte) error {
 	for _, m := range []state.Manifest{Model(1), Runtime(1), Records(1), OrgDirectory(1), Documents(1), Wiki(1), Evaluation(1)} {
 		if _, err := k.State.ApplyManifest(m); err != nil {
-			t.Fatal(err)
+			return err
 		}
 	}
 	// The fixture and the composition are loaded after the modules are
@@ -605,16 +635,16 @@ func compose(t *testing.T, k *Kit, fixture func([]byte) []byte) *Kit {
 	} {
 		data, err := os.ReadFile(load.path)
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
 		if err := load.apply(data); err != nil {
-			t.Fatal(err)
+			return err
 		}
 	}
 	// The kit's own seats are seeding, as the fixture's are: a process that
 	// starts over a seeded store grants nothing again.
 	if !k.State.Restarted() {
-		k.seat(t)
+		return k.seated()
 	}
-	return k
+	return nil
 }

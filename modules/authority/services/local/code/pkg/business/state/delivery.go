@@ -3,6 +3,7 @@ package state
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -148,6 +149,29 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 		if (held.sidecar == nil) != (sidecar == nil) || (sidecar != nil && !bytes.Equal(held.sidecar.Document, sidecar.Document)) {
 			return nil, fmt.Errorf("%w: binding %s rewrote its authority document at generation %d", ErrStale, candidate.Binding, candidate.Generation)
 		}
+		// The admission is kept before it is applied (below), so a process
+		// may have died between the two: a replay finishes what it left. A
+		// withdrawal whose module still stands is withdrawn; a generation
+		// the core does not hold yet is applied.
+		composed, standing := s.Module(candidate.Alias)
+		switch {
+		case candidate.Removed && standing:
+			if err := s.withdrawLocked(candidate.Alias); err != nil {
+				return nil, err
+			}
+		case !candidate.Removed && (!standing || composed.Generation < m.Generation):
+			ids, pending, err := s.applyManifestLocked(m)
+			if err != nil {
+				return nil, err
+			}
+			held.ids = slices.Clone(ids)
+			for _, intent := range pending {
+				held.pending = append(held.pending, &pendingInstallation{FixtureInstallation: intent})
+			}
+			if err := s.keepDeliveriesLocked(); err != nil {
+				return nil, err
+			}
+		}
 		return held, nil
 	}
 	record := &appliedDelivery{carrier: carrier, completion: make(chan struct{}, 1)}
@@ -157,30 +181,61 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 	if held != nil {
 		record.completion = held.completion
 	}
-	if candidate.Removed {
-		// An unknown tombstone must not erase an unrelated transitional sketch.
-		if previous == nil {
-			if _, exists := s.Module(candidate.Alias); exists {
-				return nil, fmt.Errorf("%w: withdrawal has no admitted binding for %s", ErrForbidden, candidate.Alias)
-			}
+	// An unknown tombstone must not erase an unrelated transitional sketch.
+	if candidate.Removed && previous == nil {
+		if _, exists := s.Module(candidate.Alias); exists {
+			return nil, fmt.Errorf("%w: withdrawal has no admitted binding for %s", ErrForbidden, candidate.Alias)
 		}
-		if err := s.withdrawLocked(candidate.Alias); err != nil {
-			return nil, err
-		}
-	} else {
-		ids, pending, err := s.applyManifestLocked(m)
-		if err != nil {
-			return nil, err
-		}
-		record.ids = slices.Clone(ids)
-		for _, intent := range pending {
-			record.pending = append(record.pending, &pendingInstallation{FixtureInstallation: intent})
-		}
-		if held != nil {
-			record.pending = append(record.pending, held.pending...)
+	}
+	// The admission is kept first, in the store, and applied after: what was
+	// admitted (the generation, the workloads it lists, a withdrawal, which
+	// is terminal) is what the process that starts next decides from. Kept
+	// after, a death between the two left a module applied that the next
+	// process had never admitted, so it took a generation or a withdrawal
+	// the first had already refused. A death between the two now leaves an
+	// admission to finish, which a replay does, and a start does for a
+	// withdrawal.
+	if held != nil {
+		record.pending = append(record.pending, held.pending...)
+	}
+	restore := func() {
+		if held == nil {
+			delete(s.deliveries, candidate.Binding)
+		} else {
+			s.deliveries[candidate.Binding] = held
 		}
 	}
 	s.deliveries[candidate.Binding] = record
+	if err := s.keepDeliveriesLocked(); err != nil {
+		restore()
+		return nil, fmt.Errorf("the delivery was not kept, so it is not admitted: %w", err)
+	}
+	if candidate.Removed {
+		// A withdrawal is admitted for good: one the core did not finish is
+		// finished by its replay, or by the next start.
+		if err := s.withdrawLocked(candidate.Alias); err != nil {
+			return nil, err
+		}
+		return record, nil
+	}
+	ids, pending, err := s.applyManifestLocked(m)
+	if err != nil {
+		// The core refused the declaration: the generation is not admitted.
+		restore()
+		if kept := s.keepDeliveriesLocked(); kept != nil {
+			return nil, errors.Join(err, kept)
+		}
+		return nil, err
+	}
+	record.ids = slices.Clone(ids)
+	for _, intent := range pending {
+		record.pending = append(record.pending, &pendingInstallation{FixtureInstallation: intent})
+	}
+	if len(ids) > 0 || len(pending) > 0 {
+		if err := s.keepDeliveriesLocked(); err != nil {
+			return nil, err
+		}
+	}
 	return record, nil
 }
 
@@ -209,8 +264,11 @@ func (s *State) finishDelivery(ctx context.Context, manifest *solutionhost.Modul
 	if s.deliveries[manifest.Binding] != record {
 		return fmt.Errorf("%w: delivery completion was superseded", ErrStale)
 	}
+	if len(record.pending) == 0 {
+		return nil
+	}
 	record.pending = nil
-	return nil
+	return s.keepDeliveriesLocked()
 }
 
 func (s *State) finishFixtureInstalls(ctx context.Context, _ *solutionhost.ModuleManifest, pending []*pendingInstallation) error {
@@ -229,7 +287,11 @@ func (s *State) finishFixtureInstalls(ctx context.Context, _ *solutionhost.Modul
 		}
 		s.mu.Lock()
 		i.done = true
+		err := s.keepDeliveriesLocked()
 		s.mu.Unlock()
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

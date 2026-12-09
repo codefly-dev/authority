@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -165,11 +166,17 @@ func (s *State) RemoveSyntheticIdentity(ctx context.Context, id string) error {
 	// to be removed: a process that dies between the two finishes the
 	// removal when the next one starts, and never reads the identity as
 	// configured. An error leaves it removed in this process all the same.
-	if err := s.keepUnattended(ctx, func(purging map[string]bool) { purging[id] = true }); err != nil {
-		return fmt.Errorf("synthetic identity %q is removed in this process and the removal was not kept for the next: %w", id, err)
-	}
+	kept := s.keepUnattended(ctx, func(purging map[string]bool) { purging[id] = true })
+	// Its grants are removed whether or not the removal was kept: an
+	// identity that is gone in this process holds no role in it, and one
+	// configured again under the id starts with none. Where the removal was
+	// not kept the process that starts next still reads the identity as
+	// configured, and the error says so.
 	if _, err := s.svc.ForgetSyntheticIdentity(ctx, id); err != nil {
-		return err
+		return errors.Join(kept, err)
+	}
+	if kept != nil {
+		return fmt.Errorf("synthetic identity %q is removed in this process, with its grants, and the removal was not kept for the next: %w", id, kept)
 	}
 	return s.keepUnattended(ctx, func(purging map[string]bool) { delete(purging, id) })
 }

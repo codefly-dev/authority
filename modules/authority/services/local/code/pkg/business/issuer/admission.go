@@ -62,6 +62,10 @@ type admission struct {
 type pin struct {
 	keyID string
 	until time.Time
+	// bound says the registration was made under a credential that bound
+	// this key: the launcher vouched for it, where an unbound one is only
+	// whoever held the hop's credential first.
+	bound bool
 }
 
 // RegisterAdmissionKey records the public key the hop signs call admissions
@@ -124,6 +128,19 @@ func (i *Issuer) RegisterAdmissionKey(ctx context.Context, credential string, pu
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.lapse(now)
+	bound := len(attested.Credential.BoundKey) != 0
+	// A key the launcher bound replaces one registered under a credential
+	// that bound none, at once: the unbound pin is whoever registered first,
+	// and it must not keep the hop's own key out until its lease lapses.
+	if p, pinned := i.pins[workload.Instance]; pinned && p.keyID != key.KeyId && bound && !p.bound {
+		previous := i.registrations()
+		i.unpin(workload.Instance)
+		defer func(before registered) {
+			if _, kept := i.pins[workload.Instance]; !kept {
+				i.restore(before)
+			}
+		}(previous)
+	}
 	if p, pinned := i.pins[workload.Instance]; pinned && p.keyID != key.KeyId {
 		return nil, time.Time{}, domain.Refuse("hop instance %q registered admission key %s, held until %s: another key (%s) is refused for that instance until then; a new key is registered by a new hop instance",
 			workload.Instance, p.keyID, p.until.UTC().Format(time.RFC3339), key.KeyId)
@@ -142,7 +159,7 @@ func (i *Issuer) RegisterAdmissionKey(ctx context.Context, credential string, pu
 	}
 	previous := i.registrations()
 	i.nonces[proved.Nonce] = now.Add(nonceRetention)
-	i.pins[workload.Instance] = pin{keyID: key.KeyId, until: until}
+	i.pins[workload.Instance] = pin{keyID: key.KeyId, until: until, bound: bound}
 	i.admission[key.KeyId] = admission{key: key, until: until}
 	if err := i.keep(ctx); err != nil {
 		// Not kept, so not registered: a restart would forget the pin.
@@ -156,10 +173,47 @@ func (i *Issuer) RegisterAdmissionKey(ctx context.Context, credential string, pu
 // binds no admission key. A host sets it once its launcher binds the key in
 // every hop credential (native.Subject.Key); the production profile requires
 // it.
-func (i *Issuer) RequireBoundAdmissionKey() {
+//
+// It also withdraws, now, every key registered under a credential that bound
+// none, the kept ones included (KeepAdmissions is called first): turned on
+// over registrations made before it, the requirement would otherwise leave a
+// key nobody vouched for published, and pinned against the hop's own bound
+// key, until its lease lapsed.
+func (i *Issuer) RequireBoundAdmissionKey(ctx context.Context) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.requireBoundKey = true
+	previous, dropped := i.registrations(), false
+	for instance, p := range i.pins {
+		if !p.bound {
+			i.unpin(instance)
+			dropped = true
+		}
+	}
+	if !dropped {
+		return nil
+	}
+	if err := i.keep(ctx); err != nil {
+		i.restore(previous)
+		return fmt.Errorf("the keys registered under credentials that bound none were not withdrawn: %w", err)
+	}
+	return nil
+}
+
+// unpin releases instance's pin, and withdraws the key it held unless
+// another instance pins the same one. Called with mu held.
+func (i *Issuer) unpin(instance string) {
+	p, pinned := i.pins[instance]
+	if !pinned {
+		return
+	}
+	delete(i.pins, instance)
+	for _, other := range i.pins {
+		if other.keyID == p.keyID {
+			return
+		}
+	}
+	delete(i.admission, p.keyID)
 }
 
 // registered is the registrations as they are kept: the published keys, the
@@ -178,6 +232,7 @@ type keptKey struct {
 type keptPin struct {
 	KeyID string    `json:"key_id"`
 	Until time.Time `json:"until"`
+	Bound bool      `json:"bound,omitempty"`
 }
 
 // registrations is the registrations now. Called with mu held.
@@ -188,7 +243,7 @@ func (i *Issuer) registrations() registered {
 	}
 	sort.Slice(out.Keys, func(a, b int) bool { return bytes.Compare(out.Keys[a].Public, out.Keys[b].Public) < 0 })
 	for instance, p := range i.pins {
-		out.Pins[instance] = keptPin{KeyID: p.keyID, Until: p.until}
+		out.Pins[instance] = keptPin{KeyID: p.keyID, Until: p.until, Bound: p.bound}
 	}
 	return out
 }
@@ -201,7 +256,7 @@ func (i *Issuer) restore(r registered) {
 		i.admission[id] = admission{until: k.Until, key: &authorityv1.PublicKey{KeyId: id, Algorithm: workcontext.Algorithm, PublicKey: append([]byte(nil), k.Public...), Purpose: stamp.Purpose}}
 	}
 	for instance, p := range r.Pins {
-		i.pins[instance] = pin{keyID: p.KeyID, until: p.Until}
+		i.pins[instance] = pin{keyID: p.KeyID, until: p.Until, bound: p.Bound}
 	}
 	for nonce, until := range r.Nonces {
 		i.nonces[nonce] = until

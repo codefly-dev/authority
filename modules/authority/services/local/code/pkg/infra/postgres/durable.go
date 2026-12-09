@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
@@ -31,13 +32,26 @@ import (
 //     holds the lock, and it replaces the image only over the sequence before
 //     it: a writer whose session is gone commits nothing.
 //   - The holder asks the server, every Heartbeat, that its session still
-//     holds. When the answer does not come within a Heartbeat it is told the
-//     hold is lost and serves nothing more. A process that finds the image
-//     was not released by the one before it (it died, or lost its session)
-//     waits Takeover before it serves: longer than the time the earlier one
-//     takes to notice. So the two never serve at once, as long as a process
-//     is not paused for longer than Takeover less two Heartbeats between
-//     asking and answering a request.
+//     holds the lock. Each answer is a confirmation, and the journal is a
+//     lease on them (memstore.Leased): the store serves, reads included, only
+//     within lease() of the last one, two and a half Heartbeats. When the
+//     answer is no, or the session is gone, the holder is told the hold is
+//     lost and stops for good.
+//   - A process that finds the image was not released by the one before it
+//     (it died, or lost its session) waits Takeover before it serves: twice
+//     the lease. So a process whose session ended, or that was frozen, has
+//     stopped answering from memory before the next one answers at all. What
+//     remains is one request: a process frozen after it checked its lease
+//     and before it answered, for longer than Takeover less the lease.
+//
+// The lock is a session's, so the connection must be a session's: behind a
+// pooler that hands each transaction another server session (PgBouncer in
+// transaction mode) the lock is taken by one backend and the next statement
+// runs on another. Hold refuses to start there, and the heartbeat checks
+// the lock on the backend it runs on, every time.
+//
+// A journal is one process's for one hold: released or lost, it commits and
+// reads nothing more, whatever the sequence says.
 type Journal struct {
 	pool *pgxpool.Pool
 	name string
@@ -49,9 +63,14 @@ type Journal struct {
 	mu      sync.Mutex
 	session *pgx.Conn // the connection that holds the lock; nil without a hold
 	holder  string
-	lost    bool
-	stop    chan struct{}
-	done    chan struct{}
+	// lost and released say a hold this journal had is over; confirmed is
+	// when the session last answered that it holds the lock.
+	lost, released bool
+	// confirmed is read on every read of the store, so it is not behind mu,
+	// which a heartbeat holds for as long as the server takes to answer.
+	confirmed atomic.Pointer[time.Time]
+	stop      chan struct{}
+	done      chan struct{}
 }
 
 // The two images a durable local authority keeps.
@@ -80,6 +99,32 @@ func (j *Journal) heartbeat() time.Duration {
 	}
 	return defaultHeartbeat
 }
+
+// lease is how long after a confirmation the holder serves: long enough to
+// miss one heartbeat, and half of what the next process waits.
+func (j *Journal) lease() time.Duration { return j.heartbeat() * 5 / 2 }
+
+var _ memstore.Leased = (*Journal)(nil)
+
+// Confirmed answers when the session last confirmed the hold, and the lease.
+func (j *Journal) Confirmed() (time.Time, time.Duration) {
+	if at := j.confirmed.Load(); at != nil {
+		return *at, j.lease()
+	}
+	return time.Time{}, j.lease()
+}
+
+func (j *Journal) confirmNow() {
+	now := time.Now()
+	j.confirmed.Store(&now)
+}
+
+// holds asks the backend this statement runs on whether it holds the image's
+// advisory lock. Asked on the session that took it, the answer is yes for as
+// long as the session lives; behind a pooler that moves statements between
+// backends it is no.
+const holds = `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()
+	AND classid = $1::int4::bigint::oid AND objid = (hashtext($2)::bigint & 4294967295)::oid AND objsubid = 2)`
 
 func (j *Journal) takeover() time.Duration {
 	if j.Takeover > 0 {
@@ -115,6 +160,17 @@ func (j *Journal) Hold(ctx context.Context, lost func(error)) error {
 	if !locked {
 		return fmt.Errorf("%w: the %s image", memstore.ErrJournalHeld, j.name)
 	}
+	// The lock is this session's only if the next statement runs on the
+	// same server session. Asked twice, each in a transaction of its own.
+	for range 2 {
+		var held bool
+		if err := session.QueryRow(ctx, holds, int32(lockClass), j.name).Scan(&held); err != nil {
+			return fmt.Errorf("postgres: confirming the hold on the %s image: %w", j.name, err)
+		}
+		if !held {
+			return fmt.Errorf("postgres: the session that took the lock on the %s image does not hold it one statement later: the connection is not a session's (a transaction pooler stands between this process and PostgreSQL), and a store held by a session lock cannot be served through one. Connect to PostgreSQL directly, or through a pooler in session mode", j.name)
+		}
+	}
 	// The process before this one: did it give the image up, or did it die
 	// or lose its session, in which case it may not have noticed yet?
 	var released bool
@@ -142,7 +198,8 @@ func (j *Journal) Hold(ctx context.Context, lost func(error)) error {
 		return fmt.Errorf("postgres: recording the hold on the %s image: %w", j.name, err)
 	}
 	held = true
-	j.session, j.holder, j.lost = session, holder, false
+	j.session, j.holder, j.lost, j.released = session, holder, false, false
+	j.confirmNow()
 	j.stop, j.done = make(chan struct{}), make(chan struct{})
 	go j.confirm(session, holder, j.stop, j.done, lost)
 	return nil
@@ -166,11 +223,20 @@ func (j *Journal) confirm(session *pgx.Conn, holder string, stop, done chan stru
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), j.heartbeat())
-		var ours bool
+		var ours, locked bool
 		err := session.QueryRow(ctx, `SELECT holder = $2 AND NOT released FROM authority_holds WHERE name = $1`, j.name, holder).Scan(&ours)
+		if err == nil {
+			err = session.QueryRow(ctx, holds, int32(lockClass), j.name).Scan(&locked)
+		}
 		cancel()
-		if err == nil && !ours {
+		switch {
+		case err != nil:
+		case !ours:
 			err = errors.New("another holder is recorded")
+		case !locked:
+			err = errors.New("the backend this session runs on does not hold the lock")
+		default:
+			j.confirmNow()
 		}
 		if err != nil {
 			j.session, j.lost = nil, true
@@ -193,6 +259,7 @@ func (j *Journal) Release() {
 	session, holder, stop, done := j.session, j.holder, j.stop, j.done
 	j.session, j.stop, j.done = nil, nil, nil
 	if session != nil {
+		j.released = true
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_, _ = session.Exec(ctx, `UPDATE authority_holds SET released = true WHERE name = $1 AND holder = $2`, j.name, holder)
 		_ = session.Close(ctx)
@@ -206,7 +273,8 @@ func (j *Journal) Release() {
 }
 
 // querier is the one connection every statement of a held image runs on, or
-// the pool for an image nobody holds (a ledger read before its writer opens).
+// the pool for an image this journal never held (a read by a test, or by a
+// tool that only looks).
 type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
@@ -219,6 +287,10 @@ func (j *Journal) through() (querier, error) {
 		return j.session, nil
 	case j.lost:
 		return nil, fmt.Errorf("postgres: the hold on the %s image was lost; nothing is read or committed without it", j.name)
+	case j.released:
+		// A store that gave the image up and writes all the same would
+		// commit with no lock, beside whoever holds it now.
+		return nil, fmt.Errorf("postgres: the hold on the %s image was released; nothing is read or committed without it", j.name)
 	}
 	return j.pool, nil
 }

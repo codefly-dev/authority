@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -27,6 +28,9 @@ import (
 	"github.com/codefly-dev/core/workcontext"
 	codefly "github.com/codefly-dev/sdk-go"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gateway/pkg/infra/postgres"
 )
 
 // bootEnvironment is a local run as the CLI delivers one to this service:
@@ -326,7 +330,8 @@ func TestTheDurableLocalAuthorityEndsItsProcessWhenItLosesItsStore(t *testing.T)
 	if _, err := admin.Exec(ctx, `SET ROLE NONE`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := admin.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid()`); err != nil {
+	if _, err := admin.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid()
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -411,4 +416,99 @@ func TestTheServiceRotatesItsSigningKeyWithAnOverlapWhenTheHostProfileStatesAPer
 	if !overlapped {
 		t.Fatalf("the rotation did not overlap: published %v", seen)
 	}
+}
+
+// dying is a journal whose commit number at, counted over one process, is
+// refused: the process died there.
+type dying struct {
+	memstore.Journal
+	at, commits int
+	died        bool
+}
+
+func (d *dying) Commit(ctx context.Context, sequence uint64, image []byte) error {
+	d.commits++
+	if d.commits == d.at {
+		d.died = true
+		return errors.New("the process died here")
+	}
+	return d.Journal.Commit(ctx, sequence, image)
+}
+
+// storeImage is the authority's committed records in the database at
+// connection, with every timestamp taken out: two starts at two moments
+// seed the same store.
+func storeImage(t *testing.T, connection string) string {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, connection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	var image []byte
+	if err := conn.QueryRow(ctx, `SELECT image FROM authority_state WHERE name = 'store'`).Scan(&image); err != nil {
+		t.Fatalf("the store's image: %v", err)
+	}
+	return timestamps.ReplaceAllString(string(image), `"T"`)
+}
+
+var timestamps = regexp.MustCompile(`"\d{4}-\d\d-\d\dT[0-9:.]+(Z|[+-]\d\d:\d\d)"`)
+
+// The service's own first start, on its shipped fixture and on Postgres,
+// failed at each commit in turn: the next start leaves the store a clean
+// first start makes. The start is one commit, so a death in it leaves the
+// store empty and never half-seeded.
+func TestAFirstStartOfTheServiceThatDiesAtAnyCommitIsSeededWholeByTheNext(t *testing.T) {
+	ctx := context.Background()
+	key, _ := bootEnvironment(t)
+	t.Setenv(key("durability"), "store")
+	exit, journal := endProcess, storeJournal
+	endProcess = func(int) {}
+	t.Cleanup(func() { endProcess, storeJournal = exit, journal })
+	start := func(connection string) error {
+		t.Setenv(resources.ServiceSecretConfigurationKeyFromUnique(resources.ServiceUnique("authority", "store"), "postgres", "read-write-connection"), connection)
+		clean, err := configureLocalAuthority(ctx, nil)
+		if clean != nil {
+			clean()
+		}
+		return err
+	}
+	cleanly := storeDatabase(t)
+	if err := start(cleanly); err != nil {
+		t.Fatal(err)
+	}
+	want := storeImage(t, cleanly)
+	for n := 1; n <= 200; n++ {
+		connection := storeDatabase(t)
+		var store *dying
+		storeJournal = func(pool *pgxpool.Pool, name string) memstore.Journal {
+			if name != postgres.StoreImage {
+				return journal(pool, name)
+			}
+			store = &dying{Journal: journal(pool, name), at: n}
+			return store
+		}
+		err := start(connection)
+		storeJournal = journal
+		if !store.died {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n == 1 {
+				t.Fatal("no commit of the first start was failed: the case proves nothing")
+			}
+			return
+		}
+		if err == nil {
+			t.Fatalf("a first start whose commit %d failed was reported started", n)
+		}
+		if err := start(connection); err != nil {
+			t.Fatalf("the start after one that died at commit %d: %v", n, err)
+		}
+		if got := storeImage(t, connection); got != want {
+			t.Fatalf("after a first start that died at commit %d, the next start left a store that is not a clean start's (%d bytes against %d)", n, len(got), len(want))
+		}
+	}
+	t.Fatal("the first start never ran out of commits to fail")
 }

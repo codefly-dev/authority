@@ -81,7 +81,9 @@ agent_tools:
 	if unbound := k.State.UnboundAgentTools(); len(unbound) != 0 {
 		t.Fatalf("every declaration bounds an agent here: %v", unbound)
 	}
-	k.State.WithdrawAgentTools("acme", "wiki")
+	if err := k.State.WithdrawAgentTools("acme", "wiki"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.IssueForInstallation(ctx, authority.Workload{Module: "wiki"}, inst, authority.IssueRequest{Audience: "wiki"}); err != nil {
 		t.Fatalf("with no declaration the agent is bounded as before: %v", err)
 	}
@@ -144,7 +146,9 @@ func TestAFixtureNeverMakesAPersonSynthetic(t *testing.T) {
 		if err := issue("globex"); err != nil {
 			t.Fatalf("an agent of another organization: %v", err)
 		}
-		k.State.WithdrawAgentTools("acme", "wikki")
+		if err := k.State.WithdrawAgentTools("acme", "wikki"); err != nil {
+			t.Fatal(err)
+		}
 		if err := issue("acme"); err != nil {
 			t.Fatalf("with the stray declaration withdrawn: %v", err)
 		}
@@ -161,7 +165,9 @@ func TestAFixtureNeverMakesAPersonSynthetic(t *testing.T) {
 		if _, _, err := svc.Check(ctx, held.Token, "wiki"); err == nil || !strings.Contains(err.Error(), "agent_tools holds one that bounds no agent (acme/wikki") {
 			t.Fatalf("a capability the agent held before the stray declaration, checked while it stands: %v", err)
 		}
-		k.State.WithdrawAgentTools("acme", "wikki")
+		if err := k.State.WithdrawAgentTools("acme", "wikki"); err != nil {
+			t.Fatal(err)
+		}
 		if _, _, err := svc.Check(ctx, held.Token, "wiki"); err != nil {
 			t.Fatalf("the same capability with the stray declaration withdrawn: %v", err)
 		}

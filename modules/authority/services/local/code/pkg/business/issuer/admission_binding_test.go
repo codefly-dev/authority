@@ -118,7 +118,9 @@ func TestACapturedCredentialThatBindsTheHopsKeyRegistersNothing(t *testing.T) {
 // launcher binds the key in every hop credential.
 func TestAnAuthorityRequiringABoundKeyRefusesAnUnboundCredential(t *testing.T) {
 	k := testkit.Bare(t)
-	k.Issuer.RequireBoundAdmissionKey()
+	if err := k.Issuer.RequireBoundAdmissionKey(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	hop := hopSigner(t, "the-hop")
 	if _, _, err := register(t, k, hop, k.HopCredential(t), time.Now()); err == nil || !strings.Contains(err.Error(), "binds no admission key") {
 		t.Fatalf("an unbound credential: %v", err)
@@ -187,5 +189,70 @@ func TestKeptRegistrationsHoldThePinAcrossAnAuthorityRestart(t *testing.T) {
 	issuer.SetClock(k.Issuer, func() time.Time { return later })
 	if _, _, err := register(t, k, thief, k.HopCredential(t), later); err != nil {
 		t.Fatalf("a registration once the pin lapsed: %v", err)
+	}
+}
+
+// Turned on over registrations made before it, the requirement withdraws
+// every key registered under a credential that bound none, the ones kept
+// across a restart included. Left published, a key a captured credential
+// registered stayed in Keys, and pinned against the hop's own bound key,
+// until its lease lapsed. A bound key also replaces an unbound pin where
+// the requirement is off.
+func TestRequiringABoundKeyWithdrawsWhatAnUnboundCredentialRegistered(t *testing.T) {
+	k := testkit.Bare(t)
+	ledger := &memstore.MemoryJournal{}
+	if err := k.Issuer.KeepAdmissions(t.Context(), ledger, nil); err != nil {
+		t.Fatal(err)
+	}
+	hop, thief := hopSigner(t, "the-hop"), hopSigner(t, "thief")
+	hopID, _ := hop.Admission()
+	thiefID, _ := thief.Admission()
+	// The thief registers first, under the hop's credential, which binds none.
+	if _, _, err := register(t, k, thief, k.HopCredential(t), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	// The authority restarts with the requirement on, over what it kept.
+	k.Issuer.ReleaseAdmissions()
+	k.Issuer = restarted(t, k)
+	if err := k.Issuer.KeepAdmissions(t.Context(), ledger, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := published(k); len(got) != 1 || got[0] != thiefID {
+		t.Fatalf("the kept registration before the requirement: Keys publishes %v", got)
+	}
+	if err := k.Issuer.RequireBoundAdmissionKey(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := published(k); len(got) != 0 {
+		t.Fatalf("with the requirement on, Keys still publishes a key no launcher bound: %v", got)
+	}
+	bound := k.HopBoundCredential(t, "hop-1", publicOf(t, hop))
+	if _, _, err := register(t, k, hop, bound, time.Now()); err != nil {
+		t.Fatalf("the hop's own bound key, after a thief's unbound one was kept: %v", err)
+	}
+	if got := published(k); len(got) != 1 || got[0] != hopID {
+		t.Fatalf("Keys publishes %v, not the hop's key alone", got)
+	}
+	// The withdrawal was kept: the next start does not publish it again.
+	k.Issuer.ReleaseAdmissions()
+	k.Issuer = restarted(t, k)
+	if err := k.Issuer.KeepAdmissions(t.Context(), ledger, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := published(k); len(got) != 1 || got[0] != hopID {
+		t.Fatalf("after another restart Keys publishes %v", got)
+	}
+
+	// Where the requirement is off, a bound key still replaces an unbound pin.
+	open := testkit.Bare(t)
+	if _, _, err := register(t, open, thief, open.HopCredential(t), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := register(t, open, hop, open.HopBoundCredential(t, "hop-1", publicOf(t, hop)), time.Now()); err != nil {
+		t.Fatalf("the hop's bound key against a thief's unbound pin: %v", err)
+	}
+	if got := published(open); len(got) != 1 || got[0] != hopID {
+		t.Fatalf("Keys publishes %v, not the hop's key alone", got)
 	}
 }

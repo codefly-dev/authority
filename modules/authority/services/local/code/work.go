@@ -117,7 +117,7 @@ type hostProfile struct {
 // procedure is checked every rotationCheck. A test shortens them.
 var (
 	rotationPrepublication = 15 * time.Minute
-	rotationRetention      = authority.DefaultMaxTTL + 5*time.Minute
+	rotationRetention      = issuer.MaxTTL + 5*time.Minute
 	rotationCheck          = time.Minute
 )
 
@@ -202,6 +202,11 @@ func rotateSigningKeys(ctx context.Context, ring *authority.Keyring, keys author
 			w.Error("the signing key rotation took no step; it is tried again at the next check", wool.ErrField(err))
 		}
 	}
+}
+
+// storeJournal is the journal of one image in the store; a test wraps it.
+var storeJournal = func(pool *pgxpool.Pool, name string) memstore.Journal {
+	return postgres.NewJournal(pool, name)
 }
 
 // endProcess ends the process; a test replaces it.
@@ -294,7 +299,7 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 		if pool == nil {
 			return nil, errors.New("host-profile DURABILITY=store, and this run composes no store: the authority's records would live in the process, which is what the setting refuses")
 		}
-		if store, err = memstore.OpenWith(ctx, postgres.NewJournal(pool, postgres.StoreImage), stopped); err != nil {
+		if store, err = memstore.OpenWith(ctx, storeJournal(pool, postgres.StoreImage), stopped); err != nil {
 			if errors.Is(err, memstore.ErrJournalHeld) {
 				return nil, fmt.Errorf("another local authority serves from this store, and a store has one: %w", err)
 			}
@@ -328,13 +333,23 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	if err != nil {
 		return nil, err
 	}
-	// A module composed before its organisations arrived gets its installation
-	// when the fixture loads; a run composes modules through ApplyManifest.
-	if err := st.LoadFixture(ctx, data); err != nil {
-		return nil, fmt.Errorf("fixture %q: %w", name, err)
-	}
-	if err := applyComposition(ctx, st); err != nil {
+	// The whole start is one commit of the store (state.Start): a process
+	// that dies in the middle of its first one leaves the store empty, and
+	// the next seeds it whole. A module composed before its organisations
+	// arrived gets its installation when the fixture loads; a run composes
+	// modules through ApplyManifest.
+	if err := st.Start(ctx, func() error {
+		if err := st.LoadFixture(ctx, data); err != nil {
+			return fmt.Errorf("fixture %q: %w", name, err)
+		}
+		return applyComposition(ctx, st)
+	}); err != nil {
 		return nil, err
+	}
+	// The store is the state and the fixture only its first seed: one
+	// edited since changes nothing, and that is said, not left to be found.
+	for _, digest := range st.FixtureDrift() {
+		w.Warn(fmt.Sprintf("the fixture %q or the composition differs from what this store was seeded from (%s): nothing of the difference is applied; a changed fixture needs a new store", name, digest))
 	}
 	// A tool declaration that bounds no agent yet: its solution is delivered
 	// later, or its target is mistyped. Until it resolves, every agent of its
@@ -346,7 +361,7 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	// (RegisterAdmissionKey): nothing about the hop is configured here.
 	issuedBy := issuer.NewWithKeyring(st, issuerName, ring)
 	if profile.durable {
-		if err := issuedBy.KeepAdmissions(ctx, postgres.NewJournal(pool, postgres.AdmissionsImage), stopped); err != nil {
+		if err := issuedBy.KeepAdmissions(ctx, storeJournal(pool, postgres.AdmissionsImage), stopped); err != nil {
 			return nil, err
 		}
 		storeClean := clean
@@ -368,13 +383,10 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 		}
 		w.Info(fmt.Sprintf("the Work Context signing key rotates every %s: the next key is published %s before it signs, and the key it replaces stays published for %s", profile.rotation, rotationPrepublication, rotationRetention))
 	}
-	// The process booted on its store: the one that starts next seeds
-	// nothing (state.Seeded).
-	if err := st.Seeded(ctx); err != nil {
-		return nil, fmt.Errorf("recording that the store is seeded: %w", err)
-	}
 	if profile.requireBoundKey {
-		issuedBy.RequireBoundAdmissionKey()
+		if err := issuedBy.RequireBoundAdmissionKey(ctx); err != nil {
+			return nil, err
+		}
 		w.Info("a hop registers its admission key only under a credential that binds it")
 	}
 	wiring.Set(st, issuedBy)
