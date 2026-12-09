@@ -594,7 +594,11 @@ export const CheckRequestSchema: GenMessage<CheckRequest> = /*@__PURE__*/
  */
 export type CheckResponse = Message<"host.authority.v1.CheckResponse"> & {
   /**
-   * The verified capability.
+   * The verified capability: the claims of the token the request presented,
+   * unchanged. A host answers the context it verified, field for field, and
+   * never one it rebuilt: an enforcer (the hop, a module's in-process check)
+   * compares this context with the presented token's and refuses, as no
+   * answer at all, a reply that differs in any field.
    *
    * @generated from field: host.authority.v1.WorkContextV1 context = 1;
    */

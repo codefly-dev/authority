@@ -80,6 +80,12 @@ jobs:
         working-directory: ${{ matrix.module }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The package gate reads each tree docs/release-order.json records
+          # from the commit its pseudo-version names
+          # (TestARecordedTreeIsTheOneItsCommitCarries), and fails here
+          # without it: that job alone is given the history.
+          fetch-depth: ${{ matrix.module == 'tools/packagegate' && '0' || '1' }}
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         id: go
         with:

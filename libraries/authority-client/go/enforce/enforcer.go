@@ -182,7 +182,18 @@ type (
 	checkedKey struct{}
 	claimsKey  struct{}
 	tokenKey   struct{}
+	askedKey   struct{}
 )
+
+// Asked is the method the authority was asked about for the call a handler
+// is serving under the in-process profile: what the answer in its context
+// (FromContext) is an answer to. A face that serves a handler under another
+// name than the one it checked (a mux that strips a prefix) compares the two
+// and refuses a call checked as something else.
+func Asked(ctx context.Context) (string, bool) {
+	method, ok := ctx.Value(askedKey{}).(string)
+	return method, ok && method != ""
+}
 
 // FromContext is the authority's answer for the call a handler is serving
 // under the in-process profile. hop.FromContext reads who the call is for
@@ -230,6 +241,7 @@ func (e *Enforcer) ContextOf(ctx context.Context, md metadata.MD, arrived, metho
 		return nil, time.Time{}, err
 	}
 	ctx = context.WithValue(ctx, tokenKey{}, md.Get(WorkContextKey)[0])
+	ctx = context.WithValue(ctx, askedKey{}, method)
 	ctx = context.WithValue(ctx, claimsKey{}, claims)
 	return context.WithValue(ctx, checkedKey{}, checked), time.Unix(checked.Context.GetExpiresAtUnix(), 0), nil
 }

@@ -168,15 +168,17 @@ func TestAnUnchangedModuleIsHeldToTheTreeItsVersionCarries(t *testing.T) {
 
 // Each tree the release order records is the tree of the commit its
 // pseudo-version names, read from the repository's history: the record is
-// not taken on trust where the commit is at hand. A checkout without that
-// commit (a shallow one) has nothing to read it from, and says so.
+// never taken on trust in CI, where an edited record would otherwise satisfy
+// the gate. CI gives this job the history (go.yml), and a commit missing
+// there fails the test. A developer's shallow checkout has nothing to read it
+// from, and says so.
 func TestARecordedTreeIsTheOneItsCommitCarries(t *testing.T) {
 	root := filepath.Join("..", "..")
 	libraries, err := ReadReleaseOrder(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := 0
+	read, recorded := 0, 0
 	for _, l := range libraries {
 		if l.Tree == "" {
 			continue
@@ -185,7 +187,12 @@ func TestARecordedTreeIsTheOneItsCommitCarries(t *testing.T) {
 		if !module.IsPseudoVersion(l.Released) {
 			commit = strings.TrimPrefix(l.Module, "github.com/codefly-dev/authority/") + "/" + l.Released // its tag
 		}
+		recorded++
 		if err := exec.Command("git", "-C", root, "cat-file", "-e", commit+"^{commit}").Run(); err != nil {
+			if os.Getenv("CI") != "" {
+				t.Errorf("%s: commit %s is not in this checkout's history, so its recorded tree %s cannot be read from it: in CI the record is never taken on trust (the job needs the history: fetch-depth 0)", l.Module, commit, l.Tree)
+				continue
+			}
 			t.Logf("%s: commit %s is not in this checkout's history; its recorded tree is not read here", l.Module, commit)
 			continue
 		}
@@ -215,5 +222,5 @@ func TestARecordedTreeIsTheOneItsCommitCarries(t *testing.T) {
 		}
 		read++
 	}
-	t.Logf("%d recorded tree(s) read from their commits", read)
+	t.Logf("%d of %d recorded tree(s) read from their commits", read, recorded)
 }

@@ -387,7 +387,11 @@ message CheckRequest {
 
 // CheckResponse is the verified capability.
 message CheckResponse {
-  // The verified capability.
+  // The verified capability: the claims of the token the request presented,
+  // unchanged. A host answers the context it verified, field for field, and
+  // never one it rebuilt: an enforcer (the hop, a module's in-process check)
+  // compares this context with the presented token's and refuses, as no
+  // answer at all, a reply that differs in any field.
   WorkContextV1 context = 1;
   // The owner's authorization revision as of this check.
   uint64 authorization_revision = 2;

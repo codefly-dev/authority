@@ -142,7 +142,7 @@
       "properties": {
         "context": {
           "$ref": "#/definitions/v1WorkContextV1",
-          "description": "The verified capability."
+          "description": "The verified capability: the claims of the token the request presented,\nunchanged. A host answers the context it verified, field for field, and\nnever one it rebuilt: an enforcer (the hop, a module's in-process check)\ncompares this context with the presented token's and refuses, as no\nanswer at all, a reply that differs in any field."
         },
         "authorizationRevision": {
           "type": "string",

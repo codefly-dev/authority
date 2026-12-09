@@ -53,6 +53,13 @@ type Decider struct {
 	Routes    *routing.Routing
 	Authority Checker
 	Modules   map[string]bool
+	// AudienceOf is a seam for this library's tests of the refusals made
+	// before the authority is asked (a token that does not decode, a module
+	// the hop does not front); a host leaves it nil. It cannot admit a call:
+	// an answer is believed only when it is about the Work Context the
+	// presented token itself decodes to (enforce.Answers), whatever this
+	// says of its audience.
+	//
 	// AudienceOf reads the module a token is addressed to; nil decodes it with
 	// core, unverified, which is all the hop needs before the authority checks.
 	AudienceOf func(token string) (string, error)

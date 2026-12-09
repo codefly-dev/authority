@@ -533,7 +533,7 @@ func TestAnAnswerAboutAnotherWorkContextIsRefusedAndNeverKept(t *testing.T) {
 // as the authority's. A kept answer of the same Work Context stands.
 func TestAFailedCheckIsNotReportedAsTheAuthoritysRefusal(t *testing.T) {
 	const other = "/documents.v1.Service/Delete"
-	for _, code := range []codes.Code{codes.Internal, codes.Unknown, codes.Aborted, codes.DataLoss, codes.Unimplemented, codes.OutOfRange, codes.AlreadyExists} {
+	for _, code := range []codes.Code{codes.Internal, codes.Unknown, codes.Aborted, codes.DataLoss} {
 		t.Run(code.String(), func(t *testing.T) {
 			authority := &scripted{freshness: 30}
 			a, _ := answers(authority)
@@ -551,6 +551,29 @@ func TestAFailedCheckIsNotReportedAsTheAuthoritysRefusal(t *testing.T) {
 			// Nothing the authority admitted was withdrawn by its failure.
 			if kept, err := a.Check(context.Background(), wc("token"), module, method); err != nil || !kept.Reused {
 				t.Fatalf("a failed check ended an answer the authority had admitted: %v", err)
+			}
+		})
+	}
+	// A failure that repeats is not answered as one worth retrying: the
+	// call is refused in a code a caller does not retry, still as the
+	// enforcer's own and never as the authority's refusal.
+	for _, code := range []codes.Code{codes.Unimplemented, codes.OutOfRange, codes.AlreadyExists} {
+		t.Run(code.String(), func(t *testing.T) {
+			authority := &scripted{freshness: 30}
+			a, _ := answers(authority)
+			if _, err := a.Check(context.Background(), wc("token"), module, method); err != nil {
+				t.Fatal(err)
+			}
+			authority.set(func(s *scripted) { s.refuse = status.Error(code, "unknown method Check") })
+			answer, err := a.Check(context.Background(), wc("token"), module, other)
+			if status.Code(err) != codes.PermissionDenied || answer.Checked != nil || answer.Answered {
+				t.Fatalf("a check the authority cannot decide (%s): answered=%v, %v; want the call refused PermissionDenied as the enforcer's own, never Unavailable: a retry meets the same failure", code, answer.Answered, err)
+			}
+			if message := status.Convert(err).Message(); strings.Contains(message, "the authority refused") || !strings.Contains(message, "admits no call the authority's check cannot decide") || !strings.Contains(message, code.String()) {
+				t.Fatalf("an undecidable check reads %q", message)
+			}
+			if kept, err := a.Check(context.Background(), wc("token"), module, method); err != nil || !kept.Reused {
+				t.Fatalf("an undecidable check ended an answer the authority had admitted: %v", err)
 			}
 		})
 	}

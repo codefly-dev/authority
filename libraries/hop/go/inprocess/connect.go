@@ -7,6 +7,7 @@ package inprocess
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -25,31 +26,38 @@ import (
 // answers. The handler reads who the call is for with hop.FromContext. It is
 // the handler side only; a client call passes through.
 //
-// It guards the handlers it is installed on and nothing else of the
-// listener: serve the listener through Handler, which checks every request
-// before a handler is chosen. Behind Handler this interceptor asks nothing
-// again.
+// It asks nothing itself. The listener is served through Handler, which
+// checks every request before a handler is chosen, and this interceptor
+// holds each handler to that: it runs a handler only when Handler checked the
+// call, and checked it as the procedure the handler serves. A call that
+// reached a handler any other way (a listener not served through Handler, a
+// mux that stripped a prefix after the check) is refused Internal, on every
+// call, so a listener mounted without Handler fails at its first request
+// rather than serving what the interceptor is not mounted on.
 func Connect(e *enforce.Enforcer) connect.Interceptor { return connectEnforcer{e} }
 
 type connectEnforcer struct{ e *enforce.Enforcer }
 
-func (c connectEnforcer) admit(ctx context.Context, procedure string, header interface{ Values(string) []string }) (context.Context, time.Time, error) {
-	// A listener served through Handler was checked there, for this very
-	// procedure, before any handler was chosen: the call is not asked about
-	// twice. Only the enforcer's own code puts its answer in a context.
-	if checked, ok := enforce.FromContext(ctx); ok {
-		return ctx, time.Unix(checked.Context.GetExpiresAtUnix(), 0), nil
+// admit lets a handler run only on the answer its listener's Handler was
+// given for this very procedure. The interceptor asks nothing itself.
+func (c connectEnforcer) admit(ctx context.Context, procedure string) (context.Context, time.Time, error) {
+	checked, ok := enforce.FromContext(ctx)
+	if !ok {
+		// Nothing checked this call: the listener is not served through
+		// Handler. An interceptor that asked for itself here would hide
+		// that, and leave everything it is not mounted on (an unknown
+		// procedure, a GET, any other route of the mux) served to a caller
+		// nobody checked. Every call fails instead, so the listener cannot
+		// ship that way.
+		return nil, time.Time{}, connect.NewError(connect.CodeInternal, fmt.Errorf("the call to %s reached its handler unchecked: the module's Connect listener is not served through inprocess.Handler, which checks every request before a handler is chosen", procedure))
 	}
-	md := metadata.MD{}
-	if values := header.Values(enforce.WorkContextKey); len(values) > 0 {
-		md.Set(enforce.WorkContextKey, values...)
+	if asked, _ := enforce.Asked(ctx); asked != procedure {
+		// The authority was asked about one method and the mux chose the
+		// handler of another (a prefix it stripped, a path it rewrote):
+		// the answer in the context is not about what would run.
+		return nil, time.Time{}, connect.NewError(connect.CodeInternal, fmt.Errorf("the call was checked as %s and would be served as %s: the Connect listener must be checked under the procedure its handler serves, so mount inprocess.Handler after any rewriting of the path", asked, procedure))
 	}
-	ctx, expires, err := c.e.Context(ctx, md, procedure)
-	if err != nil {
-		refused := status.Convert(err)
-		return nil, time.Time{}, connect.NewError(connect.Code(refused.Code()), errors.New(refused.Message()))
-	}
-	return ctx, expires, nil
+	return ctx, time.Unix(checked.Context.GetExpiresAtUnix(), 0), nil
 }
 
 func (c connectEnforcer) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
@@ -57,7 +65,7 @@ func (c connectEnforcer) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 		if req.Spec().IsClient {
 			return next(ctx, req)
 		}
-		ctx, _, err := c.admit(ctx, req.Spec().Procedure, req.Header())
+		ctx, _, err := c.admit(ctx, req.Spec().Procedure)
 		if err != nil {
 			return nil, err
 		}
@@ -71,7 +79,7 @@ func (c connectEnforcer) WrapStreamingClient(next connect.StreamingClientFunc) c
 
 func (c connectEnforcer) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-		ctx, expires, err := c.admit(ctx, conn.Spec().Procedure, conn.RequestHeader())
+		ctx, expires, err := c.admit(ctx, conn.Spec().Procedure)
 		if err != nil {
 			return err
 		}

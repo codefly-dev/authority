@@ -900,8 +900,11 @@ it reads, and the asks sent to the authority. That includes:
   handler is registered for is checked like any other under `in-process`,
   never answered `Unimplemented` to a caller nobody checked, and a Connect
   listener is served through `inprocess.Handler`, which checks every request
-  before a handler is chosen (the interceptor alone leaves an unknown
-  procedure to the mux);
+  before a handler is chosen. The interceptor (`inprocess.Connect`) asks
+  nothing itself: it runs a handler only when `Handler` checked the call, and
+  checked it as the procedure the handler serves, so a listener mounted
+  without `Handler`, or one whose mux strips a prefix after the check, refuses
+  every call (`Internal`) instead of serving what nobody checked;
 - a Connect procedure asked for with a GET: a hop publishes a Connect
   procedure as its POST alone, and both refuse the GET;
 - a path whose reading could change at a later router: both refuse
@@ -973,6 +976,8 @@ work, and a call in an organization that holds no installation of the
 audience, came through no approval: for those the declared freshness is
 bounded by the host's ceiling alone.
 
+`CheckResponse.context` is the presented token's claims, unchanged: a host
+answers the context it verified and never one it rebuilt field by field.
 An enforcer believes an answer only when it names a verified Work Context,
 addressed to the module that asked, with an expiry still ahead, and that
 context is the one the call presented, field for field, read from the token
@@ -1015,7 +1020,10 @@ declares. An authority that does not answer inside the enforcer's own deadline
 (`Internal`, `Unknown`, `Aborted` and the like) is not a check that refused:
 the call is still not admitted, and it is answered `Unavailable` as a check
 that reached no verdict, never as the authority's refusal, which a caller
-reads as final and a host records as the authority's.
+reads as final and a host records as the authority's. A failure that repeats
+(`Unimplemented`, `OutOfRange`, `AlreadyExists`: the authority does not serve
+the check as asked) is answered `PermissionDenied` instead, still as the
+enforcer's own: answered as retryable, it would be retried for ever.
 
 The conformance suite proves the host's half with the shipped in-process check
 on a clock each case moves (`libraries/conformance/go/freshness.go`, cases

@@ -310,6 +310,14 @@ func (a *Answers) refusal(ctx context.Context, audience string, err error) (answ
 	if refusal.Code() == codes.Canceled {
 		return false, status.Errorf(codes.Unavailable, "the authority's check of the call to %s was cancelled before it answered: %s", audience, refusal.Message())
 	}
+	if undecidable(refusal.Code()) {
+		// The authority cannot decide this call, now or on a retry: it does
+		// not serve the check as asked. The call is not admitted, and the
+		// answer says so in a code a caller does not retry (PermissionDenied,
+		// 403 over HTTP), as a refusal is. It is still the enforcer's own,
+		// not the authority's refusal: nothing decided against the caller.
+		return false, status.Errorf(codes.PermissionDenied, "the %s admits no call the authority's check cannot decide, and it cannot decide the call to %s (%s): %s", a.speaker(), audience, refusal.Code(), refusal.Message())
+	}
 	if !refuses(refusal.Code()) {
 		// A failure is not a decision: the authority did not refuse the
 		// call, it failed to decide it. The call is still not admitted, and
@@ -341,6 +349,14 @@ func refuses(code codes.Code) bool {
 		return true
 	}
 	return false
+}
+
+// undecidable reports whether code is a failure that repeats: the check as
+// asked is one the authority does not serve (Unimplemented) or cannot take
+// (OutOfRange, AlreadyExists). Answered as retryable, it would be retried
+// for ever.
+func undecidable(code codes.Code) bool {
+	return code == codes.Unimplemented || code == codes.OutOfRange || code == codes.AlreadyExists
 }
 
 // reuse is the admitted answer kept for q that may still serve a call at

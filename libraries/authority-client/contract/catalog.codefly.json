@@ -10,7 +10,7 @@
       "kind": "protobuf",
       "package": "",
       "path": "contract.binpb",
-      "digest": "sha256:ed77fb370acd6a65a256d6e281a3e7968663efc94329b45c41e985eb29e4fd46",
+      "digest": "sha256:6c22ac1c7a6a2aeaac6f8f95880bbde12471c18ebdd049dc7637871933b61562",
       "services": [
         {
           "name": "LocalService",

@@ -1103,7 +1103,11 @@ func (x *CheckRequest) GetAdvisory() bool {
 // CheckResponse is the verified capability.
 type CheckResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The verified capability.
+	// The verified capability: the claims of the token the request presented,
+	// unchanged. A host answers the context it verified, field for field, and
+	// never one it rebuilt: an enforcer (the hop, a module's in-process check)
+	// compares this context with the presented token's and refuses, as no
+	// answer at all, a reply that differs in any field.
 	Context *WorkContextV1 `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
 	// The owner's authorization revision as of this check.
 	AuthorizationRevision uint64 `protobuf:"varint,2,opt,name=authorization_revision,json=authorizationRevision,proto3" json:"authorization_revision,omitempty"`
