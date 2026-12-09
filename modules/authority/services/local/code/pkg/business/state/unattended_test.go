@@ -148,6 +148,23 @@ func TestAFixtureNeverMakesAPersonSynthetic(t *testing.T) {
 		if err := issue("acme"); err != nil {
 			t.Fatalf("with the stray declaration withdrawn: %v", err)
 		}
+		// What the agent already holds is refused too, wherever it is next
+		// presented, for as long as the stray declaration stands: the bound
+		// is on the agent, not on its next issue.
+		held, err := svc.IssueForInstallation(ctx, authority.Workload{Module: "wiki"}, state.InstallationID("acme", "wiki"), authority.IssueRequest{Audience: "wiki"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := k.State.LoadFixture(ctx, []byte("agent_tools: [{organization: acme, target: wikki, tools: []}]")); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := svc.Check(ctx, held.Token, "wiki"); err == nil || !strings.Contains(err.Error(), "agent_tools holds one that bounds no agent (acme/wikki") {
+			t.Fatalf("a capability the agent held before the stray declaration, checked while it stands: %v", err)
+		}
+		k.State.WithdrawAgentTools("acme", "wikki")
+		if _, _, err := svc.Check(ctx, held.Token, "wiki"); err != nil {
+			t.Fatalf("the same capability with the stray declaration withdrawn: %v", err)
+		}
 	})
 }
 
