@@ -43,9 +43,11 @@ type RecordedDecision struct {
 // another organization the host holds. Recorded reads the host's journal of
 // decisions.
 //
-// MinterModule is the name of the module whose workload Minter proves: the
-// agent a suspension names to stop what that workload mints
-// (unattendedSuspension).
+// MinterModule is the name of the module whose workload Minter proves, and
+// MinterInstallation the id of its installation at Organization: the agent
+// and the installation a suspension names to stop what that workload mints
+// (unattendedSuspension). A host mints only for a delivered module installed
+// at the identity's organization, so both exist.
 //
 // Remove makes the host withdraw the identity from its configuration, and
 // Restore configure it again exactly as it was, granting it nothing: what it
@@ -53,7 +55,7 @@ type RecordedDecision struct {
 type SyntheticCase struct {
 	Identity, Organization, OtherOrganization string
 	Minter, Stranger                          string
-	MinterModule                              string
+	MinterModule, MinterInstallation          string
 	RealMember, MemberToken                   string
 	Audience, Kind, Action                    string
 	HopCredential, HopBinding, HopAudience    string

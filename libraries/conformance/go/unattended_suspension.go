@@ -17,11 +17,12 @@ import (
 // and checked; and lifting restores it.
 //
 // The workload that mints acts on no hop of what it minted, so the fixture
-// names its module (SyntheticCase.MinterModule): suspended as an agent, it
-// mints nothing and what it minted is refused.
+// names its module and that module's installation (SyntheticCase.MinterModule,
+// MinterInstallation): either suspended, it mints nothing and what it minted
+// is refused.
 func (c *client) unattendedSuspension(t *testing.T, ctx context.Context, f Fixture) {
-	if f.Synthetic == nil || !f.Synthetic.complete() || f.Synthetic.MinterModule == "" {
-		t.Fatal("required conformance fixture missing: the synthetic identity case, and the module whose workload mints it (Synthetic.MinterModule)")
+	if f.Synthetic == nil || !f.Synthetic.complete() || f.Synthetic.MinterModule == "" || f.Synthetic.MinterInstallation == "" {
+		t.Fatal("required conformance fixture missing: the synthetic identity case, and the module whose workload mints it and its installation (Synthetic.MinterModule, Synthetic.MinterInstallation)")
 	}
 	if f.AgentBounds == nil || !f.AgentBounds.complete() {
 		t.Fatal("required conformance fixture missing: the fixture states no agent bounds case")
@@ -106,6 +107,7 @@ func (c *client) unattendedSuspension(t *testing.T, ctx context.Context, f Fixtu
 		{"the organisation", SuspensionSubject{Kind: "organization", ID: s.Organization, Organization: s.Organization}, yes, yes},
 		{"the synthetic identity, as a person is", SuspensionSubject{Kind: "person", ID: s.Identity, Organization: s.Organization}, yes, no},
 		{"the workload that minted", SuspensionSubject{Kind: "agent", ID: s.MinterModule, Organization: s.Organization}, yes, unstated},
+		{"the installation of the workload that minted", SuspensionSubject{Kind: "installation", ID: s.MinterInstallation, Organization: s.Organization}, yes, unstated},
 		{"the bounded agent", SuspensionSubject{Kind: "agent", ID: a.Audience, Organization: s.Organization}, unstated, yes},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

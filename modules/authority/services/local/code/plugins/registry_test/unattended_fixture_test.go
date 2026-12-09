@@ -84,7 +84,7 @@ func unattendedCases(t *testing.T, k *testkit.Kit) (*conformance.SyntheticCase, 
 	}
 	synthetic := &conformance.SyntheticCase{
 		Identity: identity, Organization: "acme", OtherOrganization: "globex",
-		Minter: k.Credential(t, "evaluation"), MinterModule: "evaluation", Stranger: k.Credential(t, "documents"), RealMember: "maya", MemberToken: "fixture-maya",
+		Minter: k.Credential(t, "evaluation"), MinterModule: "evaluation", MinterInstallation: state.InstallationID("acme", "evaluation"), Stranger: k.Credential(t, "documents"), RealMember: "maya", MemberToken: "fixture-maya",
 		Audience: unattendedSolution, Kind: note, Action: "read",
 		HopCredential: k.Credential(t, unattendedSolution), HopBinding: "documents", HopAudience: "documents", HopKind: "documents",
 		Remove:   func() error { return k.State.RemoveSyntheticIdentity(ctx, identity) },
