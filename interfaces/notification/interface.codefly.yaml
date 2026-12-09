@@ -1,0 +1,11 @@
+kind: interface
+publisher: codefly.dev
+name: notification
+description: How a module asks its host to tell one member, or an organisation's administrators, that something needs them. Optional, and not authority; receiving one grants nothing. Implemented by the local authority.
+version: 0.1.0
+type: connect
+protobuf:
+    package: host.notification.v1
+    services:
+        - name: NotificationService
+          methods: [NotifyUser, NotifyOrgAdmins]

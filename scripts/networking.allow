@@ -33,6 +33,7 @@ transport	modules/authority/services/local/code/plugins/authority/suspension_tes
 transport	modules/authority/services/local/code/plugins/registry_test/access_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
 transport	modules/authority/services/local/code/plugins/registry_test/artifact_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
 transport	modules/authority/services/local/code/plugins/registry_test/hop_admission_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
+transport	modules/authority/services/local/code/plugins/registry_test/host_services_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
 transport	modules/authority/services/local/code/plugins/registry_test/local_authority_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
 transport	modules/authority/services/local/code/plugins/registry_test/solution_principal_target_test.go	google.golang.org/grpc.NewClient	Uses an in-memory bufconn transport for the generated authority client in this fixture.
 transport	modules/console/services/api/code/arrival_test.go	google.golang.org/grpc.NewClient	Dual-listener admission test uses the fixture process listener to probe readiness and transport late request bodies.

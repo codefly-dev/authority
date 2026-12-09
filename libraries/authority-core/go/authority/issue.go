@@ -24,6 +24,11 @@ type IssueRequest struct {
 	Audience, Binding, Operation, Organization string
 	Scopes                                     Scopes
 	TTL                                        time.Duration
+	// Tools is the cap source an installation acting for itself states: the
+	// tools this capability is for, by the names its host holds their
+	// declarations under. None means every tool the agent declares. It only
+	// ever narrows, and is read for no other owner shape.
+	Tools []string
 	// page marks the two steps IssueForPage takes for a page's call. On the
 	// hop, its actor is the page's target, of kind decide.PageActor, the person
 	// present. On the root that hop descends from, a person holding a role on
@@ -645,6 +650,11 @@ func (s *Service) issueForInstallation(ctx context.Context, w Workload, installa
 	if err != nil {
 		return Issued{}, err
 	}
+	// The agent's capability is capped by what its tools declare, within
+	// everything decided above: the cap only narrows.
+	if heldHere, scopes, seen.WouldRefuse, err = s.boundAgent(ctx, inst.PrincipalID, audience.Principal, r.Tools, len(r.Scopes) > 0, heldHere, scopes); err != nil {
+		return Issued{}, err
+	}
 	issued, err := s.startFenced(ctx, f, workcontext.StartInput{
 		TenantID: inst.Organization, OrganizationID: inst.Organization,
 		OwnerPrincipalID: inst.PrincipalID, OwnerPrincipalKind: "agent", OwnerAgentID: inst.Target,
@@ -657,7 +667,7 @@ func (s *Service) issueForInstallation(ctx context.Context, w Workload, installa
 	if bindingID != "" {
 		// Another audience is reached through the solution's binding, as a hop
 		// of its workload, so revoking the binding reaches the capability.
-		current, err := s.Verify(ctx, issued.Token, audience.Principal)
+		current, err := s.verifyMinted(ctx, issued.Token, audience.Principal)
 		if err != nil {
 			return Issued{}, err
 		}
@@ -887,6 +897,18 @@ func (s *Service) issueChild(ctx context.Context, parent string, actor Workload,
 	if err != nil {
 		return Issued{}, underView(viewing, err)
 	}
+	if claims.GetOwnerPrincipalKind() == "agent" {
+		// A hop made for an agent is capped as its root was: by what its
+		// tools declare at this audience, whichever module carries the call.
+		var cut Scopes
+		if _, cut, seen.WouldRefuse, err = s.boundAgent(ctx, claims.GetOwnerPrincipalId(), audience.Principal, nil, len(r.Scopes) > 0, scopes, scopes); err != nil {
+			return Issued{}, err
+		}
+		if !scope.Same(cut, scopes) {
+			scopes = cut
+			authorityScopes = scope.ParentLimits(claims).Project(through, scopes)
+		}
+	}
 	return s.derive(ctx, verified, am, audience, r, scopes, authorityScopes, sealTo, f)
 }
 
@@ -919,7 +941,7 @@ func (s *Service) derive(ctx context.Context, verified *workcontext.Verified, am
 	}
 	token := root.Token
 	for n := 0; n <= len(hops); n++ {
-		current, err := s.Verify(ctx, token, audience.Principal)
+		current, err := s.verifyMinted(ctx, token, audience.Principal)
 		if err != nil {
 			return Issued{}, err
 		}

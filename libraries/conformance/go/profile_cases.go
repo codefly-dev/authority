@@ -31,6 +31,11 @@ var hostCases = map[string]Profile{
 	"a callee refuses what does not verify, by name":                          Core,
 	"a module authenticates the forwarded context against the published keys": Core,
 
+	// Work nobody is present for. The synthetic identity's roles are the
+	// fixture's to arrange, and its cases call Issue, Check and the session
+	// interface alone.
+	"a synthetic identity is minted only as configured, never signs in, and is journaled as synthetic": Core,
+
 	// Workloads, bindings and hops.
 	"an empty workload organization with ambiguous installations is refused": Core,
 	"an empty workload organization with none installations is refused":      Core,
@@ -86,6 +91,7 @@ var hostCases = map[string]Profile{
 	"an installation issue authenticates the installed solution":                                                          Installations,
 	"an installation issue cannot name a different organization":                                                          Installations,
 	"an installation owner survives successive module actors":                                                             Installations,
+	"an agent is capped by what its tools declare, enforced at Issue and at Check":                                        Installations,
 	"installation-owned role scopes cover only what the installation owns":                                                Installations,
 	"installation acknowledgement gates exposure and revocation ends authority":                                           Installations,
 	"an installation survives delivery":                                                                                   Installations,
@@ -95,6 +101,10 @@ var hostCases = map[string]Profile{
 	"an installation-owned call reaches another solution only with that solution's consent":                               Installations,
 	"every installation call stays inside the caller's organization, and an absent installation answers as a foreign one": Installations,
 	"an organisation role decides administration only: an administrator with no role on an installation is refused at every module, and nobody's own session holds anything at a module that declares no roles": Installations,
+
+	// The two optional host interfaces, each a profile of its own.
+	"optional: a module files its own audit events (codefly.dev/audit)":            Audit,
+	"optional: a module asks its host to notify people (codefly.dev/notification)": Notifications,
 }
 
 // casesOf is the host suite's cases of one profile, sorted.

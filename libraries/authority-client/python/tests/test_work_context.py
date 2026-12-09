@@ -13,6 +13,7 @@ from authority_client._gen.host.authority.v1.authority_pb2 import KeysResponse, 
 from authority_client._gen.host.authority.v1.work_context_pb2 import WorkContextV1
 from authority_client.work_context import (
     CONTEXT_KEY, PROOF_KEY, WORK_CONTEXT_KEY, Claims, Scope, Trust, Unauthenticated, authenticate_token, bound_token,
+    synthetic,
 )
 
 FIXTURES = json.loads((Path(__file__).parents[2] / "testdata/claims.json").read_text())
@@ -164,3 +165,19 @@ def test_python_reaches_gos_verdict_on_every_shared_vector(vector):
         with pytest.raises(Unauthenticated) as refused:
             authenticate_token(bound, vector["audience"], trust)
         assert vector["reason"] in str(refused.value)
+
+
+def test_synthetic_is_read_from_the_root_not_the_hops_own_session():
+    def context(kind, session, *delegations):
+        wc = WorkContextV1(owner_principal_kind=kind, session_id=session)
+        for delegation in delegations:
+            wc.actor_chain.add(delegation_id=delegation)
+        return wc
+
+    assert synthetic(context("human", "synthetic:1"))
+    assert synthetic(context("human", "fresh-uuid", "synthetic:1"))
+    assert synthetic(context("human", "fresh-uuid", "synthetic:1", "another"))
+    assert not synthetic(context("human", "session-1"))
+    assert not synthetic(context("human", "synthetic:not-the-root", "session-1"))
+    assert not synthetic(context("agent", "synthetic:1"))
+    assert not synthetic(None)

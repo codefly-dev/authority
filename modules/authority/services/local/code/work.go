@@ -84,6 +84,11 @@ func selectedFixture() (string, error) {
 func coreConfig(keyID string, signing crypto.Signer) authority.Config {
 	cfg := issuer.Config(issuerName, keyID, signing, time.Now)
 	cfg.Advisory = localRun()
+	// The local profile, by the same signal: the one host that may observe
+	// agent bounds while it rolls its tool declarations out (a fixture's
+	// agent_bounds: observe); any other run enforces them and refuses to boot
+	// on a fixture that asks to observe.
+	cfg.LocalProfile = localRun()
 	return cfg
 }
 
@@ -154,6 +159,12 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	}
 	if err := applyComposition(ctx, st); err != nil {
 		return nil, err
+	}
+	// A tool declaration that bounds no agent yet: its solution is delivered
+	// later, or its target is mistyped. Until it resolves, every agent of its
+	// organization with no declaration of its own is issued nothing. Say so.
+	for _, unbound := range st.UnboundAgentTools() {
+		wool.Get(ctx).In("local").Warn("agent_tools bounds no agent yet, so undeclared agents of its organization are issued nothing: " + unbound)
 	}
 	clean, err := approvalsFor(ctx, st)
 	if err != nil {

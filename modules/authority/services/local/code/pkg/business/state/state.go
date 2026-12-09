@@ -181,6 +181,12 @@ type fixtureFile struct {
 	// manifest of the same module supersedes it.
 	Modules     []FixtureModule     `yaml:"modules"`
 	Delegations []fixtureDelegation `yaml:"delegations"`
+	// SyntheticIdentities are the unattended test identities; AgentTools what
+	// each agent's tools declare; AgentBounds "observe" records what the
+	// tools' cap would refuse instead of enforcing it (unattended.go).
+	SyntheticIdentities []FixtureSyntheticIdentity `yaml:"synthetic_identities"`
+	AgentTools          []FixtureAgentTools        `yaml:"agent_tools"`
+	AgentBounds         string                     `yaml:"agent_bounds"`
 }
 
 // FixtureModule is one module the fixture composes: its name, which is its
@@ -225,6 +231,12 @@ type State struct {
 	// Approvals are the artifacts people have consented to: in memory until a
 	// run that composes the store swaps in its Postgres (work.go approvalsFor).
 	Approvals Approvals
+	// unattended is the host's synthetic identities, agent tool declarations
+	// and the decisions it was told (unattended.go).
+	unattended *unattended
+	// services is what modules filed through the optional host interfaces,
+	// audit and notification (hostservices.go): never read by a decision.
+	services *hostServices
 }
 
 type keySet workcontext.VerificationKeys
@@ -266,6 +278,33 @@ func New(anchor native.Anchor, audience string, cfg authority.Config) (*State, e
 	// its record of a suspension is the suspension history itself, which is
 	// never deleted (README, "Kill switches").
 	cfg.Suspensions = true
+	// Work nobody is present for: the fixture's synthetic identities and
+	// agent tool declarations, and every decision kept (unattended.go).
+	extras := newUnattended()
+	extras.installation = func(principal string) (string, string, bool, error) {
+		var inst domain.Installation
+		err := store.Read(context.Background(), func(tx authority.Tx) (err error) {
+			inst, err = tx.InstallationByPrincipal(principal)
+			return err
+		})
+		if errors.Is(err, domain.ErrNotFound) {
+			return "", "", false, nil
+		}
+		// Any other failure is the store's, and no answer: read as "no
+		// declaration" it would leave the agent unbounded.
+		return inst.Organization, inst.Target, err == nil, err
+	}
+	cfg.SyntheticIdentities, cfg.AgentTools = extras, extras
+	told := cfg.Decisions
+	cfg.Decisions = func(ctx context.Context, d authority.Decision) error {
+		if told != nil {
+			if err := told(ctx, d); err != nil {
+				return err
+			}
+		}
+		extras.record(d)
+		return nil
+	}
 	svc, err := authority.New(store, cfg)
 	if err != nil {
 		return nil, err
@@ -280,7 +319,9 @@ func New(anchor native.Anchor, audience string, cfg authority.Config) (*State, e
 	}
 	state = &State{store: store, svc: svc, access: grants, accessLag: lag, attester: attester, audience: audience, trustDomain: runTrustDomain(anchor),
 		orgs: map[string]string{}, people: map[string]Person{}, byToken: map[string]string{}, roles: map[string]Role{},
-		sessions: map[string]Session{}, deliveries: map[string]*appliedDelivery{}, Approvals: &MemoryApprovals{}}
+		sessions: map[string]Session{}, deliveries: map[string]*appliedDelivery{}, Approvals: &MemoryApprovals{},
+		unattended: extras, services: newHostServices()}
+	extras.unbound = state.unboundAgentTools
 	return state, nil
 }
 
@@ -357,6 +398,10 @@ func (s *State) LoadFixture(ctx context.Context, data []byte) error {
 				return fmt.Errorf("fixture: person %q holds unknown role %q", p.ID, role)
 			}
 		}
+		if authority.IsSyntheticID(p.ID) {
+			s.mu.Unlock()
+			return fmt.Errorf("fixture: person %q: ids opening with %q are reserved for synthetic identities, and a synthetic identity is never a real member", p.ID, authority.SyntheticPrefix)
+		}
 		if _, seen := s.people[p.ID]; !seen {
 			s.order = append(s.order, p.ID)
 		}
@@ -370,9 +415,24 @@ func (s *State) LoadFixture(ctx context.Context, data []byte) error {
 		}
 	}
 	s.mu.Unlock()
+	if err := s.loadUnattended(f); err != nil {
+		return err
+	}
 	for _, d := range f.Delegations {
 		if d.ID == "" || d.Grantor == "" || d.Module == "" || d.Organization == "" {
 			return fmt.Errorf("delegation %q names no id, grantor, module or organization", d.ID)
+		}
+		// A delegation is a person's: its grantor is a fixture person of its
+		// organization, and neither id is in the namespace of synthetic
+		// identities, whose capability only an allowlisted workload mints.
+		if authority.IsSyntheticID(d.ID) || authority.IsSyntheticID(d.Grantor) {
+			return fmt.Errorf("fixture: delegation %q by %q: ids opening with %q are reserved for synthetic identities, which delegate nothing", d.ID, d.Grantor, authority.SyntheticPrefix)
+		}
+		s.mu.RLock()
+		grantor, known := s.people[d.Grantor]
+		s.mu.RUnlock()
+		if !known || grantor.Organization != d.Organization {
+			return fmt.Errorf("fixture: delegation %q names grantor %q, who is no person of %s in this fixture", d.ID, d.Grantor, d.Organization)
 		}
 		var scopes []*basev1.WorkScopeV1
 		for _, sc := range d.Scopes {

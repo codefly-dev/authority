@@ -35,7 +35,7 @@ func (s *Service) Check(ctx context.Context, token, audience string) (*workconte
 // answers that capability beside the refusal: what a decision told to the
 // host names as proven.
 func (s *Service) check(ctx context.Context, token, audience string) (*workcontext.Verified, uint64, error) {
-	verified, err := s.verify(ctx, token, audience)
+	verified, err := s.verifyPresented(ctx, token, audience)
 	if errors.Is(err, workcontext.ErrRevoked) && verified == nil {
 		// Verified up to the revocation: name an owner-aware withdrawal,
 		// which core reports as a binding incarnation that moved.

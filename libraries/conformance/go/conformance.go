@@ -142,6 +142,20 @@ type Fixture struct {
 	// InstallationChain exercises successive module actors under one installed
 	// solution's role. Omission fails conformance.
 	InstallationChain *InstallationChainCase
+	// Synthetic proves unattended test identities: minted only by an
+	// allowlisted workload, in their one organization, never for a real
+	// member and never signed in, and journaled as synthetic. AgentBounds
+	// proves an agent is capped by what its tools declare, at Issue and at
+	// Check, and that only the local profile may observe instead of enforce.
+	// Omission of either fails conformance (unattended.go).
+	Synthetic   *SyntheticCase
+	AgentBounds *AgentBoundsCase
+	// Audit and Notifications are the two optional host interfaces, which
+	// are not authority. nil means the host does not claim that interface:
+	// it is not failed for it, and must not serve it. A host that claims one
+	// must pass its cases (host_services.go).
+	Audit         *AuditCase
+	Notifications *NotificationCase
 
 	// SlowChecks is retained for source compatibility. Expiry is now always
 	// checked: omitting a fixture option must not silently remove a contract case.
@@ -401,6 +415,8 @@ func run(t *testing.T, c *client, f Fixture) {
 	c.forwardedContext(t, ctx, f)
 	c.killSwitches(t, ctx, f)
 	c.delegationRevocation(t, ctx, f)
+	c.unattended(t, ctx, f)
+	c.hostServices(t, ctx, f)
 	c.run(t, f, "parent per-kind limits survive audience changes", func(t *testing.T, c *client, f Fixture) {
 		if f.ParentLimits == nil {
 			t.Fatal("fixture supplies no parent-limit round trip")
@@ -1215,6 +1231,22 @@ func fill(m *dynamicpb.Message, fields map[string]any) error {
 }
 
 func toValue(m *dynamicpb.Message, fd protoreflect.FieldDescriptor, value any) (protoreflect.Value, error) {
+	if fd.IsMap() {
+		// A map keyed by string, as every map of the interfaces is.
+		entries, ok := value.(map[string]any)
+		if !ok || fd.MapKey().Kind() != protoreflect.StringKind {
+			return protoreflect.Value{}, fmt.Errorf("%s is a map keyed by string", fd.FullName())
+		}
+		out := m.NewField(fd).Map()
+		for key, item := range entries {
+			v, err := scalar(fd.MapValue(), item, out.NewValue)
+			if err != nil {
+				return protoreflect.Value{}, err
+			}
+			out.Set(protoreflect.ValueOfString(key).MapKey(), v)
+		}
+		return protoreflect.ValueOfMap(out), nil
+	}
 	if fd.IsList() {
 		items, ok := value.([]any)
 		if !ok {

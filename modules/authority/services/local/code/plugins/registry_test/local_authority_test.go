@@ -28,9 +28,11 @@ import (
 
 	"gateway/pkg/business/testkit"
 	"gateway/pkg/framework"
+	"gateway/plugins/audit"
 	"gateway/plugins/authority"
 	"gateway/plugins/composition"
 	"gateway/plugins/installation"
+	"gateway/plugins/notification"
 	"gateway/plugins/session"
 
 	conformance "github.com/codefly-dev/authority/libraries/conformance/go"
@@ -106,7 +108,10 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 	plugins := []framework.Plugin{
 		&authority.Plugin{Issuer: k.Issuer}, composed,
 		&installation.Plugin{State: k.State}, &session.Plugin{State: k.State, Fixture: true},
+		// The two optional host interfaces the local authority claims.
+		&audit.Plugin{State: k.State}, &notification.Plugin{State: k.State},
 	}
+	syntheticCase, agentBoundsCase, auditCase, notificationCase := unattendedCases(t, k)
 	server := grpc.NewServer()
 	for _, p := range plugins {
 		p.RegisterGRPC(server)
@@ -175,6 +180,7 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 		}
 	}
 	return conn, descriptors, conformance.Fixture{
+		Synthetic: syntheticCase, AgentBounds: agentBoundsCase, Audit: auditCase, Notifications: notificationCase,
 		InstallationResources: &conformance.InstallationResourcesCase{
 			Owner: "fixture-alex", User: "fixture-maya", Generation: 2,
 			A:     conformance.OwnedInstallation{Solution: "conformance-owner-a", Credential: k.Credential(t, "conformance-owner-a"), Installation: owned["conformance-owner-a"]},

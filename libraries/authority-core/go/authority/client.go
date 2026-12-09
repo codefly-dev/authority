@@ -130,6 +130,9 @@ func (s *Service) issueForClientDelegation(ctx context.Context, id, clientID, re
 		if audience.Kind != domain.KindSolution {
 			return domain.Refuse("the delegated audience is no longer a solution")
 		}
+		if err := delegationOfAPerson(d); err != nil {
+			return err
+		}
 		p, err := memberRecord(tx, d.Organization, d.Grantor)
 		if err != nil {
 			return domain.Refuse("the grantor is no longer a member")
@@ -166,7 +169,7 @@ func (s *Service) issueForClientDelegation(ctx context.Context, id, clientID, re
 	if err != nil {
 		return Issued{}, err
 	}
-	parent, err := s.Verify(ctx, root.Token, audience.Principal)
+	parent, err := s.verifyMinted(ctx, root.Token, audience.Principal)
 	if err != nil {
 		return Issued{}, err
 	}
@@ -187,7 +190,7 @@ func (s *Service) issueForClientDelegation(ctx context.Context, id, clientID, re
 	if err != nil {
 		return Issued{}, err
 	}
-	if _, err := s.Verify(ctx, token, audience.Principal); err != nil {
+	if _, err := s.verifyMinted(ctx, token, audience.Principal); err != nil {
 		return Issued{}, err
 	}
 	if time.Unix(signed.GetExpiresAtUnix(), 0).After(d.ExpiresAt) {

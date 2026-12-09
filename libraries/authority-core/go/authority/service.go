@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/decide"
@@ -119,6 +120,19 @@ type Config struct {
 	// it is not placed. false: Suspend, Resume and the listings are refused
 	// by name, and nothing is accepted that would not be enforced.
 	Suspensions bool
+	// SyntheticIdentities answers the unattended test identities this host
+	// configured (IssueForSynthetic). nil configures none: every synthetic
+	// issue is refused, and nothing else changes.
+	SyntheticIdentities SyntheticSource
+	// AgentTools answers what each agent's tools declare: the cap on every
+	// capability an installation acting for itself is issued, and on every
+	// one it presents (agent_bounds.go). nil holds no declaration: an agent
+	// is bounded by its role, binding and approved reach alone.
+	AgentTools AgentToolSource
+	// LocalProfile says this host is the local profile: the reference host
+	// on a laptop, never a deployed one. It admits the one rollout mode a
+	// deployed host is refused (Service.ObserveAgentBounds) and nothing else.
+	LocalProfile bool
 }
 
 var (
@@ -141,13 +155,19 @@ func StablePrincipalID(org, target string) string {
 
 // Service is the authority over one store.
 type Service struct {
-	store     Store
+	store Store
+	// members is the host's store as the host handed it over, under no
+	// synthetic overlay: what answers whether an id is a real person.
+	members   Store
 	cfg       Config
 	authority *workcontext.Authority
 	src       sources
 	// reaches caches each approved reach by its digest, indexed for
 	// enforcement (consentedReach); a digest names one reach for ever.
 	reaches reachCache
+	// observeAgentBounds is the local profile's rollout mode
+	// (ObserveAgentBounds): bounds are computed and recorded, not enforced.
+	observeAgentBounds atomic.Bool
 }
 
 // New builds the service.
@@ -183,7 +203,11 @@ func New(store Store, cfg Config) (*Service, error) {
 		}
 		store = held
 	}
-	s := &Service{store: store, cfg: cfg}
+	// The namespace of synthetic identities is reserved on every host,
+	// configured or not: an id in it is never read as a store's person. The
+	// overlay goes over the store that is held to its suspensions, and keeps
+	// them in reach (overlaid): a synthetic identity is suspended as a person is.
+	s := &Service{store: syntheticStore{store, cfg.SyntheticIdentities}, members: store, cfg: cfg}
 	s.src = sources{s: s}
 	s.authority = &workcontext.Authority{Issuer: cfg.Issuer, KeyID: cfg.KeyID, Signer: cfg.Signer, Revisions: s.src, Seals: s.src, MaxTTL: cfg.MaxTTL, Now: cfg.Clock}
 	return s, nil
@@ -194,7 +218,10 @@ func (s *Service) journal(ctx context.Context, tx Tx, e domain.Event) error {
 	if s.cfg.Journal == nil {
 		return nil
 	}
-	return s.cfg.Journal(ctx, tx, e)
+	// The host journals in its own transaction: it may hold more than Tx
+	// names (its access grants, its SQL transaction), so it is handed the
+	// one its store opened, never the synthetic overlay around it.
+	return s.cfg.Journal(ctx, underOverlay(tx), e)
 }
 
 // Seals and Revisions answer core's verifier and minter from the store.
@@ -220,6 +247,10 @@ type Person struct {
 	// Teams is the session's snapshot, kept as attribution; authority reads
 	// the person's teams live.
 	Teams []string
+	// synthetic marks the one caller that is no session: a synthetic
+	// identity being minted (IssueForSynthetic). No host can set it, so a
+	// session whose person is a synthetic identity is refused (personAs).
+	synthetic bool
 }
 
 // Workload is an attested module workload.
@@ -250,23 +281,65 @@ func (s *Service) verifier(ctx context.Context, audience string) (*workcontext.V
 	return &workcontext.Verifier{Issuer: s.cfg.Issuer, Audience: audience, Keys: keys, VerificationKeys: typed, Revisions: s.src, Replay: s.cfg.Replay, Seals: s.src, Grants: grants, Now: s.cfg.Clock}, nil
 }
 
-// Verify checks a capability for the audience the caller is: core's verifier
-// (signature, window, replay, revision, seal, epoch), the host's session
-// ledger, and what none of those carries, read live (stillStands): a
-// delegation it was issued under revoked since, and a standing suspension of
-// anything it names.
+// Verify checks a capability presented to the authority for the audience the
+// caller is. It is the one verification every presented capability passes,
+// whatever is then asked of it (a check, a resource listing, a hop, an
+// attachment, a transfer): core's verifier (signature, window, replay,
+// revision, seal, epoch), the host's session ledger, what none of those
+// carries, read live (stillStands: a delegation it was issued under revoked
+// since, and a standing suspension of anything it names), and then what its
+// owner is held to now (heldToOwner): a synthetic identity still configured,
+// an agent within what its tools declare. A path that verifies a presented
+// capability calls this, so no path can skip any of them.
 func (s *Service) Verify(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
-	verified, err := s.verify(ctx, token, audience)
+	verified, err := s.verifyPresented(ctx, token, audience)
 	if err != nil {
 		return nil, err
 	}
 	return verified, nil
 }
 
-// verify is Verify that, when it refuses a capability core's verifier and the
-// session ledger admitted, still answers that capability beside the refusal:
+// verifyPresented is Verify that, when it refuses a capability core's verifier
+// and the session ledger admitted (a revoked delegation, a suspension, what
+// its owner is held to), still answers that capability beside the refusal:
 // what a decision told to the host names as proven.
-func (s *Service) verify(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
+func (s *Service) verifyPresented(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
+	verified, err := s.verifyMinted(ctx, token, audience)
+	if err != nil {
+		return verified, err
+	}
+	return verified, s.heldToOwner(ctx, verified)
+}
+
+// heldToOwner holds a verified capability to what its owner is now: a
+// synthetic identity's to its configuration (syntheticOfClaims), an agent's
+// to what its tools declare (agentBoundOfClaims), which the local profile's
+// rollout mode observes instead of enforcing.
+func (s *Service) heldToOwner(ctx context.Context, verified *workcontext.Verified) error {
+	wc := verified.Context()
+	if err := s.store.Read(ctx, func(tx Tx) error { return syntheticOfClaims(tx, wc) }); err != nil {
+		return err
+	}
+	refusal, err := s.agentBoundOfClaims(ctx, wc, verified.EffectiveScopes())
+	if err != nil {
+		return err
+	}
+	if refusal != nil && !s.ObservingAgentBounds() {
+		return refusal
+	}
+	return nil
+}
+
+// verifyMinted verifies a capability this service signed within the call
+// that verifies it: a root an issuance is deriving a hop from, an
+// intermediate hop of a chain being rebuilt. Such a capability is not
+// presented by anyone, and an intermediate carries limits of other audiences
+// that are no authority at this one, so the owner's bounds are applied to
+// what the issuance hands out, never to these. What stands for every
+// capability is read here as anywhere (stillStands): a revoked delegation
+// and a standing suspension refuse a minted capability too, and it is then
+// answered beside the refusal. Nothing a caller presents is verified here.
+func (s *Service) verifyMinted(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
 	v, err := s.verifier(ctx, audience)
 	if err != nil {
 		return nil, err

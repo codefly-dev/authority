@@ -498,7 +498,8 @@ package whole.
 
 | Entry point | Profile |
 | --- | --- |
-| `Run`, `RunParallel` | `core` and `installations`, case by case (`profile_cases.go`) |
+| `Run`, `RunParallel` | `core`, `installations`, `audit` and `notifications`, case by case (`profile_cases.go`) |
+| `RunHostServices` | `audit` and `notifications`, run by a host that qualifies them apart from `Run` |
 | `RunSolutionPrincipalTarget`, `RunArtifacts` | `installations` |
 | `RunAccess` | `access` |
 | `RunAccessRevisions` | `access`, for a host that serves revision minimums; never required by the claim |
@@ -519,7 +520,6 @@ open a session as another person; see the repository README): the core case
 "no call of the session interface opens a session as another person", and in
 `RunSolutionPrincipalTarget` "a role view and a cast stay the session of the
 person who opened them".
-||||||| parent of f45544b (test(conformance): kill switches, and the revocation of one delegation)
 
 ## Kill switches and one delegation's revocation (2026-12-08)
 
@@ -541,3 +541,27 @@ capability and that capability's child are refused on the next check, while
 the other delegation's capability and child, the grantor's own session and
 their own hop still check, and the other delegation still issues.
 
+
+## Unattended work, and the two optional interfaces
+
+`Fixture.Synthetic` (profile `core`: a synthetic test identity is minted only
+by an allowlisted workload, in its one organisation, never for a real member,
+never signed in; Issue and Check answer `synthetic` for it and for a hop made
+on it; removed, it is refused everywhere and its grants do not come back) and
+`Fixture.AgentBounds` (profile `installations`: an agent capped by what its
+tools declare, at Issue, at a hop and at Check; observe mode in the local
+profile alone) are required of a host that claims their profile: omitting
+either fails, as does a contract without `IssueRequest.synthetic`,
+`CheckResponse.synthetic` or `InstallationRef.tools`. Both read the host's
+journal of decisions through a `Recorded` hook, mapped onto
+`RecordedDecision`. The synthetic case signs a real member in first
+(`MemberToken`): on a host whose sign-in does not work that way it fails as
+"not exercised" instead of passing because everybody is refused.
+
+`audit` and `notifications` are profiles of one case each, resting on `core`:
+the optional host interfaces (`codefly.dev/audit`,
+`codefly.dev/notification`), which are not authority. A host that does not
+claim one is not run its case. A host that declares no claim and states no
+`Fixture.Audit` or `Fixture.Notifications` is not failed either, and must not
+serve the interface (absent, `Unimplemented` or `Unauthenticated`). A host
+that claims one passes every case of it. `RunHostServices` runs the two alone.

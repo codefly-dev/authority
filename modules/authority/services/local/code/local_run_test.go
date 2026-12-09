@@ -26,6 +26,11 @@ func TestAdviceIsServedOnlyInTheRunNamedLocal(t *testing.T) {
 		if got := coreConfig("k", key).Advisory; got != want {
 			t.Errorf("%s=%q: the core serves advice %v, want %v", resources.EnvironmentPrefix, environment, got, want)
 		}
+		// The same signal makes the host the local profile, the one that
+		// may observe agent bounds instead of enforcing them.
+		if got := coreConfig("k", key).LocalProfile; got != want {
+			t.Errorf("%s=%q: the core is the local profile %v, want %v", resources.EnvironmentPrefix, environment, got, want)
+		}
 	}
 }
 

@@ -50,6 +50,12 @@ type Person struct {
 	// simply "a subset of the person", and this comment says so rather than
 	// implying otherwise. The person need not belong to the team.
 	Cast string
+	// Synthetic says this is no person: an unattended test identity a host
+	// configured (SyntheticIdentity), read as a member of its one
+	// organization so the roles granted to it decide as a person's do. Set by
+	// the authority alone, never by a host's store or a caller: a record a
+	// store answers is a real member, whatever it says here.
+	Synthetic bool
 }
 
 // RoleView is a session's fixed role view: the roles a person chose to act

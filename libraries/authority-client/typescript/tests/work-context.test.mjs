@@ -5,7 +5,7 @@ import { createHash, createPrivateKey, generateKeyPairSync, sign } from 'node:cr
 import { test } from 'node:test';
 import { create, fromBinary, fromJson, toBinary } from '@bufbuild/protobuf';
 import { KeysResponseSchema, PublicKeySchema, WorkContextV1Schema, WorkScopeV1Schema } from '@codefly-dev/authority-client';
-import { authenticateToken, boundToken, identityOf, trustFromKeys, Unauthenticated, Verifier, Replayed, Expired, Reason, SKEW, NoAdmissionKeys } from '@codefly-dev/authority-client/work-context';
+import { authenticateToken, boundToken, identityOf, trustFromKeys, Unauthenticated, Verifier, Replayed, Expired, Reason, SKEW, NoAdmissionKeys, synthetic } from '@codefly-dev/authority-client/work-context';
 
 // Every verifier here runs in the local run, which alone may use a
 // process-local replay store; the startup guard's test sets its own.
@@ -825,4 +825,14 @@ test('startup requires a shared store outside exactly local', () => {
    new Verifier(source(), fixture.audience); // a token-only verifier holds no store
   }
  } finally { process.env.CODEFLY__ENVIRONMENT = 'local'; }
+});
+
+test('synthetic is read from the root, not the hop\'s own session', () => {
+  const context = (kind, sessionId, ...delegations) => create(WorkContextV1Schema, {ownerPrincipalKind: kind, sessionId, actorChain: delegations.map(delegationId => ({delegationId}))});
+  assert.equal(synthetic(context('human', 'synthetic:1')), true);
+  assert.equal(synthetic(context('human', 'fresh-uuid', 'synthetic:1')), true);
+  assert.equal(synthetic(context('human', 'fresh-uuid', 'synthetic:1', 'another')), true);
+  assert.equal(synthetic(context('human', 'session-1')), false);
+  assert.equal(synthetic(context('human', 'synthetic:not-the-root', 'session-1')), false);
+  assert.equal(synthetic(context('agent', 'synthetic:1')), false);
 });

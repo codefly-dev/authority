@@ -295,6 +295,23 @@ export function identityOf(context: WorkContextV1): Omit<Identity, "context" | "
   };
 }
 
+/** Opens the id of every synthetic identity and the root session of every
+ * capability minted for one: the authority's reserved namespace. */
+export const SYNTHETIC_PREFIX = "synthetic:";
+
+/** Whether an authenticated context descends from a synthetic identity's mint:
+ * an unattended test identity, no person. The authority answers the same beside
+ * Issue and Check (CheckResponse.synthetic), which a caller asking it reads;
+ * this is for a module that authenticated the context itself. The mark is the
+ * root's session: a root carries it as its own sessionId and a hop keeps it as
+ * its first actor's delegationId, while the hop's own sessionId is fresh, so
+ * reading sessionId alone misses every hop. */
+export function synthetic(context: WorkContextV1): boolean {
+  if ((context.ownerPrincipalKind ?? "") !== "human") return false;
+  const root = context.actorChain.length > 0 ? context.actorChain[0].delegationId ?? "" : context.sessionId;
+  return root.startsWith(SYNTHETIC_PREFIX);
+}
+
 /** The authority interface's Keys, as its generated Connect client serves it. */
 export interface KeySource {
   keys(request: object, options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<KeysResponse>;

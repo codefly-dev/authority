@@ -28,6 +28,9 @@ const (
 	DecisionIssueInstallation DecisionKind = "issue.installation"
 	// One more hop on a presented capability (IssueChild).
 	DecisionIssueChild DecisionKind = "issue.child"
+	// A synthetic identity's capability, minted by an allowlisted workload
+	// (IssueForSynthetic).
+	DecisionIssueSynthetic DecisionKind = "issue.synthetic"
 	// A module issuing from a person's delegation (IssueForDelegation).
 	DecisionIssueDelegation DecisionKind = "issue.delegation"
 	// A client issuing from a person's delegation (IssueForClientDelegation).
@@ -101,6 +104,18 @@ type Decision struct {
 	// nothing. A host files such a row under no organization's own journal
 	// on its word.
 	Claimed bool
+	// Synthetic marks a decision made for a synthetic identity: its mint,
+	// refused or admitted, and every issue, check and listing on a capability
+	// descending from one. A host keeps these rows apart from its people's.
+	Synthetic bool
+	// Minter is the module whose workload asked for a synthetic identity's
+	// capability; empty on every other decision.
+	Minter string
+	// WouldRefuse is set only while agent bounds are observed, not enforced
+	// (Service.ObserveAgentBounds, the local profile's rollout mode): the
+	// refusal enforcement would have made of this admitted decision, because
+	// it holds a scope beyond what the agent's tools declare.
+	WouldRefuse string
 }
 
 // AdmittedCheck is whether d is a check or a resource listing that was
@@ -130,6 +145,7 @@ func (d *Decision) of(wc *basev1.WorkContextV1) {
 	if _, _, method, dependency := dependencyOf(wc); dependency && d.Operation == "" {
 		d.Operation = decide.DependencyPrefix + method
 	}
+	d.Synthetic = d.Synthetic || syntheticRoot(wc)
 }
 
 // resolved fills where, whose and for which audience a refused ask is, once
@@ -148,6 +164,7 @@ func (d *Decision) onParent(parent *basev1.WorkContextV1) {
 		d.Organization = parent.GetTenantId()
 	}
 	d.Owner, d.Task = parent.GetOwnerPrincipalId(), parent.GetTaskId()
+	d.Synthetic = d.Synthetic || syntheticRoot(parent)
 }
 
 // claimedBy is a refused hop whose parent never verified: when the parent
@@ -200,6 +217,13 @@ func (s *Service) issued(ctx context.Context, d *Decision, out Issued, err error
 func (s *Service) checked(ctx context.Context, d *Decision, token string, proven *workcontext.Verified, refusal error) error {
 	if proven != nil {
 		d.of(proven.Context())
+		if refusal == nil && s.ObservingAgentBounds() {
+			// Observed, not enforced: the check stands, and the row says what
+			// the bound would have refused.
+			if would, err := s.agentBoundOfClaims(ctx, proven.Context(), effectiveOf(proven.Context())); err == nil && would != nil {
+				d.WouldRefuse = would.Error()
+			}
+		}
 	} else if decoded, err := workcontext.Decode(token); err == nil {
 		d.of(decoded.Context())
 		d.Claimed = true
