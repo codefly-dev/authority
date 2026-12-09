@@ -530,6 +530,9 @@ func TestASuspensionRefusesADependencyHop(t *testing.T) {
 		"installation": func(h *harness) authority.SuspendRequest {
 			return authority.SuspendRequest{Kind: domain.SubjectInstallation, Subject: h.inst(acme, "front").ID}
 		},
+		"organization": func(*harness) authority.SuspendRequest {
+			return authority.SuspendRequest{Kind: domain.SubjectOrganization, Subject: acme}
+		},
 	} {
 		h := dependencyHarness(t)
 		h.serveSuspensions()
@@ -537,7 +540,17 @@ func TestASuspensionRefusesADependencyHop(t *testing.T) {
 		child := h.must(h.consume(parent, decide.DependencyPrefix+depSummarize))
 		r := of(h)
 		r.Reason = "the reason it was stopped for"
-		if _, err := h.svc.Suspend(h.ctx, h.person("alex"), r); err != nil {
+		// An organization is stopped and started by its host's operator alone.
+		suspend, resume := h.svc.Suspend, h.svc.Resume
+		if r.Kind == domain.SubjectOrganization {
+			suspend = func(ctx context.Context, _ authority.Person, r authority.SuspendRequest) (domain.Suspension, error) {
+				return h.svc.SuspendAsHost(ctx, "operator", r)
+			}
+			resume = func(ctx context.Context, _ authority.Person, r authority.SuspendRequest) (domain.Suspension, error) {
+				return h.svc.ResumeAsHost(ctx, "operator", r)
+			}
+		}
+		if _, err := suspend(h.ctx, h.person("alex"), r); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		_, err := h.consume(parent, decide.DependencyPrefix+depSummarize)
@@ -547,7 +560,7 @@ func TestASuspensionRefusesADependencyHop(t *testing.T) {
 		if _, _, _, err := h.svc.CheckMethod(h.ctx, child.Token, "vault", depGet, false); !errors.Is(err, domain.ErrSuspended) {
 			t.Fatalf("%s suspended: the dependency's capability answered %v, want the suspension's refusal", name, err)
 		}
-		if _, err := h.svc.Resume(h.ctx, h.person("alex"), r); err != nil {
+		if _, err := resume(h.ctx, h.person("alex"), r); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		h.must(h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize))
