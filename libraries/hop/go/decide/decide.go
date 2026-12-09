@@ -10,11 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codefly-dev/authority/libraries/authority-client/go/enforce"
+	"github.com/codefly-dev/authority/libraries/authority-client/go/enforce/checker"
 	authorityv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/authority/v1"
 	"github.com/codefly-dev/authority/libraries/hop/go"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/workcontext"
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -60,12 +61,21 @@ type Decider struct {
 	// that has not answered by then fails the call closed: Unavailable,
 	// nothing forwarded, nothing kept for the next call.
 	Timeout time.Duration
+	// Answers, when set, is where the hop keeps each admitted answer for the
+	// freshness the authority returned with it (the method's declared
+	// freshness_seconds), and asks through: a call whose answer is still
+	// inside that bound is served on it without asking, which is also the
+	// only way a call is served while the authority cannot be reached. nil
+	// asks the authority on every call and keeps nothing, whatever a method
+	// declares. It carries its own Authority and Timeout; this Decider's are
+	// read only when it is nil.
+	Answers *enforce.Answers
 }
 
 // CheckTimeout is the hop's own deadline on one Check. Without it a caller
 // that set no deadline waited on a stalled authority for as long as the
 // connection to it lived, holding a hop stream and a module slot open.
-const CheckTimeout = 5 * time.Second
+const CheckTimeout = enforce.CheckTimeout
 
 func coreAudience(token string) (string, error) {
 	decoded, err := workcontext.Decode(token)
@@ -81,24 +91,20 @@ func (d Decider) Decide(ctx context.Context, method string, md metadata.MD) (Dec
 }
 
 func (d Decider) decide(ctx context.Context, method string, md metadata.MD) (Decision, error) {
-	tokens := md.Get(hop.WorkContextKey)
-	switch len(tokens) {
-	case 0:
-		return Decision{}, status.Errorf(codes.Unauthenticated, "the call to %s carries no Work Context; the hop lets through only a call the authority checked", method)
-	case 1:
-	default:
-		return Decision{}, status.Errorf(codes.InvalidArgument, "the call to %s carries %d Work Contexts; exactly one says who it is for", method, len(tokens))
+	// The refusals are the ones every enforcement profile answers
+	// (libraries/authority-client/go/enforce): the in-process check asks the
+	// same Check and composes the same text.
+	token, err := enforce.CallToken(md, method, enforce.HopSpeaker)
+	if err != nil {
+		return Decision{}, err
 	}
 	audienceOf := d.AudienceOf
 	if audienceOf == nil {
 		audienceOf = coreAudience
 	}
-	module, err := audienceOf(tokens[0])
+	module, err := enforce.Addressed(token, method, enforce.HopSpeaker, audienceOf, func(module string) bool { return d.Modules[module] })
 	if err != nil {
-		return Decision{}, status.Errorf(codes.Unauthenticated, "the call to %s carries a Work Context that does not decode: %v", method, err)
-	}
-	if !d.Modules[module] {
-		return Decision{Addressed: module}, status.Errorf(codes.PermissionDenied, "the call to %s is addressed to %q, a module this hop does not stand in front of", method, module)
+		return Decision{Addressed: module}, err
 	}
 	transport := "grpc"
 	if !strings.HasPrefix(method, "/") {
@@ -109,54 +115,23 @@ func (d Decider) decide(ctx context.Context, method string, md metadata.MD) (Dec
 		return Decision{Addressed: module}, status.Error(codes.NotFound, routeErr.Error())
 	}
 	route := &selected
-	timeout := d.Timeout
-	if timeout <= 0 {
-		timeout = CheckTimeout
-	}
-	// The caller's context still ends the check; the hop's deadline ends it
-	// when the caller's would not.
-	checking, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	checked, err := d.Authority.Check(checking, &authorityv1.CheckRequest{Token: tokens[0], Audience: module, Method: policy})
-	if err == nil && checking.Err() != nil {
-		// An answer that arrived after the deadline is not one the hop waited
-		// for: the call is not admitted on it.
-		err = status.FromContextError(checking.Err()).Err()
-	}
+	answer, err := d.answers().Check(ctx, token, module, policy)
 	if err != nil {
-		refusal := status.Convert(err)
-		// The caller's request ending is one cause of a Canceled or
-		// DeadlineExceeded Check; a mesh or waypoint reset, the authority
-		// shutting down or a slow authority also surface so while the caller
-		// is still live. Only the first is the caller's doing, answered with
-		// the code its own context ended with.
-		if ended := ctx.Err(); ended != nil && (refusal.Code() == codes.Canceled || refusal.Code() == codes.DeadlineExceeded) {
-			return Decision{Addressed: module}, status.Errorf(status.FromContextError(ended).Code(), "the caller's request ended before the authority checked the call to %s: %s", module, refusal.Message())
-		}
-		if refusal.Code() == codes.Unavailable || refusal.Code() == codes.DeadlineExceeded {
-			return Decision{Addressed: module}, status.Errorf(codes.Unavailable, "the hop could not reach the authority to check the call to %s: %s", module, refusal.Message())
-		}
-		if refusal.Code() == codes.Canceled {
-			return Decision{Addressed: module}, status.Errorf(codes.Unavailable, "the authority's check of the call to %s was cancelled before it answered: %s", module, refusal.Message())
-		}
-		reason := status.Newf(refusal.Code(), "the authority refused the call to %s: %s", module, refusal.Message())
-		if refusal.Code() == codes.ResourceExhausted {
-			for _, detail := range refusal.Details() {
-				if hint, ok := detail.(*errdetails.RetryInfo); ok {
-					if detailed, err := reason.WithDetails(hint); err == nil {
-						reason = detailed
-					}
-					break
-				}
-			}
-		}
-		return Decision{Addressed: module, Answered: true}, reason.Err()
+		return Decision{Addressed: module, Answered: answer.Answered}, err
 	}
-	if checked.GetRefusal() != "" {
-		return Decision{Addressed: module, Answered: true}, status.Error(codes.PermissionDenied, "the authority refused the method policy")
+	// The checked context, with the one derivation the module's Verifier also
+	// applies to the token it authenticates; the two must agree or the
+	// module refuses the call.
+	return Decision{Module: module, Identity: hop.IdentityOf(answer.Checked.Context), Route: route}, nil
+}
+
+// answers is where this Decider asks the authority: the kept answers a host
+// configured, or, with none, one that asks on every call.
+func (d Decider) answers() *enforce.Answers {
+	if d.Answers == nil {
+		return &enforce.Answers{Authority: checker.Of(d.Authority), Timeout: d.Timeout}
 	}
-	id := IdentityOf(checked.GetContext())
-	return Decision{Module: module, Identity: id, Route: route}, nil
+	return d.Answers
 }
 
 // IdentityOf reads who the authority's checked context is for, with the one

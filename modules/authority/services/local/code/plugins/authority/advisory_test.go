@@ -23,6 +23,7 @@ import (
 func TestGeneratedCheckReportsAdvisoryWithoutChangingIdentity(t *testing.T) {
 	k := testkit.New(t)
 	manifest := testkit.Records(2)
+	manifest.Enforcement = "hop" // the local authority requires a profile of a module that serves methods
 	manifest.Methods = map[string]state.MethodPolicy{
 		"/records.v1.Records/Read":  {Requires: []*basev1.WorkScopeV1{testkit.Scope("records.records", "read")}},
 		"/records.v1.Records/Write": {Requires: []*basev1.WorkScopeV1{testkit.Scope("records.records", "write")}},

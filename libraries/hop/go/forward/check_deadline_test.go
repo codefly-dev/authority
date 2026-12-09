@@ -26,13 +26,13 @@ type stalling struct {
 	asked   atomic.Int64
 }
 
-func (s *stalling) Check(ctx context.Context, _ *authorityv1.CheckRequest, _ ...grpc.CallOption) (*authorityv1.CheckResponse, error) {
+func (s *stalling) Check(ctx context.Context, in *authorityv1.CheckRequest, _ ...grpc.CallOption) (*authorityv1.CheckResponse, error) {
 	s.asked.Add(1)
 	if s.stalled.Load() {
 		<-ctx.Done()
 		return nil, status.FromContextError(ctx.Err()).Err()
 	}
-	return &authorityv1.CheckResponse{Context: &authorityv1.WorkContextV1{OwnerPrincipalId: "maya", TenantId: "acme", ExpiresAtUnix: time.Now().Add(time.Minute).Unix()}}, nil
+	return &authorityv1.CheckResponse{Context: &authorityv1.WorkContextV1{OwnerPrincipalId: "maya", TenantId: "acme", Audience: in.GetAudience(), ExpiresAtUnix: time.Now().Add(time.Minute).Unix()}}, nil
 }
 
 // Review item A7: an authority that does not answer inside the hop's own

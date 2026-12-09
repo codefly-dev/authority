@@ -28,6 +28,15 @@ message Policy {
   // none of it; a binding whose ceiling is derived from the calls it names
   // includes it, so a caller holding it can exercise it through that binding.
   repeated Requirement carries = 3;
+  // FreshnessSeconds is how long an enforcer (the hop, or the module's
+  // in-process check) may reuse the authority's admitted Check answer for
+  // this method and this exact Work Context before it must ask again. Zero,
+  // the default, is a live Check on every call. A positive N lets one
+  // admitted answer serve calls for at most N seconds, never past the Work
+  // Context's own expiry, so a revocation takes effect within N; it is also
+  // the only time a call is served while the authority cannot be reached. A
+  // refusal is never reused.
+  uint32 freshness_seconds = 4;
 }
 
 // Requirement is actions on one resource kind, spelled in the kind's own

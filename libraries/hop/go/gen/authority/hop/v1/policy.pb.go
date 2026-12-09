@@ -46,9 +46,18 @@ type Policy struct {
 	// caller's installation, the collection it writes to). The hop requires
 	// none of it; a binding whose ceiling is derived from the calls it names
 	// includes it, so a caller holding it can exercise it through that binding.
-	Carries       []*Requirement `protobuf:"bytes,3,rep,name=carries,proto3" json:"carries,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Carries []*Requirement `protobuf:"bytes,3,rep,name=carries,proto3" json:"carries,omitempty"`
+	// FreshnessSeconds is how long an enforcer (the hop, or the module's
+	// in-process check) may reuse the authority's admitted Check answer for
+	// this method and this exact Work Context before it must ask again. Zero,
+	// the default, is a live Check on every call. A positive N lets one
+	// admitted answer serve calls for at most N seconds, never past the Work
+	// Context's own expiry, so a revocation takes effect within N; it is also
+	// the only time a call is served while the authority cannot be reached. A
+	// refusal is never reused.
+	FreshnessSeconds uint32 `protobuf:"varint,4,opt,name=freshness_seconds,json=freshnessSeconds,proto3" json:"freshness_seconds,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Policy) Reset() {
@@ -100,6 +109,13 @@ func (x *Policy) GetCarries() []*Requirement {
 		return x.Carries
 	}
 	return nil
+}
+
+func (x *Policy) GetFreshnessSeconds() uint32 {
+	if x != nil {
+		return x.FreshnessSeconds
+	}
+	return 0
 }
 
 // Requirement is actions on one resource kind, spelled in the kind's own
@@ -181,11 +197,12 @@ var File_authority_hop_v1_policy_proto protoreflect.FileDescriptor
 
 const file_authority_hop_v1_policy_proto_rawDesc = "" +
 	"\n" +
-	"\x1dauthority/hop/v1/policy.proto\x12\x10authority.hop.v1\x1a google/protobuf/descriptor.proto\"\xaa\x01\n" +
+	"\x1dauthority/hop/v1/policy.proto\x12\x10authority.hop.v1\x1a google/protobuf/descriptor.proto\"\xd7\x01\n" +
 	"\x06Policy\x129\n" +
 	"\brequires\x18\x01 \x03(\v2\x1d.authority.hop.v1.RequirementR\brequires\x12,\n" +
 	"\x12any_checked_caller\x18\x02 \x01(\bR\x10anyCheckedCaller\x127\n" +
-	"\acarries\x18\x03 \x03(\v2\x1d.authority.hop.v1.RequirementR\acarries\"L\n" +
+	"\acarries\x18\x03 \x03(\v2\x1d.authority.hop.v1.RequirementR\acarries\x12+\n" +
+	"\x11freshness_seconds\x18\x04 \x01(\rR\x10freshnessSeconds\"L\n" +
 	"\vRequirement\x12#\n" +
 	"\rresource_kind\x18\x01 \x01(\tR\fresourceKind\x12\x18\n" +
 	"\aactions\x18\x02 \x03(\tR\aactions:R\n" +

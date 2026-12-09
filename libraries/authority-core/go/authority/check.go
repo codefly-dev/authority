@@ -98,7 +98,7 @@ func (s *Service) CheckMethod(ctx context.Context, token, audience, method strin
 	if s.cfg.Decisions == nil {
 		return verified, revision, refusal, err
 	}
-	d := Decision{Kind: DecisionCheck, Audience: audience, Method: method, Advisory: err == nil && refusal != nil}
+	d := Decision{ID: decisionID(ctx), Kind: DecisionCheck, Audience: audience, Method: method, Advisory: err == nil && refusal != nil}
 	if failed := s.checked(ctx, &d, token, proven, cmp.Or(err, refusal)); failed != nil {
 		return nil, 0, nil, failed
 	}
@@ -294,25 +294,9 @@ func (s *Service) withinApprovedReach(tx Tx, wc *basev1.WorkContextV1, effective
 	if _, _, _, dependency := dependencyOf(wc); dependency {
 		return s.dependencyStands(tx, wc, effective, m, method)
 	}
-	owner := reachOwner{}
-	switch wc.GetOwnerPrincipalKind() {
-	case "agent":
-		owner.agent = wc.GetOwnerPrincipalId()
-	case "human":
-		owner.principals = reachedThrough(tx, wc, m.Principal)
-		p, err := personOfClaims(tx, wc)
-		if err != nil {
-			return ownerGone(err, wc.GetOwnerPrincipalId()), nil
-		}
-		owner.person = &p
-	case "service":
-		// A module's own work: no installation's consent bounds it, and its
-		// capability alone does.
-		return nil, nil
-	default:
-		// Core mints human, service and agent owners. Another kind is one
-		// this gate cannot bound, so it is refused, never passed unbounded.
-		return domain.Refuse("the capability's owner kind %q is none of human, agent and service, so no approved reach can bound its call at %s", wc.GetOwnerPrincipalKind(), m.Name), nil
+	owner, unbounded, refusal := reachOwnerOf(tx, wc, m)
+	if refusal != nil || unbounded {
+		return refusal, nil
 	}
 	_, admits, bounded, err := s.approvedReach(tx, owner, m.Name)
 	if err != nil || !bounded {
@@ -323,6 +307,33 @@ func (s *Service) withinApprovedReach(tx Tx, wc *basev1.WorkContextV1, effective
 		return nil, nil
 	}
 	return domain.Refuse("%s at %s is beyond the reach its installation approved; approving the delivered upgrade reaches it", method, m.Name), nil
+}
+
+// reachOwnerOf reads whom a checked capability acts for at m, as approved
+// reach bounds it. unbounded is a module's own work, which no installation's
+// consent bounds; refusal is an owner who is gone, or an owner kind the gate
+// cannot bound and so refuses.
+func reachOwnerOf(tx Tx, wc *basev1.WorkContextV1, m domain.Module) (owner reachOwner, unbounded bool, refusal error) {
+	switch wc.GetOwnerPrincipalKind() {
+	case "agent":
+		owner.agent = wc.GetOwnerPrincipalId()
+	case "human":
+		owner.principals = reachedThrough(tx, wc, m.Principal)
+		p, err := personOfClaims(tx, wc)
+		if err != nil {
+			return owner, false, ownerGone(err, wc.GetOwnerPrincipalId())
+		}
+		owner.person = &p
+	case "service":
+		// A module's own work: no installation's consent bounds it, and its
+		// capability alone does.
+		return owner, true, nil
+	default:
+		// Core mints human, service and agent owners. Another kind is one
+		// this gate cannot bound, so it is refused, never passed unbounded.
+		return owner, false, domain.Refuse("the capability's owner kind %q is none of human, agent and service, so no approved reach can bound its call at %s", wc.GetOwnerPrincipalKind(), m.Name)
+	}
+	return owner, false, nil
 }
 
 // reachedThrough is the targets a person's call at module came through, whose

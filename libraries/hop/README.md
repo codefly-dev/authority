@@ -254,6 +254,16 @@ The hop waits `decide.CheckTimeout` (five seconds) for the authority's `Check`,
 whatever deadline the caller set. A check unanswered by then fails the call
 closed: `Unavailable` (503), nothing forwarded, nothing kept for the next call.
 
+The one exception is declared, per method: a method whose policy names a
+`freshness_seconds` lets the hop serve a call on an answer the authority
+already admitted for that exact Work Context and method, for at most that many
+seconds and never past the Work Context's expiry. Inside that bound the hop
+does not ask, so an unreachable authority does not fail the call; past it, or
+for a method declaring none (the default), the hop asks and an unanswered
+check refuses the call as above. The hop keeps no table of freshness: it
+reuses an answer for what the authority returned with it
+(`CheckResponse.freshness_seconds`, `enforce.Answers`).
+
 ## Replicas and durable replay storage
 
 A stateless signature or request digest cannot reject an identical replay. A

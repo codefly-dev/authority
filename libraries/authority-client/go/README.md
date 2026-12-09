@@ -43,6 +43,34 @@ From this directory, run `GOWORK=off go test -race ./...` and `go vet ./...`.
 The tests re-sign the bodies of `../testdata/claims.json` with a test key of
 their own (Core refuses its public fixture key outside its kit).
 
+## The in-process enforcement profile
+
+`enforce` is the check a module runs in front of its own handlers when no hop
+stands in front of it (its delivery names `enforcement: in-process`). It asks
+the authority's `Check` for every call and runs the handler only on an
+admitted answer:
+
+```go
+check, err := enforce.New(checker.Of(authorityv1.NewAuthorityServiceClient(conn)), principal)
+server := grpc.NewServer(
+	grpc.ChainUnaryInterceptor(check.UnaryServerInterceptor()),
+	grpc.ChainStreamInterceptor(check.StreamServerInterceptor()))
+```
+
+`check.Handler(next)` does the same for HTTP routes, and
+`inprocess.Connect(check)` (in `libraries/hop/go/inprocess`) for Connect handlers.
+Install it outermost: a method reached around it is checked by nobody. A
+handler reads who the call is for with `hop.FromContext`, as it does behind
+the hop, or the authority's answer with `enforce.FromContext`.
+
+`enforce.Answers` is the part the hop shares: the refusals both profiles
+answer, the reuse of an admitted answer for the freshness its method declares
+(`CheckResponse.freshness_seconds`; zero asks every call), and the one rule
+for an authority that cannot be reached (refuse, unless an answer already
+verified is still inside that freshness). `enforce` names no generated
+binding, so a host that links its own can run it in process; `enforce/checker`
+adapts the generated client.
+
 Handwritten code lives outside `gen/`, the directory Codefly replaces. The root
 module scaffold is preserved by `codefly generate client`.
 

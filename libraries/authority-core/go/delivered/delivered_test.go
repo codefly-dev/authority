@@ -264,3 +264,27 @@ func TestAModulePageWithoutRolesGetsTheStandardOnes(t *testing.T) {
 		t.Fatalf("a solution derives roles: %v %v", m.Roles, err)
 	}
 }
+
+// The enforcement profile and each method's declared freshness are read from
+// the document into the module; a profile the contract does not name is
+// refused by name, never composed as one it does.
+func TestADocumentCarriesItsEnforcementProfileAndEachMethodsFreshness(t *testing.T) {
+	doc := &delivered.Document{Module: "pages", Generation: 2, Enforcement: domain.EnforcementInProcess,
+		ScopeCeilings: []*basev1.WorkScopeV1{ws("pages.page", "read")},
+		Methods: []delivered.Method{
+			{Method: "/x/Read", Requires: []*basev1.WorkScopeV1{ws("pages.page", "read")}, FreshnessSeconds: 30},
+			{Method: "/x/Ping", AnyCheckedCaller: true}}}
+	manifest := &solutionhost.ModuleManifest{Alias: "pages", Kind: solutionhost.KindModule, Generation: 2,
+		Authority: &solutionhost.Authority{Principal: "pages", ResourceKinds: []string{"pages.page"}}}
+	m, err := delivered.Module(manifest, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Enforcement != domain.EnforcementInProcess || m.Methods["/x/Read"].FreshnessSeconds != 30 || m.Methods["/x/Ping"].FreshnessSeconds != 0 {
+		t.Fatalf("the module lost its profile or a method's freshness: %+v", m)
+	}
+	doc.Enforcement = "sidecar"
+	if _, err := delivered.Module(manifest, doc); err == nil || !strings.Contains(err.Error(), `pages declares enforcement profile "sidecar"`) {
+		t.Fatalf("an unknown enforcement profile was composed: %v", err)
+	}
+}

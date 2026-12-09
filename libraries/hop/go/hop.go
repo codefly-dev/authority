@@ -786,10 +786,15 @@ func digest(token string) string {
 
 type identityKey struct{}
 
-// FromContext returns the identity the module's interceptor authenticated.
+// FromContext returns the identity the module's interceptor authenticated:
+// the Verifier's, for a module behind the hop, or, for a module under the
+// in-process enforcement profile, the one the authority's Check answered
+// (inProcessIdentity). A handler reads the same call either way.
 func FromContext(ctx context.Context) (Identity, bool) {
-	id, ok := ctx.Value(identityKey{}).(Identity)
-	return id, ok
+	if id, ok := ctx.Value(identityKey{}).(Identity); ok {
+		return id, true
+	}
+	return inProcessIdentity(ctx)
 }
 
 // UnaryServerInterceptor gives each call the identity Verify authenticated,

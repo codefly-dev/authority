@@ -146,6 +146,7 @@ func TestDisjointTargetScopeStaysDeniedAfterLaterHops(t *testing.T) {
 				"self":     {ID: "self", Audience: "model", InvokeScopes: model.ResourceKinds},
 				"disjoint": {ID: "disjoint", Audience: "model", InvokeScopes: []*base.WorkScopeV1{disjoint, testkit.Scope("documents", "read")}},
 			}
+			model.Enforcement = "hop" // the local authority requires a profile of a module that serves methods
 			model.Methods = map[string]state.MethodPolicy{
 				"/model.Service/ReadDocument": {Requires: []*base.WorkScopeV1{testkit.Scope("documents", "read")}},
 				"/model.Service/ReadProfile":  {Requires: []*base.WorkScopeV1{testkit.Scope("modelservice.profiles", "read")}},

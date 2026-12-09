@@ -78,3 +78,9 @@ require (
 	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+// The enforcement profiles and the declared freshness live in this checkout's
+// client (enforce, CheckResponse.freshness_seconds), which no published
+// version carries yet: drop this once authority-client/go is tagged and the
+// require above names that tag.
+replace github.com/codefly-dev/authority/libraries/authority-client/go => ../../authority-client/go

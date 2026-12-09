@@ -69,7 +69,31 @@ type Document struct {
 	Installations []Installation `yaml:"installations,omitempty"`
 	// Modules are modules the run supervises itself, until their own delivery.
 	Modules []Module `yaml:"modules,omitempty"`
+	// Enforcement is what protects each module the run composes: the hop the
+	// composition puts in front of it, or the in-process check of its own
+	// SDK. It is the composition's own statement, because only a composition
+	// knows which modules its hop fronts.
+	Enforcement []Enforcement `yaml:"enforcement,omitempty"`
 }
+
+// Enforcement states the enforcement profile of one composed module: "hop"
+// for a module the composition's hop stands in front of (one its hop group
+// lists), "in-process" for a module the composition trusts to run the check
+// in its own process. The local authority requires a profile of every module
+// that serves methods: a delivery that names one itself is held to this
+// statement (an "in-process" delivery is composed only for a module stated
+// "in-process" here), and a delivery that names none takes the profile stated
+// here. A module stated nowhere, serving methods, is refused at delivery.
+type Enforcement struct {
+	Module  string `yaml:"module"`
+	Profile string `yaml:"profile"`
+}
+
+// The enforcement profiles a composition states.
+const (
+	ProfileHop       = "hop"
+	ProfileInProcess = "in-process"
+)
 
 // Scope is one (kind, actions) pair a stand-in module serves.
 type Scope struct {
@@ -210,6 +234,18 @@ func (d Document) validate() error {
 			}
 		}
 	}
+	enforced := map[string]bool{}
+	for _, e := range d.Enforcement {
+		switch {
+		case !kindGrammar.MatchString(e.Module):
+			return fmt.Errorf("an enforcement statement names no valid module (%q)", e.Module)
+		case e.Profile != ProfileHop && e.Profile != ProfileInProcess:
+			return fmt.Errorf("the enforcement profile of %s is %q; a composition states %q or %q", e.Module, e.Profile, ProfileHop, ProfileInProcess)
+		case enforced[e.Module]:
+			return fmt.Errorf("%w: the enforcement profile of %s is stated twice in one document; state it once", ErrConflict, e.Module)
+		}
+		enforced[e.Module] = true
+	}
 	return nil
 }
 
@@ -259,6 +295,7 @@ func Merge(sources []Source) (Document, error) {
 	merged := Document{Schema: Schema}
 	installations := map[string]string{}
 	modules := map[string]string{}
+	enforced := map[string]string{}
 	for i, source := range sorted {
 		if source.Name == "" {
 			return Document{}, errors.New("a fixture-composition fragment has no source name")
@@ -285,8 +322,16 @@ func Merge(sources []Source) (Document, error) {
 			}
 			modules[m.Module] = source.Name
 		}
+		for _, e := range doc.Enforcement {
+			if owner, ok := enforced[e.Module]; ok && owner != source.Name {
+				return Document{}, fmt.Errorf("%w: the enforcement profile of %s is stated by %s and by %s; state it in one of them",
+					ErrConflict, e.Module, owner, source.Name)
+			}
+			enforced[e.Module] = source.Name
+		}
 		merged.Installations = append(merged.Installations, doc.Installations...)
 		merged.Modules = append(merged.Modules, doc.Modules...)
+		merged.Enforcement = append(merged.Enforcement, doc.Enforcement...)
 	}
 	return merged, nil
 }

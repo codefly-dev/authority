@@ -65,7 +65,7 @@ func (s *State) HeldDeliveries() []HeldDelivery {
 func (s *State) Reread(ctx context.Context, m Manifest) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	reread, err := s.svc.RereadModule(ctx, m)
+	reread, err := s.svc.RereadModule(ctx, s.enforced(m))
 	if err != nil {
 		return false, classify(err)
 	}

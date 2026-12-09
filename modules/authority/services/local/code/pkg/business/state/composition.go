@@ -40,6 +40,12 @@ func (s *State) ApplyComposition(ctx context.Context, data []byte) ([]string, er
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", CompositionDocument, err)
 	}
+	// What protects each composed module is stated first: the deliveries
+	// that follow are composed under it.
+	for _, e := range doc.Enforcement {
+		s.StateEnforcement(e.Module, e.Profile)
+		lines = append(lines, fmt.Sprintf("states that %s is protected by the %s profile", e.Module, e.Profile))
+	}
 	if len(doc.Installations) > 0 || len(doc.Modules) > 0 {
 		setup, err := yaml.Marshal(fixtureFile{Installations: doc.Installations, Modules: doc.Modules})
 		if err != nil {

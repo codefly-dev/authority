@@ -13,7 +13,7 @@ import (
 func TestMethodAdmissionNeverWidensResourceRestrictedScopes(t *testing.T) {
 	k := testkit.New(t)
 	m := state.Manifest{Name: "gauge", Principal: "gauge", Kind: "module", Generation: 1,
-		Methods: map[string]state.MethodPolicy{
+		Enforcement: "hop", Methods: map[string]state.MethodPolicy{
 			"/gauge.Service/List": reads("gauge.items"),
 			"/gauge.Service/Edit": {Requires: []*basev1.WorkScopeV1{scope("gauge.items", nil, "read", "write")}},
 			"/gauge.Service/Ping": {AnyCheckedCaller: true},

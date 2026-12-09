@@ -157,6 +157,11 @@ type Fixture struct {
 	Audit         *AuditCase
 	Notifications *NotificationCase
 
+	// Enforcement is what the host states of enforcement profiles and
+	// declared freshness: its recorded decisions, its ceiling on a declared
+	// freshness, whether it requires a profile. Omission fails conformance.
+	Enforcement *EnforcementCase
+
 	// SlowChecks is retained for source compatibility. Expiry is now always
 	// checked: omitting a fixture option must not silently remove a contract case.
 	SlowChecks bool
@@ -351,6 +356,17 @@ func (c *client) deliverDeclaring(ctx context.Context, f Fixture, page *solution
 	if err != nil {
 		return nil, err
 	}
+	// A delivery that serves methods names what protects its module: a host
+	// may require it (authority.Config.RequireEnforcement), and the local
+	// authority does. The suite's own deliveries stand behind the hop unless
+	// a case says otherwise; a host whose contract lacks the field is
+	// delivered none, and fails the case that proves the profile by name.
+	if _, serves := document["methods"]; serves && c.hasElement("host.composition.v1.AuthorityManifestV1", "enforcement") {
+		if _, named := document["enforcement"]; !named {
+			document = clone(document)
+			document["enforcement"] = "hop"
+		}
+	}
 	doc := dynamicpb.NewMessage(d.(protoreflect.MessageDescriptor))
 	sum := sha256.Sum256(carrier)
 	fields := map[string]any{"module": alias, "generation": generation + skew, "core_manifest_digest": "sha256:" + hex.EncodeToString(sum[:])}
@@ -417,6 +433,7 @@ func run(t *testing.T, c *client, f Fixture) {
 	c.delegationRevocation(t, ctx, f)
 	c.unattended(t, ctx, f)
 	c.hostServices(t, ctx, f)
+	c.enforcement(t, ctx, f)
 	c.run(t, f, "parent per-kind limits survive audience changes", func(t *testing.T, c *client, f Fixture) {
 		if f.ParentLimits == nil {
 			t.Fatal("fixture supplies no parent-limit round trip")
@@ -1290,6 +1307,8 @@ func scalar(fd protoreflect.FieldDescriptor, value any, fresh func() protoreflec
 		return protoreflect.ValueOfEnum(v.Number()), nil
 	case protoreflect.Uint64Kind:
 		return protoreflect.ValueOfUint64(value.(uint64)), nil
+	case protoreflect.Uint32Kind:
+		return protoreflect.ValueOfUint32(value.(uint32)), nil
 	case protoreflect.Int64Kind:
 		return protoreflect.ValueOfInt64(value.(int64)), nil
 	case protoreflect.Int32Kind:

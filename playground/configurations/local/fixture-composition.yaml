@@ -6,3 +6,15 @@
 # every role-gated target the run composes. No organisation role is granted a
 # module's kinds (the document has no roles section).
 schema: codefly.dev/authority/fixture-composition/v1
+# What protects each module this composition serves methods from: the hop in
+# front of the modules hop.env lists (MODULES). The local authority requires a
+# profile of every module that serves methods, and a delivery that names none
+# takes the one stated here; a module stated nowhere is refused at delivery.
+# Keep this list and MODULES the same.
+enforcement:
+  - module: console
+    profile: hop
+  - module: records
+    profile: hop
+  - module: org-directory
+    profile: hop

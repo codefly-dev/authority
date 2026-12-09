@@ -17,11 +17,11 @@ services:
         kind: protobuf
         package: console.api.v1
         path: contracts/api/api/grpc/contract.binpb
-        digest: sha256:bbba08bd9842456ab2095c64351363520d91c294337e19486e12d0a23fd8ee54
+        digest: sha256:5af2356fdbdfc056b3b14c5a982eb03fec0bf315f422501cf1ea8258526f33b8
       - endpoint: connect
         kind: protobuf
         package: console.api.v1
         path: contracts/api/api/connect/contract.binpb
-        digest: sha256:bbba08bd9842456ab2095c64351363520d91c294337e19486e12d0a23fd8ee54
+        digest: sha256:5af2356fdbdfc056b3b14c5a982eb03fec0bf315f422501cf1ea8258526f33b8
 contracts:
   composition: ">=1.0.0 <2.0.0"

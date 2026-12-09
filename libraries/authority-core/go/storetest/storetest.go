@@ -640,7 +640,8 @@ func (f *fixture) module(kind string) domain.Module {
 	m := domain.Module{Name: f.name(kind), Principal: f.name(kind + "-principal"), Kind: kind, Generation: 1, OwnerAware: true,
 		ResourceKinds: []*basev1.WorkScopeV1{{ResourceKind: "storetest.item", Actions: []string{"read", "write"}}},
 		Bindings:      map[string]domain.Binding{"store": {ID: "store", Audience: "store", InvokeScopes: read, HeadlessScopes: read, LookupScopes: read}},
-		Methods:       map[string]domain.MethodPolicy{"/s.S/Read": {Requires: read}, "GET /open": {AnyCheckedCaller: true}}}
+		Methods:       map[string]domain.MethodPolicy{"/s.S/Read": {Requires: read, FreshnessSeconds: 30}, "GET /open": {AnyCheckedCaller: true}}}
+	m.Enforcement = domain.EnforcementInProcess
 	// A declared service dependency is authority an administrator approves:
 	// a store that drops it keeps an approved declaration that grants none.
 	m.Dependencies = []domain.ServiceDependency{{Method: "/s.S/Read", Binding: "store", Scopes: read}}
@@ -695,7 +696,14 @@ func sameModule(t *testing.T, got, want domain.Module) {
 	for method, p := range want.Methods {
 		g := got.Methods[method]
 		ok = ok && g.AnyCheckedCaller == p.AnyCheckedCaller && sameScopes(g.Requires, p.Requires)
+		// A method's declared freshness bounds how long a revocation takes
+		// to be seen: a store that drops it answers "ask every call" for a
+		// method that declared otherwise, and one that invents it is worse.
+		ok = ok && g.FreshnessSeconds == p.FreshnessSeconds
 	}
+	// The enforcement profile is what a composition gate reads: a store
+	// that drops it reports a protected module as protected by nothing.
+	ok = ok && got.Enforcement == want.Enforcement
 	// A shared kind and what a role names through a binding decide issuance
 	// and delivery: a store that drops either issues owner-selected scopes a
 	// module cannot check, or reports no reach a delivery left unreached.

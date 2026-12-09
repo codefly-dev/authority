@@ -80,6 +80,15 @@ var hostCases = map[string]Profile{
 	"a module page is installed by composition; its roles decide who is listed for it and who may use it": Installations,
 	"a page's call goes through its target's binding, the person present, named by the module edge alone": Installations,
 
+	// Enforcement profiles and declared freshness: each delivers a module
+	// page and grants a role on its installation (freshness.go).
+	caseFreshnessNamed:    Installations,
+	caseFreshnessApproved: Installations,
+	caseFreshnessRevoked:  Installations,
+	caseFreshnessDown:     Installations,
+	caseProfilesRecord:    Installations,
+	caseProfilesDelivery:  Installations,
+
 	// Installations: inventory, lifecycle, consent, isolation, their own work.
 	"a module tool binding carries the person's solution role":                                                                              Installations,
 	"installation inventory is an administrator read":                                                                                       Installations,

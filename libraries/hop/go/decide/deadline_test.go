@@ -21,14 +21,14 @@ type slow struct {
 	bounded []bool
 }
 
-func (s *slow) Check(ctx context.Context, _ *authorityv1.CheckRequest, _ ...grpc.CallOption) (*authorityv1.CheckResponse, error) {
+func (s *slow) Check(ctx context.Context, in *authorityv1.CheckRequest, _ ...grpc.CallOption) (*authorityv1.CheckResponse, error) {
 	_, bounded := ctx.Deadline()
 	s.mu.Lock()
 	s.bounded = append(s.bounded, bounded)
 	s.mu.Unlock()
 	select {
 	case <-s.release:
-		return &authorityv1.CheckResponse{Context: &authorityv1.WorkContextV1{OwnerPrincipalId: "maya"}}, nil
+		return &authorityv1.CheckResponse{Context: &authorityv1.WorkContextV1{OwnerPrincipalId: "maya", Audience: in.GetAudience(), ExpiresAtUnix: 1<<40}}, nil
 	case <-ctx.Done():
 		return nil, status.FromContextError(ctx.Err()).Err()
 	}

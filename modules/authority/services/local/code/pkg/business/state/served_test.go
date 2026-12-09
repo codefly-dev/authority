@@ -19,8 +19,8 @@ func TestAModuleServesWhatItsMethodsRequire(t *testing.T) {
 	define := []*basev1.WorkScopeV1{{ResourceKind: "ledger.accounts", Actions: []string{"define"}}}
 	m := state.Manifest{Name: "ledger", Principal: "ledger", Kind: "module", Generation: 1, Bindings: map[string]state.Binding{},
 		Page: true, InstallationRole: "none",
-		Roles: map[string][]*basev1.WorkScopeV1{state.AdminRole: define, state.UserRole: define},
-		Methods: map[string]state.MethodPolicy{
+		Roles:       map[string][]*basev1.WorkScopeV1{state.AdminRole: define, state.UserRole: define},
+		Enforcement: "hop", Methods: map[string]state.MethodPolicy{
 			"/ledger.v1.Ledger/DefineAccount": {Requires: define},
 		}}
 	if _, err := k.State.ApplyManifest(m); err != nil {

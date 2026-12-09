@@ -38,7 +38,7 @@ func (c *routeChecker) Check(_ context.Context, req *authorityv1.CheckRequest, _
 	if req.Method == c.denied {
 		return nil, status.Error(codes.PermissionDenied, "declared route requires write")
 	}
-	return &authorityv1.CheckResponse{Context: &authorityv1.WorkContextV1{OwnerPrincipalId: "person", TenantId: "tenant", ExpiresAtUnix: time.Now().Add(time.Minute).Unix()}}, nil
+	return &authorityv1.CheckResponse{Context: &authorityv1.WorkContextV1{OwnerPrincipalId: "person", TenantId: "tenant", Audience: req.GetAudience(), ExpiresAtUnix: time.Now().Add(time.Minute).Unix()}}, nil
 }
 
 func routeEndpoint(service, transport, address string, methods ...string) routing.RouteEndpoint {

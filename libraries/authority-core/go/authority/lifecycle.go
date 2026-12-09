@@ -145,7 +145,7 @@ func asStored(m domain.Module) domain.Module {
 	if m.Methods != nil {
 		methods := make(map[string]domain.MethodPolicy, len(m.Methods))
 		for name, p := range m.Methods {
-			methods[name] = domain.MethodPolicy{Requires: scope.Normalize(p.Requires), AnyCheckedCaller: p.AnyCheckedCaller}
+			methods[name] = domain.MethodPolicy{Requires: scope.Normalize(p.Requires), AnyCheckedCaller: p.AnyCheckedCaller, FreshnessSeconds: p.FreshnessSeconds}
 		}
 		m.Methods = methods
 	}
@@ -302,6 +302,9 @@ func (s *Service) Admit(ctx context.Context, m domain.Module) error {
 		if err != nil {
 			return err
 		}
+		if err := s.enforcement(m, a, false); err != nil {
+			return err
+		}
 		return s.pageRoles(m, a, false)
 	})
 }
@@ -394,6 +397,9 @@ func (s *Service) applyModule(ctx context.Context, m domain.Module, reread bool)
 		ids, changed = nil, false // a retried transaction starts over
 		a, err := admit(tx, m, reread)
 		if err != nil {
+			return err
+		}
+		if err := s.enforcement(m, a, reread); err != nil {
 			return err
 		}
 		if err := s.pageRoles(m, a, reread); err != nil {

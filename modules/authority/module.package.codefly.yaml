@@ -26,7 +26,7 @@ services:
         kind: protobuf
         package: ""
         path: contracts/api/local/grpc/contract.binpb
-        digest: sha256:f4d063d2c674d1310d2b065c498e086ecdffe0922e44f911c9178b71e3e01052
+        digest: sha256:ed77fb370acd6a65a256d6e281a3e7968663efc94329b45c41e985eb29e4fd46
       - endpoint: rest
         kind: openapi
         package: api.proto
@@ -39,7 +39,7 @@ services:
         kind: protobuf
         package: authority.hop.v1
         path: contracts/api/hop/grpc/contract.binpb
-        digest: sha256:5b0a92df6797a346a29cae9659ee261f4782053df9aacef431fcf2b1b91cea77
+        digest: sha256:7d61b3362f33c49195421c92d23d1fcce7039dd499be003422fa5c142db2e36f
       - endpoint: http
         kind: openapi
         package: api.proto

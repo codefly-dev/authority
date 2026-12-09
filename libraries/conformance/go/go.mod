@@ -58,3 +58,9 @@ require (
 )
 
 replace github.com/codefly-dev/authority/libraries/solutionhost/go => ../../solutionhost/go
+
+// The enforcement profiles and the declared freshness live in this checkout's
+// client (enforce, CheckResponse.freshness_seconds), which no published
+// version carries yet: drop this once authority-client/go is tagged and the
+// require above names that tag.
+replace github.com/codefly-dev/authority/libraries/authority-client/go => ../../authority-client/go

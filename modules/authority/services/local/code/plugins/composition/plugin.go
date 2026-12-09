@@ -172,13 +172,13 @@ func (p *Plugin) document(signed *state.SignedDocument, carrier []byte, core *so
 // DocumentOf reads this host's binding of the authority's document as the core's.
 func DocumentOf(in *compositionv1.AuthorityManifestV1) *delivered.Document {
 	doc := &delivered.Document{Module: in.GetModule(), Generation: in.GetGeneration(), CoreManifestDigest: in.GetCoreManifestDigest(),
-		ScopeCeilings: issuer.FromWire(in.GetScopeCeilings()), OwnerAware: in.GetOwnerAware(), InstallationRole: in.GetInstallationRole()}
+		ScopeCeilings: issuer.FromWire(in.GetScopeCeilings()), OwnerAware: in.GetOwnerAware(), InstallationRole: in.GetInstallationRole(), Enforcement: in.GetEnforcement()}
 	for _, d := range in.GetEdgeDependencies() {
 		doc.EdgeDependencies = append(doc.EdgeDependencies, domain.EdgeDependency{Module: d.GetModule(), Presence: d.GetPresence()})
 	}
 	doc.SharedKinds = append(doc.SharedKinds, in.GetSharedKinds()...)
 	for _, m := range in.GetMethods() {
-		doc.Methods = append(doc.Methods, delivered.Method{Method: m.GetMethod(), Requires: issuer.FromWire(m.GetRequires()), AnyCheckedCaller: m.GetAnyCheckedCaller(), Carries: issuer.FromWire(m.GetCarries())})
+		doc.Methods = append(doc.Methods, delivered.Method{Method: m.GetMethod(), Requires: issuer.FromWire(m.GetRequires()), AnyCheckedCaller: m.GetAnyCheckedCaller(), Carries: issuer.FromWire(m.GetCarries()), FreshnessSeconds: m.GetFreshnessSeconds()})
 	}
 	for _, r := range in.GetRoles() {
 		role := delivered.Role{Name: r.GetName(), Scopes: issuer.FromWire(r.GetScopes()), InstallationOwned: issuer.FromWire(r.GetInstallationOwnedScopes())}

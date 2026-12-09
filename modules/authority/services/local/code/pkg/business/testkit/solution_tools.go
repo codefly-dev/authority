@@ -28,6 +28,7 @@ func SolutionTools(t *testing.T, k *Kit) {
 	t.Helper()
 	read := []*basev1.WorkScopeV1{Scope("proposals.item", "read")}
 	target := Proposals(1)
+	target.Enforcement = "hop" // the local authority requires a profile of a module that serves methods
 	target.Methods = map[string]state.MethodPolicy{SolutionToolMethod: {Requires: read}}
 	// The module declares no roles: nobody's own session holds anything of
 	// it. A person naming its tool binding is issued what their role on the

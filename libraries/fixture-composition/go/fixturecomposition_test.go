@@ -296,3 +296,42 @@ modules:
 		}
 	}
 }
+
+// A composition states what protects each module it composes: one profile
+// per module, one of the two, by one source.
+func TestACompositionStatesEachModulesEnforcementProfileOnce(t *testing.T) {
+	const head = "schema: " + fixturecomposition.Schema + "\n"
+	doc, err := fixturecomposition.Decode([]byte(head + "enforcement:\n  - module: console\n    profile: hop\n  - module: notes\n    profile: in-process\n"))
+	if err != nil || len(doc.Enforcement) != 2 || doc.Enforcement[1] != (fixturecomposition.Enforcement{Module: "notes", Profile: fixturecomposition.ProfileInProcess}) {
+		t.Fatalf("the statement does not read: %+v %v", doc, err)
+	}
+	for name, body := range map[string]string{
+		"an unknown profile":     "enforcement:\n  - module: console\n    profile: sidecar\n",
+		"no profile":             "enforcement:\n  - module: console\n",
+		"no module":              "enforcement:\n  - profile: hop\n",
+		"a module twice":         "enforcement:\n  - module: console\n    profile: hop\n  - module: console\n    profile: hop\n",
+		"an unknown field":       "enforcement:\n  - module: console\n    profile: hop\n    trusted: true\n",
+		"a section spelled null": "enforcement:\n",
+	} {
+		if _, err := fixturecomposition.Decode([]byte(head + body)); err == nil {
+			t.Fatalf("%s was read as a statement", name)
+		}
+	}
+	one := fixturecomposition.Source{Name: "module console", Data: []byte(head + "enforcement:\n  - module: console\n    profile: hop\n")}
+	two := fixturecomposition.Source{Name: "the composition", Data: []byte(head + "enforcement:\n  - module: console\n    profile: in-process\n  - module: records\n    profile: hop\n")}
+	if _, err := fixturecomposition.Merge([]fixturecomposition.Source{one, two}); !errors.Is(err, fixturecomposition.ErrConflict) {
+		t.Fatalf("two sources stating one module's profile were merged: %v", err)
+	}
+	two.Data = []byte(head + "enforcement:\n  - module: records\n    profile: hop\n")
+	merged, err := fixturecomposition.Merge([]fixturecomposition.Source{two, one})
+	if err != nil || len(merged.Enforcement) != 2 {
+		t.Fatalf("two sources stating different modules do not merge: %+v %v", merged, err)
+	}
+	encoded, err := fixturecomposition.Encode(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := fixturecomposition.Decode(encoded); err != nil || len(again.Enforcement) != 2 {
+		t.Fatalf("the merged statement does not read back: %v", err)
+	}
+}
