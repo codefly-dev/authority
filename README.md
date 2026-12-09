@@ -2261,7 +2261,7 @@ What the core holds (`authority.Service.IssueForSynthetic`,
 a person takes. `IssueResponse.synthetic` and `CheckResponse.synthetic` say it,
 for the mint and for every hop made on it; that answer is what a callee
 reads. It is not readable from `session_id`: only a root's session carries the
-prefix (followed by the mint's id and, after `@`, the module that minted it),
+prefix (followed by the mint's id, the minter's release and its module),
 a hop's own `session_id` is a fresh id, and the mark survives down a
 chain only as the first actor's `delegation_id`. A module that authenticated
 the context itself uses the client library's reader, which follows the chain
@@ -2393,12 +2393,35 @@ identity withdrawn, while suspended stays so):
 - a **synthetic identity** is suspended as a person is, by its id;
 - the **workload that minted** is on no hop of what it minted, so the mint
   records it: the root session of a minted capability is
-  `synthetic:<mint>@<minter module>`, every hop keeps it as its first actor's
-  `delegation_id`, and a suspension of that module as an agent (or of its
-  installation) refuses the mint, what it minted and every hop of it. Another
-  minter's capabilities for the same identity are untouched. A capability
-  whose root names no minter is refused; a host whose `NewID` answers an id
-  holding `@` mints nothing.
+  `synthetic:<mint>@<generation>@<minter module>`, every hop keeps it as its
+  first actor's `delegation_id`, and a suspension of that module as an agent
+  (or of its installation) refuses the mint, what it minted and every hop of
+  it. Another minter's capabilities for the same identity are untouched. A
+  capability whose root names no minter, or no release of it, is refused; a
+  host whose `NewID` answers an id holding `@` mints nothing.
+
+**A minter is something a kill switch can name.** `Suspend` names an agent
+only when it is a delivered module installed at the organisation, so
+`IssueForSynthetic` requires exactly that of the minter, beside the
+allowlist: an allowlisted name that is no delivered module, or a module not
+installed (actively) at the identity's organisation, mints nothing. The same
+is read wherever a minted capability is presented: once its minter is
+withdrawn, or uninstalled at the organisation, what it minted is refused
+outright at Check and at a hop, and does not live out its window beyond
+every kill switch. Installed again, the minter can be suspended again, and
+a capability still inside its window is honoured again; on the shared core an
+uninstall also moves the organisation's revision, which refuses what was out
+for good.
+
+**Releases.** A suspension of one release of a minter (`generation`) stops
+what that release minted, and what the release delivered now mints. The mint
+records the release that minted, so redelivering the minter frees nothing:
+a capability minted by release 1 stays refused under release 1's suspension
+after release 2 is delivered, while release 2 mints. A suspension of every
+release stops both. A minter withdrawn while suspended is refused as gone
+(above) whichever release was named. This is stricter than an agent's own
+work, which a release-scoped suspension stops only at the release delivered
+now (the kill switches' rule, unchanged here).
 
 The synthetic overlay on the store keeps the store's suspension record in
 reach (`syntheticSuspensionTx`): without it a host that serves both would
@@ -2416,8 +2439,9 @@ reads the bound again at Check. An agent with no declaration is bounded as
 before.
 
 The suite's case is in the `installations` profile and needs the name of the
-minting workload's module (`SyntheticCase.MinterModule`) and the operator
-hook (`Fixture.Suspension`); the dependency compositions are held by the
+minting workload's module and the id of its installation
+(`SyntheticCase.MinterModule`, `MinterInstallation`) and the operator hook
+(`Fixture.Suspension`); the dependency compositions are held by the
 shared core's tests (`unattended_composition_test.go`).
 
 **Left:** a minter removed from an identity's allowlist mints nothing more,

@@ -562,10 +562,13 @@ One case holds the kill switches to both (profile `installations`,
 `unattended_suspension.go`): with the mint and a hop on it, and the bounded
 agent's capability and a hop made for it, held open, the operator
 (`Fixture.Suspension`) suspends the organisation, the synthetic identity as
-a person, the module whose workload mints (`SyntheticCase.MinterModule`, a
-new required field) and the bounded agent. Each line a suspension names is
+a person, the module whose workload mints and that module's installation
+(`SyntheticCase.MinterModule` and `MinterInstallation`, two new required
+fields) and the bounded agent. Each line a suspension names is
 refused at Issue, at the Check of what it held and of its hop, and at a new
-hop, with a suspension's own reason; lifting restores it. It runs before the
+hop, with a suspension's own reason; lifting restores it. A host mints only
+for a delivered module installed at the identity's organisation, so a fixture
+whose minter is not one fails the mint. It runs before the
 other two, which end with the identity withdrawn and the declaration
 narrowed.
 
