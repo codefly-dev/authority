@@ -2706,7 +2706,13 @@ cases that hold a host to it (`conformance.RunProduction`). In short:
   changed in the transaction that ends what the person was issued; and one
   process serves the store (a second is refused, and one that loses its hold
   or cannot learn whether a commit was applied stops and ends, so a
-  revocation is never the write that stays refused).
+  revocation is never the write that stays refused). A start is one commit,
+  so one that dies leaves the store empty and never half-seeded; what was
+  delivered and withdrawn is kept; the store serves only while its hold was
+  confirmed within 2.5 seconds, and a successor waits 5. It is a restartable
+  single-process reference host, not a production one: the signing key and
+  the open sessions are a run's own, there are no replicas and no real
+  sign-in, and the whole state is one image rewritten at every commit.
 - **The hop's admission key.** The window the 0.3.4 note above leaves open (a
   captured hop credential registering first) is closed when the launcher
   binds the key in the credential (`native.Subject.Key`):
@@ -2717,7 +2723,10 @@ cases that hold a host to it (`conformance.RunProduction`). In short:
 - **Teams from the identity provider.** A host may feed teams from verified
   groups through the core's `GroupSource` port
   (`Service.ApplyVerifiedGroups`); a person removed from a group loses the
-  team's roles on the next check.
+  team's roles on the next check. Answers are ordered by a strictly
+  increasing version (an older one, or another answer at the version
+  applied, changes nothing), and a provider whose counter started again is
+  re-baselined by an administrator, journaled (`Service.RebaselineGroups`).
 
 ## Verify the authority
 
@@ -2816,11 +2825,13 @@ runs. Outside CI, without it, the claim is the first three and the
 production tests are skipped by name: the default local authority (memory)
 does not meet the restart cases and is never said to.
 
-**The `production` profile holds nine cases** behind `RunProduction`: a key
+**The `production` profile holds ten cases** behind `RunProduction`: a key
 rotation that overlaps; a restart that keeps installations and spent
 single-use capabilities; one that brings back nothing that was removed (a
 revoked role, an uninstalled installation, a role the host's own seed gave);
-a session ended before a restart staying ended; a suspension standing and a
+what was delivered and withdrawn held across a restart (a withdrawal stays
+terminal, a dropped service stays refused, a withdrawal is admitted after
+it); a session ended before a restart staying ended; a suspension standing and a
 lifted one staying lifted; a revoked delegation staying revoked; a second
 process over the durable state refused while the first serves; a person
 removed from an identity-provider group losing the team's roles on the next

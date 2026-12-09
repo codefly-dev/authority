@@ -5,10 +5,24 @@ The local authority is fixtures and a process's memory by design; this is the
 list of what that design leaves out, each with the code that states it and the
 conformance case that holds a host to it.
 
-Status, 8 December 2026: the profile and its three cases are in this
+Status, 9 December 2026: the profile and its ten cases are in this
 repository and the local authority passes them when booted on state that
 outlives it. No deployed host has run them yet. What is not yet held by any
 case is listed [at the end](#what-is-required-and-not-yet-held-by-a-case).
+
+**What the local authority is with `DURABILITY=store`, in one paragraph.** It
+is a restartable, single-process *reference* host. It is not a production
+host and passing these cases does not make it one. It keeps its state as one
+image in PostgreSQL, rewritten whole at every commit, with no stated limit on
+its size; one process serves it, held by a session lock; there are no
+replicas. People sign in with fixture tokens the repository holds. Its
+signing key and its open sessions are a run's own.
+
+| Across a restart of the local authority with `DURABILITY=store` | |
+|---|---|
+| **Survives** | modules and their generations; installations, what each owns and the dependencies approved with them; role grants and every revocation of one; revisions and epochs; delegations and their revocations; suspensions, standing and lifted; role views; access grants; organisations, people and their teams as they were last changed; what was delivered and withdrawn, by binding, with the workloads each generation lists; the sessions *ended*, for the longest capability lifetime plus five minutes; synthetic identities, agent tool declarations and the bounds mode; the fixture provider's groups, the answer applied to each person and each organisation's baseline; spent single-use capabilities; the hop's registered admission keys and pins; approvals of artifacts |
+| **Does not survive** | the Work Context signing key (every capability issued before the restart is refused after it, which fails closed); open sessions (people sign in again; a capability issued to a session nobody ended lives out its own minutes); the decisions, audit events and notifications the host recorded |
+| **Not provided at all** | replicas; sign-in by a real identity provider; a key service; a limit on the image's size or a commit that writes less than the whole image |
 
 | A production host must | Where it is stated | Case |
 |---|---|---|
@@ -16,6 +30,8 @@ case is listed [at the end](#what-is-required-and-not-yet-held-by-a-case).
 | issue Work Contexts, signed by keys held in a key service | [Tokens and keys](#tokens-and-keys) | rotation |
 | publish the next, current and previous key versions through `Keys` | `authority.Keyring` | rotation |
 | keep installations and what they own across a restart | [Durable state](#durable-state) | restart |
+| bring back nothing that was removed, ended, suspended, revoked or withdrawn at a restart | [Durable state](#durable-state) | restart cases |
+| have one process decide from its durable state, or replicas over one store | [Durable state](#durable-state) | second process |
 | keep spent single-use capabilities across a restart, shared by replicas | [Durable state](#durable-state) | restart |
 | bind the hop's admission key in the hop's credential | [The hop's admission key](#the-hops-admission-key) | local tests |
 | if it feeds teams from provider groups, apply each change at once | [Teams from groups](#teams-from-the-identity-providers-groups) | groups |
@@ -113,7 +129,9 @@ and the hop is signed by the current key.
 
 A restarted host rebuilds the ring from the versions its key service lists.
 The ring itself is memory; which version is next, current or previous is the
-key service's record.
+key service's record, and the ring's own record keeps a fingerprint of each
+key it published, so a start that lists other key material under a recorded
+id is refused. `Rotate` runs one call at a time.
 
 ## Durable state
 
@@ -174,6 +192,18 @@ Approvals were already kept, in the authority's store.
 - **spent capabilities.** `postgres.Replay`, one statement per capability;
 - **the hop's registrations.** `issuer.KeepAdmissions`.
 
+- **what was delivered.** Every delivery admitted is kept by binding: the
+  attested bytes of its manifest, who signed them, the authority's document
+  delivered beside it. Admission decides from that, so across a restart a
+  withdrawal stays terminal, a service a later generation dropped stays
+  refused, and a withdrawal that arrives first is admitted. The admission is
+  kept *before* the core applies it: a process that dies between the two
+  leaves an admission to finish (a replay applies it, and a start finishes a
+  withdrawal before it serves), never a module the next process has no
+  record of admitting. A deploy rolled back to an earlier generation is
+  refused, before a restart and after it, as a lower generation always is:
+  rolling back is delivering the older release as a new generation.
+
 **The state after a restart is the state before it.** The fixture seeds an
 empty store, once. The process that starts next loads the fixture and the
 composition again, as every start does, and over a seeded store that load
@@ -183,7 +213,21 @@ administrator revoked, an installation they uninstalled, a team a person left
 and a person who left the organisation are as they were left, and a fixture
 installation or seat is made once for the store's whole life. The price is
 stated: a fixture edited after the store was seeded adds no person, team or
-delegation to it; a changed fixture is a new store.
+delegation to it; a changed fixture is a new store. The service says so at
+boot, naming each document that differs from the seed by its digest
+(`State.FixtureDrift`).
+
+**A start is one commit.** Everything a start writes (the fixture, the
+composition, the marks that say the store is seeded) is journaled together
+when it ends (`memstore.Store.Seed`, `State.Start`). A process that dies in
+its first start leaves the store empty and the next one seeds it whole; no
+start resumes from half of another. What a host does *while it serves* is
+journaled transaction by transaction. A fixture installation a delivery
+triggers is several of them (the installation, then its grants); what is
+left to do is kept with the delivery, with the revision the first attempt
+took, so the run's next delivery of the manifest resumes that attempt and
+refuses if an administrator revoked or reinstalled since. No test kills a
+process in the middle of one.
 
 **One process serves the store.** It is a single-process store, and it holds
 itself to that:
@@ -191,33 +235,43 @@ itself to that:
 - the process takes a PostgreSQL session advisory lock when it opens and
   keeps it on a connection of its own. A second process is refused before it
   serves anything (`memstore.ErrJournalHeld`);
-- every commit goes through that one session and replaces the image only
-  over the sequence before it, so a process whose session is gone commits
-  nothing;
-- the holder asks the server every second that its session still holds. When
-  the answer does not come it stops: it issues nothing, admits nothing
-  (`memstore.ErrStopped`), and the process ends, so the one its supervisor
-  starts next opens on the store again. A process that finds the store was
-  not given up in order waits five seconds before it serves, longer than the
-  earlier one takes to notice;
-- a commit whose acknowledgement was lost is read back before anything else
-  is served: applied, it stands; not applied, it did not happen; unreadable,
-  the process stops and ends as above. So a revocation is never the write
-  that stays refused: either it is made, or the process that could not make
-  it is gone and the next one makes it.
+- every commit and every read of the image goes through that one session,
+  and a commit replaces the image only over the sequence before it. A process
+  whose session is gone commits nothing, even while the sequence is still
+  where it left it; one that released the store commits nothing either;
+- the holder asks the server every second that the backend it runs on still
+  holds the lock, and each answer is a confirmation. The store serves, reads
+  included, only within **2.5 seconds** of the last one
+  (`memstore.ErrUnconfirmed` past that, until the next confirmation). When
+  the answer is no, or the session is gone, it stops for good
+  (`memstore.ErrStopped`) and the process ends, so the one its supervisor
+  starts next opens on the store again;
+- a process that finds the store was not given up in order waits **5
+  seconds** before it serves, twice the lease. So a process whose session was
+  ended, or that was frozen, has stopped answering from its memory before
+  the next one answers at all. The bound on a stale answer is therefore one
+  request: a process frozen after it checked its lease and before it
+  replied, for more than 2.5 seconds, while its session was ended and
+  another process started;
+- a commit runs on a context of its own, with its own timeout: a caller that
+  hangs up in the middle of a write never ends the store. A commit whose
+  acknowledgement was lost is read back before anything else is served:
+  applied, it stands; not applied, it did not happen; unreadable, the process
+  stops and ends as above. So a revocation is never the write that stays
+  refused: either it is made, or the process that could not make it is gone
+  and the next one makes it.
 
-What this does not exclude: a process paused whole (a suspended laptop, a
-stopped container) for longer than the five seconds, between reading its
-memory and answering, while its session was ended and another process
-started. A host that cannot accept that runs replicas over a store they
+The lock is a session's, so the connection to PostgreSQL must be one too.
+Behind a pooler that gives each transaction another server session
+(PgBouncer in transaction mode) the lock is taken by one backend and the next
+statement runs on another. The store checks, when it opens and at every
+heartbeat, that the backend it is on holds the lock, and refuses to start
+when it does not: connect directly, or through a pooler in session mode. The
+check has not been run against a real pooler.
+
+A host that needs more than one process runs replicas over a store they
 share and holds it to `storetest`, as Accounts does; this store makes the
 reference host restartable and is not that one.
-
-What is still a run's own, with either setting: the signing key (so
-capabilities issued before a local restart are refused after it, which fails
-closed), the open sessions (people sign in again), and the signed delivery
-records: the run delivers each module's manifest again, which the core reads
-as a replay of the generation it holds.
 
 ## The hop's admission key
 
@@ -239,10 +293,15 @@ Closed by binding the key in the credential:
   registers nothing.
 
 A credential that binds no key is still admitted by default, so a hop started
-by a launcher older than the binding keeps registering; for it the window
-stands, except that `DURABILITY=store` now holds the pin across an authority
-restart. `REQUIRE_BOUND_ADMISSION_KEY=true` refuses an unbound credential
-outright. **A production host sets it.**
+by a launcher older than the binding keeps registering. For it the window
+stands, and `DURABILITY=store` holds whatever was registered across an
+authority restart, the hop's key or a thief's: the pin is kept, not judged.
+A key registered under a credential that bound it replaces, at once, a pin
+taken under one that bound none. `REQUIRE_BOUND_ADMISSION_KEY=true` refuses
+an unbound credential outright, and when it is turned on it withdraws every
+key that was registered under one, the kept ones included, so none stays
+published or pinned against the hop's own key until its lease lapses. **A
+production host sets it.**
 
 Left to do outside this repository: the CLI binds the key when it issues the
 hop's credential (it calls `native.Issuer.Issue`; the subject needs
@@ -260,15 +319,31 @@ decision, whoever seats its members.
 The port is in the core (`libraries/authority-core/go/authority/groups.go`):
 
 - `GroupSource` answers the groups the provider vouches a person belongs to,
-  as the host last verified them. Never a claim a caller sends;
+  as the host last verified them, with a **version**. Never a claim a caller
+  sends. The version is a counter the provider moves at each change of the
+  person's groups (a provisioning resource's version), strictly increasing;
+  never a time, which two answers can share and a provider can set back;
 - `GroupTeams` maps group to team. A team some group feeds holds exactly the
   people a feeding group holds; a team no group feeds is the directory's own
-  and is never touched;
+  and is never touched. A group that feeds a team the directory does not
+  hold feeds nothing and is named in the answer (`GroupChange.Dangling`): one
+  stale mapping never stops what the other groups decide;
 - `Service.ApplyVerifiedGroups` decides a person's teams
-  (`TeamsFromGroups`), has the host's directory record them
-  (`MemberDirectory`) and moves the person's epoch, journaled
-  (`team.groups_applied`). If the epoch cannot be moved the directory is put
-  back, so membership and revocation move together.
+  (`TeamsFromGroups`), has the host's directory record them with the answer
+  applied (`MemberDirectory`) and moves the person's epoch, journaled
+  (`team.groups_applied`), in one transaction of the store: the membership
+  and the revocation stand together or not at all. An answer older than the
+  one applied is refused; so is one at the version applied that says
+  something else, because one version names one answer; the same answer
+  again is a no-op;
+- `Service.RebaselineGroups` is for a provider whose counter started again
+  (a directory rebuilt, a tenant restored): its answers would be older than
+  the ones applied for ever. An administrator of the organisation, or the
+  host's operator, moves the organisation to the provider's new **baseline**,
+  with a reason, journaled (`team.groups_rebaselined`); a host that journals
+  nothing is refused. Answers carry their baseline, and one of any other
+  baseline than the organisation's changes nothing, however high its
+  version.
 
 So **a person removed from a group loses the team's roles on the next check
 after the host learned of it**. How soon the host learns is the host's:
@@ -277,8 +352,9 @@ sign-in learns at the next sign-in, and must say so. A source that cannot
 answer changes nothing: an unreachable provider removes nobody.
 
 The local authority's fixture stands in for the provider (`groups:` in a
-fixture, `state.SetGroupMember` as the provider changing one). Its own
-membership calls refuse a group-fed team.
+fixture, `state.SetGroupMember` as the provider changing one,
+`state.ResetFixtureGroupProvider` as its counter starting again). Its own
+membership calls refuse a group-fed team, and so does deleting one.
 
 ## Sign-in: a real identity provider behind the session interface
 
@@ -304,6 +380,8 @@ Stated so that a pass is not read as more than it is.
 3. **Approved dependencies across a restart.** Held in the shared core's
    journaled store (`authority/restart_test.go`); no case of `RunProduction`
    restarts a host that holds one.
+   The same holds for synthetic identities and agent tool declarations: the
+   local authority's tests hold them, no shared case does.
 4. **The key service.** The rotation case drives the host's hooks; that the
    signer behind them is a key service is the harness's word.
 5. **The launcher binding the hop's key**, above.

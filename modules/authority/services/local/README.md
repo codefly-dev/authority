@@ -36,7 +36,7 @@ populated-parent fixture or cross-host conformance coverage.
 | State | Where | Across a restart |
 |---|---|---|
 | who exists, what they hold, what is installed by fixture | `code/fixtures/<name>.yaml`, selected by the run; with `DURABILITY=store` the fixture seeds **the store** once, when it is empty | re-read by default: fixture, not state. With `DURABILITY=store` **kept as it was changed**: a role revoked, an installation uninstalled, a team or the organisation left are not brought back, and a fixture edited since adds nothing |
-| the composition: each module's manifest, generation and bindings | memory, re-delivered by the run | re-delivered |
+| the composition: each module's manifest, generation and bindings | memory, re-delivered by the run; with `DURABILITY=store` what was admitted of each delivery (its generation, its workloads, a withdrawal) is in **the store** | re-delivered. By default the first delivery after a restart is decided as if none came before; with `DURABILITY=store` **as before the restart**: a withdrawal stays terminal and a dropped service stays refused |
 | delegations and their revocations, suspensions, installations and what each owns, role grants, revisions, role views and access grants made at runtime | memory (the core's `memstore`) by default; **the store**, `authority_state`, with `host-profile` `DURABILITY=store` | forgotten by default; **kept** with `DURABILITY=store` |
 | single-use capabilities already spent | memory by default; **the store**, `spent_capabilities`, with `DURABILITY=store` | forgotten by default; **kept** with `DURABILITY=store` |
 | the hop's registered admission keys and each instance's pin | memory by default; **the store** with `DURABILITY=store` | forgotten by default; **kept** until each lease lapses |
@@ -499,7 +499,13 @@ With `DURABILITY=store` one process serves the store: a second local
 authority started on it refuses to boot, and one that loses its session with
 the store, or cannot learn whether a commit was applied, refuses everything
 and ends its process, so the supervisor's next start opens on the store
-again.
+again. It serves only while its hold on the store was confirmed within 2.5
+seconds; a start after one that did not end in order waits 5. It needs a
+session of its own on PostgreSQL and refuses to start behind a pooler in
+transaction mode. A start is one commit of the store; a fixture that differs
+from what the store was seeded from is named at boot and not applied.
+[docs/production-profile.md](../../../../docs/production-profile.md) lists
+what survives a restart and what does not.
 [docs/production-profile.md](../../../../docs/production-profile.md) states
 what each is for and what a production host needs beyond both.
 
