@@ -61,14 +61,19 @@ func TestTheAuthoritysRecordsOutliveTheProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The process ends, giving the store up, and another starts on it.
+	before.Close()
 	after, err := memstore.Open(ctx, postgres.NewJournal(reconnected(t, runtime), postgres.StoreImage))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Identity is the host's and is seeded again; only what the authority
-	// wrote is read from the journal.
-	after.PutOrganization(domain.Organization{ID: "acme", Name: "Acme"})
+	t.Cleanup(after.Close)
 	if err := after.Read(ctx, func(tx authority.Tx) error {
+		// Identity is journaled with what the authority wrote: it is seeded
+		// once, and a restart reads it.
+		if org, err := tx.Organization("acme"); err != nil || org.Name != "Acme" {
+			t.Errorf("the organization after a restart: %+v %v", org, err)
+		}
 		got, err := tx.Installation(inst.ID)
 		if err != nil || got.Status != domain.Active || got.Revision != 3 || got.PrincipalID != "p-wiki" || len(got.Owned["wiki.page"]) != 2 {
 			t.Errorf("the installation after a restart: %+v %v", got, err)
@@ -93,14 +98,171 @@ func TestTheAuthoritysRecordsOutliveTheProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The process that restarted is the writer now: the one it replaced is
-	// refused, and what it tried is in neither.
 	if err := after.Write(ctx, func(tx authority.Tx) error { return tx.BumpAuthorizationRevision("acme") }); err != nil {
 		t.Fatal(err)
 	}
-	err = before.Write(ctx, func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") })
-	if !errors.Is(err, memstore.ErrJournalMoved) {
-		t.Fatalf("the replaced process still writes: %v", err)
+}
+
+// The heartbeat and the takeover wait of the journals under test: shorter
+// than the defaults, so a test of a lost hold takes seconds, and as far
+// apart as the defaults are, so a slow machine does not decide the result.
+const (
+	testHeartbeat = 200 * time.Millisecond
+	testTakeover  = 3 * time.Second
+)
+
+func held(pool *pgxpool.Pool) *postgres.Journal {
+	j := postgres.NewJournal(pool, postgres.StoreImage)
+	j.Heartbeat, j.Takeover = testHeartbeat, testTakeover
+	return j
+}
+
+// endSession ends the database session that holds the store's advisory lock,
+// as the server closing the connection does, and answers how many it ended.
+func endSession(t *testing.T, owner *pgxpool.Pool) int {
+	t.Helper()
+	var ended int
+	if err := owner.QueryRow(context.Background(), `SELECT count(*) FROM (
+		SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid()) ended`).Scan(&ended); err != nil {
+		t.Fatal(err)
+	}
+	return ended
+}
+
+func bump(s *memstore.Store, person string) error {
+	return s.Write(context.Background(), func(tx authority.Tx) error { return tx.BumpPersonEpoch(person) })
+}
+
+func epoch(t *testing.T, s *memstore.Store, person string) (uint64, error) {
+	t.Helper()
+	var epoch uint64
+	err := s.Read(context.Background(), func(tx authority.Tx) (err error) { epoch, err = tx.PersonEpoch(person); return err })
+	return epoch, err
+}
+
+// One process serves a store, for real: two processes on one database. The
+// second is refused while the first holds it. When the first loses its
+// session it stops serving within its heartbeat, reads included, and is
+// told so; the process that takes its place waits out the takeover first, so
+// the two never serve at once, then reads what the first committed and
+// writes. A process that ended in order is waited for by nobody.
+func TestOneProcessHoldsTheStoreOnPostgresAndOneThatLosesItsSessionStops(t *testing.T) {
+	owner, runtime := database(t)
+	ctx := context.Background()
+	stopped := make(chan error, 1)
+	first, err := memstore.OpenWith(ctx, held(runtime), func(err error) { stopped <- err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(first.Close)
+	if err := bump(first, "maya"); err != nil {
+		t.Fatal(err)
+	}
+
+	otherProcess := reconnected(t, runtime)
+	if _, err := memstore.Open(ctx, held(otherProcess)); !errors.Is(err, memstore.ErrJournalHeld) {
+		t.Fatalf("a second process on a store the first holds: %v", err)
+	}
+	if err := bump(first, "maya"); err != nil {
+		t.Fatalf("the refused second process disturbed the first: %v", err)
+	}
+
+	// The first loses its session. It is told, and serves nothing more.
+	if ended := endSession(t, owner); ended != 1 {
+		t.Fatalf("%d sessions held the store's lock, want the first process's one", ended)
+	}
+	lost := time.Now()
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, memstore.ErrStopped) {
+			t.Fatalf("the process was told: %v", err)
+		}
+	case <-time.After(testTakeover):
+		t.Fatalf("a process that lost its session on the store was not told to stop within %s, the time the next process waits before it serves", testTakeover)
+	}
+	if noticed := time.Since(lost); noticed >= testTakeover {
+		t.Fatalf("the process noticed its lost session after %s, when the next process may already serve", noticed)
+	}
+	if _, err := epoch(t, first, "maya"); !errors.Is(err, memstore.ErrStopped) {
+		t.Fatalf("a process that lost the store reads from its memory: %v", err)
+	}
+	if err := bump(first, "maya"); !errors.Is(err, memstore.ErrStopped) {
+		t.Fatalf("a process that lost the store writes: %v", err)
+	}
+
+	// The next process waits out the one that did not give the store up,
+	// then holds what it committed and writes.
+	asked := time.Now()
+	second, err := memstore.Open(ctx, held(otherProcess))
+	if err != nil {
+		t.Fatalf("the process started after the first lost the store: %v", err)
+	}
+	if waited := time.Since(asked); waited < testTakeover {
+		t.Fatalf("the next process served %s after it started, before the first could have noticed its loss", waited)
+	}
+	if got, err := epoch(t, second, "maya"); err != nil || got != 3 {
+		t.Fatalf("what the first committed, read by the next: epoch %d, %v", got, err)
+	}
+	if err := bump(second, "maya"); err != nil {
+		t.Fatalf("the next process's write: %v", err)
+	}
+
+	// Ended in order, it is waited for by nobody.
+	second.Close()
+	asked = time.Now()
+	third, err := memstore.Open(ctx, held(reconnected(t, runtime)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer third.Close()
+	if waited := time.Since(asked); waited >= testTakeover {
+		t.Fatalf("a process waited %s for one that gave the store up in order", waited)
+	}
+	if got, err := epoch(t, third, "maya"); err != nil || got != 4 {
+		t.Fatalf("after two restarts: epoch %d, %v", got, err)
+	}
+}
+
+// A commit goes through the session that holds the store, so a process whose
+// session is gone commits nothing even before its heartbeat notices: the
+// write fails, its outcome cannot be read back, and the process stops. The
+// process that took its place is not overwritten.
+func TestAProcessWhoseSessionIsGoneCommitsNothing(t *testing.T) {
+	owner, runtime := database(t)
+	ctx := context.Background()
+	slow := held(runtime)
+	slow.Heartbeat = time.Hour // nothing notices but the commit itself
+	first, err := memstore.Open(ctx, slow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(first.Close)
+	if err := bump(first, "maya"); err != nil {
+		t.Fatal(err)
+	}
+	if ended := endSession(t, owner); ended != 1 {
+		t.Fatalf("%d sessions held the store's lock", ended)
+	}
+	second, err := memstore.Open(ctx, held(reconnected(t, runtime)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if err := bump(second, "remi"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := bump(first, "maya"); !errors.Is(err, memstore.ErrStopped) {
+		t.Fatalf("a process whose session is gone wrote: %v", err)
+	}
+	if _, err := epoch(t, first, "maya"); !errors.Is(err, memstore.ErrStopped) {
+		t.Fatalf("after its failed write the process still reads: %v", err)
+	}
+	if got, err := epoch(t, second, "maya"); err != nil || got != 2 {
+		t.Fatalf("the process that took its place holds epoch %d of maya (%v), want the 2 committed before the loss", got, err)
+	}
+	if err := bump(second, "remi"); err != nil {
+		t.Fatalf("the process that took its place was disturbed: %v", err)
 	}
 }
 
@@ -108,11 +270,22 @@ func TestTheAuthoritysRecordsOutliveTheProcess(t *testing.T) {
 // meets, opened again on what the first run left.
 func TestTheJournaledStoreOverPostgresMeetsTheStoreContract(t *testing.T) {
 	_, runtime := database(t)
+	var serving *memstore.Store
+	t.Cleanup(func() {
+		if serving != nil {
+			serving.Close()
+		}
+	})
 	open := func(t *testing.T, id storetest.Identity) authority.Store {
+		// Each open is the next process: the one serving ends first.
+		if serving != nil {
+			serving.Close()
+		}
 		s, err := memstore.Open(context.Background(), postgres.NewJournal(runtime, postgres.StoreImage))
 		if err != nil {
 			t.Fatal(err)
 		}
+		serving = s
 		for _, o := range id.Organizations {
 			s.PutOrganization(o)
 		}
@@ -185,11 +358,11 @@ func TestASpentCapabilityOutlivesTheProcess(t *testing.T) {
 	}
 }
 
-// The runtime role writes the two tables and deletes from neither.
+// The runtime role writes the three tables and deletes from none.
 func TestTheRuntimeRoleCannotDeleteDurableState(t *testing.T) {
 	_, runtime := database(t)
 	ctx := context.Background()
-	for _, stmt := range []string{`DELETE FROM authority_state`, `DELETE FROM spent_capabilities`, `TRUNCATE spent_capabilities`, `DROP TABLE authority_state`} {
+	for _, stmt := range []string{`DELETE FROM authority_state`, `DELETE FROM authority_holds`, `DELETE FROM spent_capabilities`, `TRUNCATE spent_capabilities`, `DROP TABLE authority_state`} {
 		_, err := runtime.Exec(ctx, stmt)
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {

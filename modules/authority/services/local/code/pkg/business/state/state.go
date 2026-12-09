@@ -7,6 +7,7 @@
 package state
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -239,6 +240,27 @@ type State struct {
 	// groups are the identity-provider groups the fixture states, each
 	// feeding a team (groups.go).
 	groups groups
+	// groupVersions counts, per person, the changes the fixture's provider
+	// made to their groups; applied is the version last applied to each, in
+	// the directory's own record (groups.go). appliedMu is a leaf lock: it is
+	// taken inside the store's transaction, where mu never is.
+	groupVersions map[string]uint64
+	appliedMu     sync.Mutex
+	applied       map[string]uint64
+	// groupMu makes one change of the fixture's provider at a time, from the
+	// change to the transaction that applies it (SetGroupMember).
+	groupMu sync.Mutex
+	// keptGroups is the provider's membership as an earlier process left it
+	// (durable.go), which a fixture loaded over a seeded store adopts.
+	keptGroups map[string]map[string][]string // organisation → group → members
+	// seeded says the store this process opened was seeded by an earlier
+	// one: a fixture loaded over it writes nothing to it (durable.go).
+	seeded bool
+	// ended are the sessions ended by this process and the ones before it,
+	// each by a digest of its id (endedKey) and until no capability issued
+	// under it can still be alive.
+	ended          map[string]time.Time
+	endedRetention time.Duration
 	// Approvals are the artifacts people have consented to: in memory until a
 	// run that composes the store swaps in its Postgres (work.go storeFor).
 	Approvals Approvals
@@ -290,6 +312,11 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 		if session, known := state.sessions[id]; known && (session.Ended || !state.svc.Now().Before(session.ExpiresAt)) {
 			return fmt.Errorf("%w: session ended or expired", ErrUnauthenticated)
 		}
+		// A session an earlier process ended is no session of this one, and
+		// what it was issued stays refused all the same.
+		if _, ended := state.ended[endedKey(id)]; ended {
+			return fmt.Errorf("%w: session ended or expired", ErrUnauthenticated)
+		}
 		return nil
 	}
 	// The in-process profile is composed only for a module the composition
@@ -297,7 +324,7 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 	cfg.PermitsInProcess = func(module string) bool { return state.statedProfile(module) == domain.EnforcementInProcess }
 	// An uninstall forgets the installation's access grants in its own
 	// transaction: the store carries both, and a reinstall revives none.
-	cfg.Journal = access.Journal(cfg.Journal)
+	cfg.Journal = forgetSeating(access.Journal(cfg.Journal))
 	// The local authority serves the kill switches. It keeps no journal of
 	// any change (the hook above forgets access grants and records nothing):
 	// its record of a suspension is the suspension history itself, which is
@@ -345,8 +372,13 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 	state = &State{store: store, svc: svc, access: grants, accessLag: lag, attester: attester, audience: audience, trustDomain: runTrustDomain(anchor),
 		orgs: map[string]string{}, people: map[string]Person{}, byToken: map[string]string{}, roles: map[string]Role{},
 		sessions: map[string]Session{}, deliveries: map[string]*appliedDelivery{}, Approvals: &MemoryApprovals{},
-		unattended: extras, services: newHostServices()}
+		unattended: extras, services: newHostServices(),
+		groupVersions: map[string]uint64{}, applied: map[string]uint64{}, ended: map[string]time.Time{}}
 	extras.unbound = state.unboundAgentTools
+	state.endedRetention = cmp.Or(cfg.MaxTTL, authority.DefaultMaxTTL) + endedAllowance
+	if err := state.readKept(); err != nil {
+		return nil, err
+	}
 	return state, nil
 }
 
@@ -397,6 +429,15 @@ func (s *State) LoadFixture(ctx context.Context, data []byte) error {
 	var f fixtureFile
 	if err := yaml.Unmarshal(data, &f); err != nil {
 		return fmt.Errorf("fixture: %w", err)
+	}
+	if s.seeded {
+		// The store holds what an earlier process seeded and everything
+		// done since: the fixture is read for what only it says and writes
+		// nothing an administrator may have removed (durable.go).
+		if err := s.adoptFixture(f); err != nil {
+			return err
+		}
+		return s.installFixture(ctx, f)
 	}
 	s.mu.Lock()
 	for _, o := range f.Organizations {
@@ -479,6 +520,12 @@ func (s *State) LoadFixture(ctx context.Context, data []byte) error {
 			return err
 		}
 	}
+	return s.installFixture(ctx, f)
+}
+
+// installFixture performs the fixture's installations and seats its people,
+// each once for the store's whole life (durable.go).
+func (s *State) installFixture(ctx context.Context, f fixtureFile) error {
 	// A module composed before its organisations arrived gets its
 	// installation at each of them now: delivery order never decides use.
 	if err := s.ensureModuleInstallations(); err != nil {
@@ -486,6 +533,13 @@ func (s *State) LoadFixture(ctx context.Context, data []byte) error {
 	}
 	for _, i := range f.Installations {
 		s.mu.Lock()
+		owner, standing := s.people[i.Owner]
+		if s.seeded && (!standing || owner.Organization != i.Organization) {
+			// The row's owner left since the store was seeded: it installs
+			// and seats nothing in their name.
+			s.mu.Unlock()
+			continue
+		}
 		err := s.keepStandingLocked(i)
 		s.mu.Unlock()
 		if err != nil {
@@ -534,6 +588,14 @@ func (s *State) ensureModuleInstallations() error {
 func (s *State) performInstall(ctx context.Context, i FixtureInstallation, intent *pendingInstallation) error {
 	id := InstallationID(i.Organization, i.Target)
 	existing, found := s.Installation(id)
+	// A row is performed once for the store's whole life: an installation
+	// it made and an administrator uninstalled, or a role it granted and an
+	// administrator revoked, is not made again by the process that starts
+	// next. Over a store an earlier process seeded, a row never performed
+	// installs only what was never installed at all.
+	if intent == nil && (s.store.Marked(installedMark(i)) || (s.seeded && found)) {
+		return nil
+	}
 	s.mu.RLock()
 	attempted := uint64(0)
 	if intent != nil {
@@ -565,7 +627,10 @@ func (s *State) performInstall(ctx context.Context, i FixtureInstallation, inten
 			return fmt.Errorf("fixture installation of %s at %s: %w", i.Target, i.Organization, err)
 		}
 	}
-	return nil
+	if intent != nil {
+		return nil
+	}
+	return s.store.Mark(ctx, installedMark(i))
 }
 
 // SignIn opens a session for the person holding a fixture token.
@@ -688,11 +753,42 @@ func (s *State) LeaveTeam(ctx context.Context, person, team string) error {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: team %q is fed by an identity-provider group; its members change in the provider", ErrForbidden, team)
 	}
-	p.Teams = slices.DeleteFunc(slices.Clone(p.Teams), func(t string) bool { return t == team })
-	s.people[person] = p
-	s.store.PutPerson(domain.Person{ID: p.ID, Organization: p.Organization, Roles: slices.Clone(p.Roles), Teams: slices.Clone(p.Teams)})
 	s.mu.Unlock()
-	return s.svc.PersonChanged(ctx, person)
+	return s.changeTeams(ctx, p.Organization, person, func(teams []string) []string {
+		return slices.DeleteFunc(teams, func(t string) bool { return t == team })
+	})
+}
+
+// changeTeams writes what change makes of a member's teams, as the store
+// holds them now, and ends what the person was issued, in one transaction:
+// both stand or neither does, whatever fails and wherever the process dies.
+// This host's own copy of the person follows once it committed.
+func (s *State) changeTeams(ctx context.Context, organization, person string, change func(teams []string) []string) error {
+	var after []string
+	err := s.svc.PeopleChangedWith(ctx, func(tx authority.Tx) ([]string, error) {
+		directory, ok := tx.(memstore.MemberWriter)
+		if !ok {
+			return nil, errors.New("state: the directory is the authority's store, and this transaction cannot write a member")
+		}
+		member, err := tx.Member(organization, person)
+		if err != nil {
+			return nil, fmt.Errorf("%w: person %q of %s", ErrUnknown, person, organization)
+		}
+		member.Teams = change(slices.Clone(member.Teams))
+		after = slices.Clone(member.Teams)
+		directory.PutMember(member)
+		return []string{person}, nil
+	})
+	if err != nil {
+		return classify(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.people[person]; ok && p.Organization == organization {
+		p.Teams = after
+		s.people[person] = p
+	}
+	return nil
 }
 
 // JoinTeam puts person in team, a team of their organisation's directory:
@@ -725,11 +821,13 @@ func (s *State) JoinTeam(ctx context.Context, person, team string) error {
 		s.mu.Unlock()
 		return nil
 	}
-	p.Teams = append(slices.Clone(p.Teams), team)
-	s.people[person] = p
-	s.store.PutPerson(domain.Person{ID: p.ID, Organization: p.Organization, Roles: slices.Clone(p.Roles), Teams: slices.Clone(p.Teams)})
 	s.mu.Unlock()
-	return s.svc.PersonChanged(ctx, person)
+	return s.changeTeams(ctx, p.Organization, person, func(teams []string) []string {
+		if slices.Contains(teams, team) {
+			return teams
+		}
+		return append(teams, team)
+	})
 }
 
 // ChangeFixtureTeam is the session interface's membership change, for a run
@@ -771,24 +869,44 @@ func (s *State) ChangeFixtureTeam(ctx context.Context, administrator, team, pers
 // person epoch), and it is granted nothing more. Its grants stay listed and
 // revocable.
 func (s *State) DeleteTeam(ctx context.Context, organization, team string) error {
-	s.mu.Lock()
-	var members []string
+	s.mu.RLock()
+	var candidates []string
 	for _, id := range s.order {
-		p := s.people[id]
-		if p.Organization != organization || !slices.Contains(p.Teams, team) {
-			continue
+		if s.people[id].Organization == organization {
+			candidates = append(candidates, id)
 		}
+	}
+	s.mu.RUnlock()
+	// The team, every member's membership of it and what each was issued
+	// end in one transaction.
+	var members []string
+	err := s.svc.PeopleChangedWith(ctx, func(tx authority.Tx) ([]string, error) {
+		directory, ok := tx.(memstore.MemberWriter)
+		if !ok {
+			return nil, errors.New("state: the directory is the authority's store, and this transaction cannot write a member")
+		}
+		members = nil
+		for _, id := range candidates {
+			member, err := tx.Member(organization, id)
+			if err != nil || !slices.Contains(member.Teams, team) {
+				continue
+			}
+			member.Teams = slices.DeleteFunc(slices.Clone(member.Teams), func(t string) bool { return t == team })
+			directory.PutMember(member)
+			members = append(members, id)
+		}
+		directory.DeleteTeam(organization, team)
+		return members, nil
+	})
+	if err != nil {
+		return classify(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range members {
+		p := s.people[id]
 		p.Teams = slices.DeleteFunc(slices.Clone(p.Teams), func(t string) bool { return t == team })
 		s.people[id] = p
-		s.store.PutPerson(domain.Person{ID: p.ID, Organization: p.Organization, Roles: slices.Clone(p.Roles), Teams: slices.Clone(p.Teams)})
-		members = append(members, id)
-	}
-	s.store.DeleteTeam(organization, team)
-	s.mu.Unlock()
-	for _, id := range members {
-		if err := s.svc.PersonChanged(ctx, id); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -796,11 +914,29 @@ func (s *State) DeleteTeam(ctx context.Context, organization, team string) error
 // LeaveOrganization removes person: they sign in no more, and every
 // capability they hold ends at once.
 func (s *State) LeaveOrganization(ctx context.Context, person string) error {
+	s.mu.RLock()
+	_, ok := s.people[person]
+	s.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("%w: person %q", ErrUnknown, person)
+	}
+	// The person leaves the directory and what they were issued ends in one
+	// transaction.
+	if err := s.svc.PeopleChangedWith(ctx, func(tx authority.Tx) ([]string, error) {
+		directory, ok := tx.(memstore.MemberWriter)
+		if !ok {
+			return nil, errors.New("state: the directory is the authority's store, and this transaction cannot write a member")
+		}
+		directory.DeletePerson(person)
+		return []string{person}, nil
+	}); err != nil {
+		return classify(err)
+	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	p, ok := s.people[person]
 	if !ok {
-		s.mu.Unlock()
-		return fmt.Errorf("%w: person %q", ErrUnknown, person)
+		return nil
 	}
 	delete(s.people, person)
 	delete(s.byToken, p.FixtureToken)
@@ -810,9 +946,7 @@ func (s *State) LeaveOrganization(ctx context.Context, person string) error {
 			delete(s.sessions, id)
 		}
 	}
-	s.store.DeletePerson(person)
-	s.mu.Unlock()
-	return s.svc.PersonChanged(ctx, person)
+	return nil
 }
 
 // Caller is the person an open session authenticates, as the core takes it.

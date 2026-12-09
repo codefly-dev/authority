@@ -35,6 +35,11 @@ func database(t *testing.T) (owner, runtime *pgxpool.Pool) {
 	t.Helper()
 	dsn := os.Getenv("AUTHORITY_STORE_TEST_DATABASE_URL")
 	if dsn == "" {
+		// In CI the Postgres is always started for this module: without it
+		// the durable profile would pass by not running.
+		if os.Getenv("CI") != "" {
+			t.Fatal("AUTHORITY_STORE_TEST_DATABASE_URL is unset in CI: the durable local authority's tests must run there, not be skipped")
+		}
 		t.Skip("AUTHORITY_STORE_TEST_DATABASE_URL unset: no Postgres to run the store's migration against")
 	}
 	ctx := context.Background()

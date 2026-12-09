@@ -94,9 +94,8 @@ type Issuer struct {
 	// (RequireBoundAdmissionKey).
 	requireBoundKey bool
 	// ledger, when set, keeps the registrations across a restart
-	// (KeepAdmissions); committed is the sequence it holds.
-	ledger    memstore.Journal
-	committed uint64
+	// (KeepAdmissions): this process's hold on the journal they are in.
+	ledger *memstore.Writer
 }
 
 // New builds the issuer for a host whose core signs as issuer with keyID, its

@@ -1,0 +1,468 @@
+package issuer_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
+
+	"gateway/pkg/business/issuer"
+	"gateway/pkg/business/state"
+	"gateway/pkg/business/testkit"
+	authorityv1 "gateway/pkg/gen/host/authority/v1"
+)
+
+// The local authority on durable state (testkit.Outliving: a store opened on
+// a journal, as host-profile DURABILITY=store opens it on Postgres), held to
+// the one rule of a restart: the state after it is the state before it.
+
+// durableGroups is two people the fixture's provider holds in a group that
+// feeds a team.
+const durableGroups = `people:
+  - {id: gus, fixture_token: fixture-gus, organization: acme, roles: []}
+  - {id: gia, fixture_token: fixture-gia, organization: acme, roles: []}
+groups:
+  - {organization: acme, id: idp-readers, team: readers, members: [gus, gia]}
+`
+
+func journalOf(o *testkit.Outliving) *memstore.MemoryJournal {
+	return o.Journal.(*memstore.MemoryJournal)
+}
+
+// committed is the journal as it stands: the image and its sequence.
+func committed(t *testing.T, o *testkit.Outliving) ([]byte, uint64) {
+	t.Helper()
+	image, sequence, err := journalOf(o).Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return image, sequence
+}
+
+func administrator(t *testing.T, k *testkit.Kit) authority.Person {
+	t.Helper()
+	sess, err := k.State.SignIn("fixture-alex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller, err := k.State.Caller(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return caller
+}
+
+func revoke(t *testing.T, k *testkit.Kit, r authority.RoleRequest) {
+	t.Helper()
+	r.Organization = "acme"
+	if _, err := k.State.Service().RevokeRole(context.Background(), administrator(t, k), r); err != nil {
+		t.Fatalf("revoking %+v: %v", r, err)
+	}
+}
+
+// holds reports whether person is issued anything at audience now.
+func holds(t *testing.T, k *testkit.Kit, person, audience string) bool {
+	t.Helper()
+	_, err := k.PersonIssue(t, person, audience)
+	return err == nil
+}
+
+func checks(k *testkit.Kit, out *authorityv1.IssueResponse) error {
+	_, err := k.Issuer.Check(context.Background(), out.GetToken(), out.GetContext().GetAudience(), "")
+	return err
+}
+
+// teamsOf is the teams this host's directory holds person in.
+func teamsOf(k *testkit.Kit, person string) []string {
+	for _, p := range k.State.FixturePeople() {
+		if p.ID == person {
+			return p.Teams
+		}
+	}
+	return nil
+}
+
+func signedIn(k *testkit.Kit, token string) bool {
+	_, err := k.State.SignIn(token)
+	return err == nil
+}
+
+// Everything an administrator removed before a restart is still removed
+// after it, whatever the fixture says: a role revoked from a person, from a
+// team the fixture's row granted it to and from a team the fixture seats on
+// every page, a team a person left, a team deleted, a person who left the
+// organisation, and an installation uninstalled. The fixture and the
+// composition are loaded again by the process that starts next, as they are
+// at every start, and write nothing: the journal stands, byte for byte,
+// where the last process left it. What was not removed still holds.
+func TestARestartBringsBackNothingThatWasRemoved(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	k := o.Boot(t)
+	ctx := context.Background()
+	records, wiki, evaluation := state.InstallationID("acme", "records"), state.InstallationID("acme", "wiki"), state.InstallationID("acme", "evaluation")
+	globexWiki := state.InstallationID("globex", "wiki")
+
+	// What each line of the fixture gives, before anything is removed.
+	type line struct{ person, audience string }
+	removed := []line{
+		{"maya", "records"},    // the kit's own seat: the user role, to her
+		{"remi", "wiki"},       // the composition's row: the user role, to team engineering
+		{"carol", "records"},   // the fixture's row for every page: carol seated in the page's user team
+		{"dana", "evaluation"}, // the same row: dana seated in the admin team, which she then leaves
+		{"maya", "wiki"},       // the composition's row: the user role, to team finance, which is deleted
+		{"omar", "wiki"},       // globex's wiki, uninstalled
+	}
+	kept := []line{{"remi", "records"}, {"carol", "evaluation"}, {"dana", "records"}, {"alex", "wiki"}}
+	for _, l := range append(slices.Clone(removed), kept...) {
+		if !holds(t, k, l.person, l.audience) {
+			t.Fatalf("%s holds nothing at %s before anything was removed: the case would prove nothing of it", l.person, l.audience)
+		}
+	}
+	teams, err := k.State.Service().RoleTeamsOf(ctx, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evaluationTeams, err := k.State.Service().RoleTeamsOf(ctx, evaluation)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	revoke(t, k, authority.RoleRequest{InstallationID: records, Role: state.UserRole, PersonID: "maya"})
+	revoke(t, k, authority.RoleRequest{InstallationID: wiki, Role: state.UserRole, TeamID: "engineering"})
+	revoke(t, k, authority.RoleRequest{InstallationID: records, Role: state.UserRole, TeamID: teams[state.UserRole]})
+	if err := k.State.LeaveTeam(ctx, "dana", evaluationTeams[state.AdminRole]); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.State.DeleteTeam(ctx, "acme", "finance"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.State.UninstallAsHost(globexWiki); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.State.LeaveOrganization(ctx, "dev"); err != nil {
+		t.Fatal(err)
+	}
+
+	gone := func(when string, k *testkit.Kit) {
+		t.Helper()
+		for _, l := range removed {
+			if holds(t, k, l.person, l.audience) {
+				t.Errorf("%s: %s is issued at %s, which was removed", when, l.person, l.audience)
+			}
+		}
+		for _, l := range kept {
+			if !holds(t, k, l.person, l.audience) {
+				t.Errorf("%s: %s is issued nothing at %s, which nobody removed", when, l.person, l.audience)
+			}
+		}
+		if signedIn(k, "fixture-dev") {
+			t.Errorf("%s: a person who left the organisation signs in", when)
+		}
+		if inst, ok := k.State.Installation(globexWiki); !ok || inst.Status != domain.Revoked {
+			t.Errorf("%s: the uninstalled installation is %+v", when, inst)
+		}
+	}
+	gone("before the restart", k)
+	if t.Failed() {
+		t.FailNow()
+	}
+	image, sequence := committed(t, o)
+
+	for _, restart := range []string{"after the restart", "after a second restart"} {
+		k = o.Boot(t)
+		gone(restart, k)
+		after, at := committed(t, o)
+		if at != sequence || !bytes.Equal(after, image) {
+			t.Fatalf("%s the journal stands at %d, and stood at %d before it: starting on a seeded store wrote to it (same image: %t)", restart, at, sequence, bytes.Equal(after, image))
+		}
+	}
+
+	// A reinstall is an administrator's act, and is seated as a first
+	// installation is: the restart removed nothing an administrator can use.
+	if _, err := k.State.InstallAsHost(ctx, "globex", "wiki", "", "zoe"); err != nil {
+		t.Fatalf("reinstalling what was uninstalled before the restart: %v", err)
+	}
+}
+
+// A session ended before a restart is ended after it: a capability issued
+// under it, refused from the moment it ended, is not admitted again by the
+// process that starts next, which holds none of the last one's sessions.
+func TestASessionEndedBeforeARestartStaysEndedAfterIt(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	k := o.Boot(t)
+	issue := func(token string) (string, *authorityv1.IssueResponse) {
+		t.Helper()
+		sess, err := k.State.SignIn(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := k.Issuer.Issue(issuer.WithSession(context.Background(), sess.ID), &authorityv1.IssueRequest{
+			As: &authorityv1.IssueRequest_Person{Person: &authorityv1.PersonSession{}}, Audience: "records"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.ID, out
+	}
+	ended, fromEnded := issue("fixture-maya")
+	_, fromOpen := issue("fixture-remi")
+	if err := checks(k, fromEnded); err != nil {
+		t.Fatalf("a capability of an open session: %v", err)
+	}
+	if err := k.State.EndSession(ended); err != nil {
+		t.Fatal(err)
+	}
+	if err := checks(k, fromEnded); !errors.Is(err, state.ErrUnauthenticated) {
+		t.Fatalf("a capability of an ended session, before the restart: %v", err)
+	}
+
+	k = o.Boot(t)
+	if err := checks(k, fromEnded); !errors.Is(err, state.ErrUnauthenticated) {
+		t.Fatalf("a capability issued under a session ended before the restart is admitted after it: %v", err)
+	}
+	// A session that was open when the process ended is no session of the
+	// next one, and what it was issued lives out its own few minutes.
+	if err := checks(k, fromOpen); err != nil {
+		t.Fatalf("a capability of a session nobody ended is refused after the restart: %v", err)
+	}
+}
+
+// One process serves a store. A second one started over it is refused
+// before it serves anything. A process whose hold on the store is lost
+// stops altogether: it issues nothing, admits nothing and is told to end,
+// rather than serve what another process may since have revoked. The
+// process that starts next revokes and refuses as the first could not.
+func TestOneProcessServesAStoreAndOneThatLosesItStops(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	var stopped []error
+	o.OnStop = func(err error) { stopped = append(stopped, err) }
+	first := o.Boot(t)
+	held, err := first.PersonIssue(t, "maya", "records")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := o.BootBeside(t); !errors.Is(err, memstore.ErrJournalHeld) {
+		t.Fatalf("a second process over a store the first holds: %v", err)
+	}
+	if err := checks(first, held); err != nil {
+		t.Fatalf("the refused second process disturbed the first: %v", err)
+	}
+
+	// The first process loses the store (its session with it died), as a
+	// second process taking it would find.
+	journalOf(o).Lose(errors.New("the connection holding the store closed"))
+	o.Admissions.(*memstore.MemoryJournal).Lose(errors.New("the connection holding the ledger closed"))
+	if len(stopped) == 0 || !errors.Is(stopped[0], memstore.ErrStopped) {
+		t.Fatalf("a process that lost its store was not told to end: %v", stopped)
+	}
+	if err := checks(first, held); !errors.Is(err, memstore.ErrStopped) {
+		t.Fatalf("a process that lost its store admits a capability: %v", err)
+	}
+	sess, signIn := first.State.SignIn("fixture-maya")
+	if signIn == nil {
+		_, signIn = first.Issuer.Issue(issuer.WithSession(context.Background(), sess.ID), &authorityv1.IssueRequest{
+			As: &authorityv1.IssueRequest_Person{Person: &authorityv1.PersonSession{}}, Audience: "records"})
+	}
+	if !errors.Is(signIn, memstore.ErrStopped) {
+		t.Fatalf("a process that lost its store issues: %v", signIn)
+	}
+
+	// The process that starts next holds the store, revokes, and refuses.
+	second, err := o.BootBeside(t)
+	if err != nil {
+		t.Fatalf("the process started after the first lost the store: %v", err)
+	}
+	t.Cleanup(func() { second.Issuer.ReleaseAdmissions(); second.State.Close() })
+	if err := checks(second, held); err != nil {
+		t.Fatalf("the next process refuses what the first issued and nobody revoked: %v", err)
+	}
+	revoke(t, second, authority.RoleRequest{InstallationID: state.InstallationID("acme", "records"), Role: state.UserRole, PersonID: "maya"})
+	if err := checks(second, held); err == nil {
+		t.Fatal("the next process admits a capability it revoked")
+	}
+	// The first never serves again, whatever it holds in memory.
+	if err := checks(first, held); !errors.Is(err, memstore.ErrStopped) {
+		t.Fatalf("the stopped process serves from its memory: %v", err)
+	}
+}
+
+// A revocation is never what gets stuck. A commit the store applied and then
+// failed to acknowledge is read back: the revocation stands and the next one
+// is taken. A commit whose outcome cannot be read back stops the process,
+// which is told to end; the process that starts next finds the revocation
+// the store did apply, and revokes again.
+func TestARevocationWhoseCommitWasNotAcknowledgedIsNeverStuck(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	var stopped []error
+	o.OnStop = func(err error) { stopped = append(stopped, err) }
+	k := o.Boot(t)
+	records := state.InstallationID("acme", "records")
+	maya, err := k.PersonIssue(t, "maya", "records")
+	if err != nil {
+		t.Fatal(err)
+	}
+	remi, err := k.PersonIssue(t, "remi", "records")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := errors.New("the connection closed before the commit was acknowledged")
+
+	// Applied, unacknowledged, readable: the revocation stands, and so does
+	// the next one.
+	journalOf(o).FailAfterApply = lost
+	revoke(t, k, authority.RoleRequest{InstallationID: records, Role: state.UserRole, PersonID: "maya"})
+	if err := checks(k, maya); err == nil {
+		t.Fatal("a revocation the store applied was not made in the process")
+	}
+	if len(stopped) != 0 {
+		t.Fatalf("a commit read back as applied stopped the process: %v", stopped)
+	}
+	carol := authority.RoleRequest{InstallationID: records, Role: state.AdminRole, PersonID: "carol"}
+	if err := k.State.GrantRole(domain.RoleGrant{InstallationID: records, Role: state.AdminRole, PersonID: "carol"}); err != nil {
+		t.Fatalf("a write after an unacknowledged commit is refused: the process is stuck: %v", err)
+	}
+	revoke(t, k, carol)
+
+	// Applied, unacknowledged, and the store cannot be read back: nothing is
+	// known, so the process stops, and is told to end.
+	journalOf(o).FailAfterApply, journalOf(o).FailLoad = lost, lost
+	_, err = k.State.Service().RevokeRole(context.Background(), administrator(t, k), authority.RoleRequest{Organization: "acme", InstallationID: records, Role: state.AdminRole, PersonID: "remi"})
+	if !errors.Is(err, memstore.ErrStopped) {
+		t.Fatalf("a revocation whose outcome is unknown: %v", err)
+	}
+	if len(stopped) != 1 {
+		t.Fatalf("a process that cannot know what it committed was told to end %d times", len(stopped))
+	}
+	if err := checks(k, remi); !errors.Is(err, memstore.ErrStopped) {
+		t.Fatalf("a process that cannot know what it committed admits a capability: %v", err)
+	}
+
+	// The store answers again, and the process that starts next reads what
+	// was applied: the revocation was made, and it makes another.
+	journalOf(o).FailLoad = nil
+	journalOf(o).Lose(lost) // the stopped process's session ends with it
+	next := o.Boot(t)
+	if err := checks(next, remi); err == nil {
+		t.Fatal("the revocation the store applied is not made after the restart")
+	}
+	revoke(t, next, authority.RoleRequest{InstallationID: state.InstallationID("acme", "wiki"), Role: state.UserRole, TeamID: "engineering"})
+}
+
+func grouped(t *testing.T, o *testkit.Outliving) *testkit.Kit {
+	t.Helper()
+	o.Extra = []byte(durableGroups)
+	k := o.Boot(t)
+	if _, err := k.State.Service().GrantRoleAsHost(context.Background(), authority.RoleRequest{Organization: "acme", InstallationID: state.InstallationID("acme", "wiki"), Role: "user", TeamID: "readers"}); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// A group change is the membership and the end of what the person was
+// issued, together or not at all, and a restart keeps both. One the store
+// did not take changes neither, in the process or after it; one it took
+// stands after a restart, where the fixture (the provider's first answer)
+// would have put the person back; and the provider goes on from where it
+// was, so a later change is not refused as older than the one applied.
+func TestAGroupChangeIsOneTransactionAndSurvivesARestart(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	k := grouped(t, o)
+	ctx := context.Background()
+	held, err := k.PersonIssue(t, "gus", "wiki")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The store refuses the commit: nothing moved, the provider included.
+	down := errors.New("the store is unreachable")
+	journalOf(o).Fail = down
+	if err := k.State.SetGroupMember(ctx, "acme", "idp-readers", "gus", false); !errors.Is(err, down) {
+		t.Fatalf("a group change the store refused: %v", err)
+	}
+	journalOf(o).Fail = nil
+	if !slices.Contains(teamsOf(k, "gus"), "readers") || !slices.Contains(k.State.GroupMembers("acme", "idp-readers"), "gus") {
+		t.Fatalf("a refused group change moved the membership: teams %v, group %v", teamsOf(k, "gus"), k.State.GroupMembers("acme", "idp-readers"))
+	}
+	if err := checks(k, held); err != nil {
+		t.Fatalf("a refused group change ended a capability: %v", err)
+	}
+
+	if err := k.State.SetGroupMember(ctx, "acme", "idp-readers", "gus", false); err != nil {
+		t.Fatal(err)
+	}
+	out := func(when string, k *testkit.Kit) {
+		t.Helper()
+		if slices.Contains(teamsOf(k, "gus"), "readers") {
+			t.Fatalf("%s gus is in the team the provider removed him from: %v", when, teamsOf(k, "gus"))
+		}
+		if slices.Contains(k.State.GroupMembers("acme", "idp-readers"), "gus") {
+			t.Fatalf("%s the provider holds gus in the group again", when)
+		}
+		if err := checks(k, held); err == nil {
+			t.Fatalf("%s a capability issued through the team is admitted", when)
+		}
+		if holds(t, k, "gus", "wiki") {
+			t.Fatalf("%s gus is issued through the team", when)
+		}
+		if !holds(t, k, "gia", "wiki") {
+			t.Fatalf("%s another member of the group lost the team", when)
+		}
+	}
+	out("before the restart", k)
+	k = o.Boot(t)
+	out("after the restart", k)
+
+	// The provider puts him back: a newer answer than the one applied before
+	// the restart, never an older one.
+	if err := k.State.SetGroupMember(ctx, "acme", "idp-readers", "gus", true); err != nil {
+		t.Fatalf("the provider's change after the restart: %v", err)
+	}
+	if !holds(t, k, "gus", "wiki") {
+		t.Fatal("put back by the provider after the restart, gus is issued nothing")
+	}
+	if err := checks(k, held); err == nil {
+		t.Fatal("a capability issued before the removal was revived")
+	}
+}
+
+// Changes of the provider arriving at once apply one at a time: whatever
+// order they land in, the team holds the person exactly when the provider
+// does, in the process and in what it journaled for the next.
+func TestGroupChangesArrivingAtOnceLeaveTheTeamAsTheProviderStands(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	k := grouped(t, o)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for n := range 24 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := k.State.SetGroupMember(ctx, "acme", "idp-readers", "gus", n%2 == 0); err != nil {
+				t.Errorf("a group change: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	agree := func(when string, k *testkit.Kit) {
+		t.Helper()
+		inGroup, inTeam := slices.Contains(k.State.GroupMembers("acme", "idp-readers"), "gus"), slices.Contains(teamsOf(k, "gus"), "readers")
+		if inGroup != inTeam || holds(t, k, "gus", "wiki") != inGroup {
+			t.Fatalf("%s the provider holds gus: %t; the team holds him: %t; he is issued through it: %t", when, inGroup, inTeam, holds(t, k, "gus", "wiki"))
+		}
+	}
+	agree("after the changes", k)
+	k = o.Boot(t)
+	agree("after the restart", k)
+	for _, member := range []bool{false, true} {
+		if err := k.State.SetGroupMember(ctx, "acme", "idp-readers", "gus", member); err != nil {
+			t.Fatalf("a later change (member %t) is refused: %v", member, err)
+		}
+		agree("after a later change", k)
+	}
+}

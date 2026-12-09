@@ -138,7 +138,7 @@ func TestAnAuthorityRequiringABoundKeyRefusesAnUnboundCredential(t *testing.T) {
 func TestKeptRegistrationsHoldThePinAcrossAnAuthorityRestart(t *testing.T) {
 	k := testkit.Bare(t)
 	ledger := &memstore.MemoryJournal{}
-	if err := k.Issuer.KeepAdmissions(t.Context(), ledger); err != nil {
+	if err := k.Issuer.KeepAdmissions(t.Context(), ledger, nil); err != nil {
 		t.Fatal(err)
 	}
 	hop, thief := hopSigner(t, "the-hop"), hopSigner(t, "thief")
@@ -152,8 +152,10 @@ func TestKeptRegistrationsHoldThePinAcrossAnAuthorityRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The process ends, giving the ledger up, and another starts on it.
+	k.Issuer.ReleaseAdmissions()
 	k.Issuer = restarted(t, k)
-	if err := k.Issuer.KeepAdmissions(t.Context(), ledger); err != nil {
+	if err := k.Issuer.KeepAdmissions(t.Context(), ledger, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := published(k); len(got) != 1 || got[0] != hopID {

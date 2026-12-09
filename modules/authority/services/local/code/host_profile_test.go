@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-client/go/stamp"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity/native"
 	"github.com/codefly-dev/core/configurations"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
@@ -72,7 +75,7 @@ func TestTheShippedHostProfileIsTheLocalProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"\nDURABILITY=memory\n", "\nREQUIRE_BOUND_ADMISSION_KEY=false\n"} {
+	for _, want := range []string{"\nDURABILITY=memory\n", "\nREQUIRE_BOUND_ADMISSION_KEY=false\n", "\nSIGNING_KEY_ROTATION=never\n"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("the shipped host-profile.env does not state %q", strings.TrimSpace(want))
 		}
@@ -140,6 +143,11 @@ func storeDatabase(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv("AUTHORITY_STORE_TEST_DATABASE_URL")
 	if dsn == "" {
+		// In CI the Postgres is always started for this module: without it
+		// the durable profile would pass by not running.
+		if os.Getenv("CI") != "" {
+			t.Fatal("AUTHORITY_STORE_TEST_DATABASE_URL is unset in CI: the durable local authority's tests must run there, not be skipped")
+		}
 		t.Skip("AUTHORITY_STORE_TEST_DATABASE_URL unset: no Postgres to boot the durable local authority on")
 	}
 	ctx := context.Background()
@@ -228,8 +236,21 @@ func TestTheDurableLocalAuthorityKeepsItsInstallationsAcrossARestart(t *testing.
 	if err := first.GrantRole(domain.RoleGrant{InstallationID: installed.ID, Role: state.UserRole, PersonID: "carol"}); err != nil {
 		t.Fatal(err)
 	}
+	// A person the fixture seeds, who then left the organisation.
+	if err := first.LeaveOrganization(ctx, "bob"); err != nil {
+		t.Fatal(err)
+	}
 	want, _ := read(first, installed.ID)
-	stop() // the process ends: its pool closes, its memory is gone
+
+	// A second process over the same store, while the first serves, does
+	// not boot.
+	if _, err := configureLocalAuthority(ctx, nil); !errors.Is(err, memstore.ErrJournalHeld) {
+		t.Fatalf("a second local authority booted over the store the first serves from: %v", err)
+	}
+	if wiring.State() != first {
+		t.Fatal("the refused second boot replaced the serving state")
+	}
+	stop() // the process ends: it gives the store up, its pool closes, its memory is gone
 
 	second, stop := boot()
 	defer stop()
@@ -254,5 +275,132 @@ func TestTheDurableLocalAuthorityKeepsItsInstallationsAcrossARestart(t *testing.
 	}
 	if _, composed := second.Module("proposals"); !composed {
 		t.Fatal("the module composed before the restart is not composed after it")
+	}
+	// The fixture and the composition were loaded again by the second boot,
+	// and brought nothing back.
+	if _, err := second.SignIn("dev-bob"); err == nil {
+		t.Fatal("a person who left the organisation before the restart signs in after it")
+	}
+	if _, err := second.SignIn("dev-alice"); err != nil {
+		t.Fatalf("a person of the fixture does not sign in after the restart: %v", err)
+	}
+}
+
+// A durable local authority that loses its hold on the store ends its
+// process: it refuses everything from that moment, and does not stay up
+// that way.
+func TestTheDurableLocalAuthorityEndsItsProcessWhenItLosesItsStore(t *testing.T) {
+	connection := storeDatabase(t)
+	ctx := context.Background()
+	key, _ := bootEnvironment(t)
+	t.Setenv(key("durability"), "store")
+	t.Setenv(resources.ServiceSecretConfigurationKeyFromUnique(resources.ServiceUnique("authority", "store"), "postgres", "read-write-connection"), connection)
+	ended := make(chan int, 4)
+	exit := endProcess
+	endProcess = func(code int) { ended <- code }
+	t.Cleanup(func() { endProcess = exit })
+
+	clean, err := configureLocalAuthority(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clean()
+	st := wiring.State()
+	if _, err := st.SignIn("dev-alice"); err != nil {
+		t.Fatal(err)
+	}
+	// The server ends the sessions that hold the store and the ledger.
+	admin, err := pgx.Connect(ctx, connection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	if _, err := admin.Exec(ctx, `SET ROLE NONE`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid()`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-ended:
+		if code == 0 {
+			t.Fatal("the process ended as if nothing was wrong")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a local authority that lost its store stayed up")
+	}
+	if _, err := st.SignIn("dev-alice"); !errors.Is(err, memstore.ErrStopped) {
+		t.Fatalf("a local authority that lost its store signs a person in: %v", err)
+	}
+}
+
+// workContextKeys is the ids of the Work Context keys the service publishes.
+func workContextKeys() []string {
+	var ids []string
+	for _, key := range wiring.Issuer().Keys().GetKeys() {
+		ids = append(ids, key.GetKeyId())
+	}
+	return ids
+}
+
+// The service rotates its own signing key when the host profile states a
+// period, by the core's procedure and nothing of its own: the next key is
+// published beside the one that signs, then signs while the one it replaced
+// is still published, and the replaced one is withdrawn last. A period
+// shorter than one overlap is refused at startup.
+func TestTheServiceRotatesItsSigningKeyWithAnOverlapWhenTheHostProfileStatesAPeriod(t *testing.T) {
+	ctx := context.Background()
+	key, _ := bootEnvironment(t)
+	t.Setenv(key("signing_key_rotation"), "20m")
+	if _, err := configureLocalAuthority(ctx, nil); err == nil || !strings.Contains(err.Error(), "SIGNING_KEY_ROTATION") {
+		t.Fatalf("a period shorter than one overlap booted: %v", err)
+	}
+	t.Setenv(key("signing_key_rotation"), "sometimes")
+	if _, err := configureLocalAuthority(ctx, nil); err == nil || !strings.Contains(err.Error(), "SIGNING_KEY_ROTATION") {
+		t.Fatalf("a period that is no duration booted: %v", err)
+	}
+
+	prepublication, retention, check := rotationPrepublication, rotationRetention, rotationCheck
+	rotationPrepublication, rotationRetention, rotationCheck = 300*time.Millisecond, 300*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { rotationPrepublication, rotationRetention, rotationCheck = prepublication, retention, check })
+	t.Setenv(key("signing_key_rotation"), "1s")
+	clean, err := configureLocalAuthority(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clean != nil {
+		defer clean()
+	}
+	first := workContextKeys()
+	if len(first) != 1 {
+		t.Fatalf("at boot the service publishes %v", first)
+	}
+	// Every set of keys published, in the order it was first seen, until the
+	// first key is published no more.
+	var seen [][]string
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		now := workContextKeys()
+		if len(seen) == 0 || !slices.Equal(seen[len(seen)-1], now) {
+			seen = append(seen, now)
+		}
+		if !slices.Contains(now, first[0]) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	last := seen[len(seen)-1]
+	if slices.Contains(last, first[0]) {
+		t.Fatalf("the first key was never withdrawn: published %v", seen)
+	}
+	overlapped := false
+	for _, set := range seen {
+		overlapped = overlapped || (len(set) == 2 && slices.Contains(set, first[0]))
+		if len(set) == 0 {
+			t.Fatalf("the service published no key at some moment of the rotation: %v", seen)
+		}
+	}
+	if !overlapped {
+		t.Fatalf("the rotation did not overlap: published %v", seen)
 	}
 }

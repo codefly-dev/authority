@@ -31,9 +31,14 @@ type Outliving struct {
 	Launcher   *native.Issuer
 	Clock      func() time.Time
 	// Extra, when set, is a second fixture loaded after the kit's own at
-	// every boot: the identity a test adds is the host's, seeded again by
-	// each process, as the kit's own is.
+	// every boot, as the kit's own is: it seeds the store the first process
+	// finds empty and nothing after that.
 	Extra []byte
+	// OnStop, when set, is told when the serving process's store or ledger
+	// stops for good, as a process is told to end.
+	OnStop func(error)
+	// serving is the process booted last and not stopped yet.
+	serving *Kit
 }
 
 // NewOutliving is durable state in the process: memory journals and a memory
@@ -66,32 +71,70 @@ func NewSigningKey(t *testing.T, id string) authority.SigningKey {
 // Boot starts a local authority on what outlives it, as a process start
 // does: it opens the store on the journal, loads the fixture and the
 // composition over whatever stands there, and reads the kept registrations.
-// Called twice on one Outliving it is a restart; nothing else is carried.
+// Called twice on one Outliving it is a restart: the process serving ends
+// first (Stop), and nothing else is carried.
 func (o *Outliving) Boot(t *testing.T) *Kit {
 	t.Helper()
-	ctx := context.Background()
-	store, err := memstore.Open(ctx, o.Journal)
+	o.Stop()
+	k, err := o.BootBeside(t)
 	if err != nil {
 		t.Fatal(err)
+	}
+	o.serving = k
+	t.Cleanup(func() { stop(k) })
+	return k
+}
+
+// Stop ends the process serving, as a process ending in order does: it gives
+// up the journal and the ledger for the one that starts next.
+func (o *Outliving) Stop() {
+	if o.serving != nil {
+		stop(o.serving)
+		o.serving = nil
+	}
+}
+
+func stop(k *Kit) {
+	k.Issuer.ReleaseAdmissions()
+	k.State.Close()
+}
+
+// BootBeside starts a process on what outlives it without ending the one
+// serving: a second writer, or a process started after the first died
+// without giving anything up. It answers why it did not start.
+func (o *Outliving) BootBeside(t *testing.T) (*Kit, error) {
+	t.Helper()
+	ctx := context.Background()
+	store, err := memstore.OpenWith(ctx, o.Journal, o.OnStop)
+	if err != nil {
+		return nil, err
 	}
 	cfg := issuer.KeyringConfig(Audience, o.Ring, o.Clock)
 	cfg.Replay = o.Replay
 	st, err := state.NewOn(store, o.Launcher.Anchor(), Audience, cfg)
 	if err != nil {
-		t.Fatal(err)
+		store.Close()
+		return nil, err
 	}
 	is := issuer.NewWithKeyring(st, Audience, o.Ring)
-	if err := is.KeepAdmissions(ctx, o.Admissions); err != nil {
-		t.Fatal(err)
+	if err := is.KeepAdmissions(ctx, o.Admissions, o.OnStop); err != nil {
+		store.Close()
+		return nil, err
 	}
 	k := &Kit{State: st, Launcher: o.Launcher, Now: o.Clock(), Issuer: is}
 	compose(t, k, whole)
 	if o.Extra != nil {
 		if err := st.LoadFixture(ctx, o.Extra); err != nil {
-			t.Fatal(err)
+			stop(k)
+			return nil, err
 		}
 	}
-	return k
+	// The process booted: the one that starts next seeds nothing.
+	if err := st.Seeded(ctx); err != nil {
+		stop(k)
+		return nil, err
+	}
+	return k, nil
 }
 
 // SingleUse mints a single-use capability for person at audience, sealed to

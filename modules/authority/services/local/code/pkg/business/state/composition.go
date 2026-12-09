@@ -74,6 +74,9 @@ func (s *State) checkComposedSetup(doc fixturecomposition.Document) ([]string, e
 		switch {
 		case !known:
 			return nil, fmt.Errorf("installation of %s: %q is not an organisation the fixture defines", i.Target, i.Organization)
+		case s.seeded && known:
+			// Over a seeded store the row was checked when it seeded it; its
+			// owner may have left since, and the row is then nobody's.
 		case !ok || owner.Organization != i.Organization:
 			return nil, fmt.Errorf("installation of %s: %q is not a person of %s in the fixture", i.Target, i.Owner, i.Organization)
 		}

@@ -2,11 +2,15 @@ package state
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 )
 
 // FixtureGroup is one identity-provider group as the fixture stands in for
@@ -56,8 +60,8 @@ func (s *State) loadGroupsLocked(declared []FixtureGroup) error {
 // groupSync is this host's wiring of the core's group port: the fixture as
 // the provider's verified groups and as the group → team map, and the
 // fixture's people as the directory the result is written to.
-func (s *State) groupSync() authority.GroupSync {
-	return authority.GroupSync{Source: fixtureGroups{s}, Directory: fixtureDirectory{s}, Teams: func(organization string) authority.GroupTeams {
+func (s *State) groupSync(provider *keptGroups) authority.GroupSync {
+	return authority.GroupSync{Source: fixtureGroups{s}, Directory: fixtureDirectory{s: s, provider: provider}, Teams: func(organization string) authority.GroupTeams {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
 		feeds := authority.GroupTeams{}
@@ -70,33 +74,92 @@ func (s *State) groupSync() authority.GroupSync {
 
 type fixtureGroups struct{ s *State }
 
-// VerifiedGroups is the groups the fixture's provider holds person in.
-func (f fixtureGroups) VerifiedGroups(_ context.Context, organization, person string) ([]string, error) {
+// VerifiedGroups is the groups the fixture's provider holds person in, at
+// the version of its last change to them (the first, for a person it never
+// changed).
+func (f fixtureGroups) VerifiedGroups(_ context.Context, organization, person string) (authority.VerifiedGroups, error) {
 	f.s.mu.RLock()
 	defer f.s.mu.RUnlock()
-	var out []string
+	out := authority.VerifiedGroups{Version: max(1, f.s.groupVersions[person])}
 	for id, g := range f.s.groups[organization] {
 		if slices.Contains(g.Members, person) {
-			out = append(out, id)
+			out.Groups = append(out.Groups, id)
 		}
 	}
-	slices.Sort(out)
+	slices.Sort(out.Groups)
 	return out, nil
 }
 
-type fixtureDirectory struct{ s *State }
+// fixtureDirectory is this host's directory as the core writes it: the
+// member in the authority's own store, inside the transaction that ends what
+// they were issued. It takes no lock of the host's inside that transaction;
+// the host's copy of the person (people) follows once it committed
+// (SetGroupMember).
+type fixtureDirectory struct {
+	s *State
+	// provider is the fixture's provider as the change being applied leaves
+	// it, journaled in the transaction that applies it.
+	provider *keptGroups
+}
 
-// SetTeams records a person's teams in the fixture's directory.
-func (f fixtureDirectory) SetTeams(_ context.Context, organization, person string, teams []string) error {
-	f.s.mu.Lock()
-	defer f.s.mu.Unlock()
-	p, ok := f.s.people[person]
-	if !ok || p.Organization != organization {
+// Version is the version of the provider's answer last applied to person.
+func (f fixtureDirectory) Version(_ context.Context, _ authority.Tx, _, person string) (uint64, error) {
+	f.s.appliedMu.Lock()
+	defer f.s.appliedMu.Unlock()
+	return f.s.applied[person], nil
+}
+
+// SetTeams records a person's teams and the version applied, in tx: both are
+// put back if the transaction does not commit.
+func (f fixtureDirectory) SetTeams(_ context.Context, tx authority.Tx, organization, person string, teams []string, version uint64) error {
+	w, ok := tx.(memstore.MemberWriter)
+	if !ok {
+		return errors.New("state: the directory is the authority's store, and this transaction cannot write a member")
+	}
+	member, err := tx.Member(organization, person)
+	if err != nil {
 		return fmt.Errorf("%w: person %q of %s", ErrUnknown, person, organization)
 	}
-	p.Teams = slices.Clone(teams)
-	f.s.people[person] = p
-	f.s.store.PutPerson(domain.Person{ID: p.ID, Organization: p.Organization, Roles: slices.Clone(p.Roles), Teams: slices.Clone(p.Teams)})
+	f.s.appliedMu.Lock()
+	before := f.s.applied[person]
+	f.s.applied[person] = version
+	f.s.appliedMu.Unlock()
+	w.OnRollback(func() {
+		f.s.appliedMu.Lock()
+		defer f.s.appliedMu.Unlock()
+		f.s.applied[person] = before
+	})
+	member.Teams = slices.Clone(teams)
+	w.PutMember(member)
+	// The provider as it stands and the version applied are this host's
+	// record, journaled with the membership: the process that starts next
+	// reads the provider this one left, not the fixture's first answer, and
+	// refuses an answer older than the one applied here.
+	if f.provider != nil {
+		records, ok := tx.(memstore.RecordWriter)
+		if !ok {
+			return errors.New("state: the authority transaction keeps no record of this host's, so the provider's groups would not outlive the process")
+		}
+		kept := *f.provider
+		f.s.appliedMu.Lock()
+		kept.Applied = maps.Clone(f.s.applied)
+		f.s.appliedMu.Unlock()
+		data, err := json.Marshal(kept)
+		if err != nil {
+			return err
+		}
+		records.PutRecord(groupsRecord, data)
+	}
+	return nil
+}
+
+// GroupMembers is the people the fixture's provider holds in group now.
+func (s *State) GroupMembers(organization, group string) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if g, ok := s.groups[organization][group]; ok {
+		return slices.Sorted(slices.Values(g.Members))
+	}
 	return nil
 }
 
@@ -151,6 +214,11 @@ func (s *State) seatGroupsLocked() {
 // capability they were issued ends at the next check, and they hold nothing
 // of the team until the provider puts them back.
 func (s *State) SetGroupMember(ctx context.Context, organization, group, person string, member bool) error {
+	// One change of the provider at a time, from the change to the
+	// transaction that applies it: two changes never apply out of order,
+	// and the provider journaled is the one the membership was decided on.
+	s.groupMu.Lock()
+	defer s.groupMu.Unlock()
 	s.mu.Lock()
 	g, ok := s.groups[organization][group]
 	p, known := s.people[person]
@@ -162,11 +230,36 @@ func (s *State) SetGroupMember(ctx context.Context, organization, group, person 
 		s.mu.Unlock()
 		return fmt.Errorf("%w: person %q of %s", ErrUnknown, person, organization)
 	}
+	membersBefore := g.Members
 	g.Members = slices.DeleteFunc(slices.Clone(g.Members), func(id string) bool { return id == person })
 	if member {
 		g.Members = append(g.Members, person)
 	}
+	// Each change the provider makes to a person's groups is a new version
+	// of them, counted from the first.
+	versionBefore, versioned := s.groupVersions[person]
+	s.groupVersions[person] = max(1, versionBefore) + 1
+	provider := s.groupsKeptLocked()
 	s.mu.Unlock()
-	_, err := s.svc.ApplyVerifiedGroups(ctx, s.groupSync(), organization, person)
-	return classify(err)
+	change, err := s.svc.ApplyVerifiedGroups(ctx, s.groupSync(&provider), organization, person)
+	if err != nil {
+		// Nothing was applied or journaled: the provider did not change.
+		s.mu.Lock()
+		g.Members = membersBefore
+		if versioned {
+			s.groupVersions[person] = versionBefore
+		} else {
+			delete(s.groupVersions, person)
+		}
+		s.mu.Unlock()
+		return classify(err)
+	}
+	// The store holds the membership now; this host's own copy follows.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.people[person]; ok {
+		p.Teams = slices.Clone(change.Teams)
+		s.people[person] = p
+	}
+	return nil
 }

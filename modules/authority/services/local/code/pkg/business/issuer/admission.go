@@ -214,23 +214,44 @@ func (i *Issuer) restore(r registered) {
 // retention lapses. So the pin a hop took holds across the restart, and a
 // proof used before it is not accepted after it. A registration the ledger
 // does not take is refused.
-func (i *Issuer) KeepAdmissions(ctx context.Context, ledger memstore.Journal) error {
-	data, sequence, err := ledger.Load(ctx)
+//
+// The ledger is held as the store's journal is (memstore.Hold): one process
+// writes it, a second is refused when it opens, and a registration whose
+// commit could not be confirmed is read back before another is taken. A
+// ledger that can no longer be trusted stops: onStop is told once, and a
+// process that serves from it ends there. ReleaseAdmissions gives it up.
+func (i *Issuer) KeepAdmissions(ctx context.Context, ledger memstore.Journal, onStop func(error)) error {
+	writer, data, err := memstore.Hold(ctx, ledger, onStop)
 	if err != nil {
-		return fmt.Errorf("reading the kept admission registrations: %w", err)
+		return fmt.Errorf("the kept admission registrations: %w", err)
 	}
 	var kept registered
 	if data != nil {
 		if err := json.Unmarshal(data, &kept); err != nil {
+			writer.Release()
 			return fmt.Errorf("the kept admission registrations do not read: %w", err)
 		}
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if i.ledger != nil {
+		i.ledger.Release()
+	}
 	i.restore(kept)
 	i.lapse(i.now())
-	i.ledger, i.committed = ledger, sequence
+	i.ledger = writer
 	return nil
+}
+
+// ReleaseAdmissions gives up the ledger of the registrations, as the process
+// ending does. It is safe to call with none kept.
+func (i *Issuer) ReleaseAdmissions() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.ledger != nil {
+		i.ledger.Release()
+		i.ledger = nil
+	}
 }
 
 // keep writes the registrations to the ledger, when there is one. Called
@@ -243,10 +264,9 @@ func (i *Issuer) keep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := i.ledger.Commit(ctx, i.committed+1, data); err != nil {
+	if err := i.ledger.Commit(ctx, data); err != nil {
 		return fmt.Errorf("the registration was not kept, so it was not made: %w", err)
 	}
-	i.committed++
 	return nil
 }
 

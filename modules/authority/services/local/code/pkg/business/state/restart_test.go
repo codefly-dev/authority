@@ -2,9 +2,12 @@ package state_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
@@ -210,5 +213,57 @@ func TestAGrantTheJournalDoesNotTakeIsNotMade(t *testing.T) {
 	})
 	if slices.Contains(grants, grant) {
 		t.Fatal("the unjournaled grant stands in memory")
+	}
+}
+
+// An ended session is kept in the store for as long as something issued
+// under it could be alive (the longest capability lifetime and a verifier's
+// allowance), and no longer: the record is bounded by the sessions ended in
+// that window, not by every sign-out the host ever saw.
+func TestAnEndedSessionIsKeptOnlyUntilNothingIssuedUnderItCanBeAlive(t *testing.T) {
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	o := testkit.NewOutliving(t)
+	o.Clock = func() time.Time { return now }
+	o.Ring.Clock = o.Clock
+	k := o.Boot(t)
+	kept := func(k *testkit.Kit) []string {
+		t.Helper()
+		var ended map[string]time.Time
+		if data := k.State.Store().Record("host/ended-sessions"); data != nil {
+			if err := json.Unmarshal(data, &ended); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return slices.Sorted(maps.Keys(ended))
+	}
+	end := func() string {
+		t.Helper()
+		sess, err := k.State.SignIn("fixture-maya")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := k.State.EndSession(sess.ID); err != nil {
+			t.Fatal(err)
+		}
+		return sess.ID
+	}
+	first := end()
+	if got := kept(k); len(got) != 1 || slices.Contains(got, first) {
+		t.Fatalf("the store keeps %v for the session ended: one entry, and never the session's id, which is its bearer", got)
+	}
+	one := kept(k)[0]
+	now = now.Add(authority.DefaultMaxTTL + time.Minute)
+	end()
+	if got := kept(k); len(got) != 2 || !slices.Contains(got, one) {
+		t.Fatalf("a session ended %s ago is forgotten while what it was issued may be alive under a verifier's allowance: kept %v", authority.DefaultMaxTTL+time.Minute, got)
+	}
+	now = now.Add(5 * time.Minute)
+	end()
+	window := kept(k)
+	if len(window) != 2 || slices.Contains(window, one) {
+		t.Fatalf("kept %v, want the two sessions ended within the window and not the one before it (%s)", window, one)
+	}
+	if got := kept(o.Boot(t)); !slices.Equal(got, window) {
+		t.Fatalf("after a restart the store keeps %v, and kept %v before it", got, window)
 	}
 }
