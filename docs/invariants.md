@@ -10,7 +10,7 @@ is wrong. It checks that a citation exists, not that the test asserts the
 whole sentence: a row is `held` only when every clause of it is asserted by
 something it cites, and a clause nothing asserts makes the row `partly`.
 
-**78 invariants: 55 held, 21 partly, 2 open.**
+**79 invariants: 56 held, 21 partly, 2 open.**
 
 ## How to read a row
 
@@ -120,6 +120,7 @@ Paths are from the repository root. `conformance/` stands for
 | INV-87 | A synthetic identity removed before a restart is not configured again after it and holds no role, one configured while the host ran is still minted for, and an agent's tool declaration stands or stays withdrawn as it was left; a removal a process died in the middle of is finished by the next. Held on the local authority with `DURABILITY=store`. Not held: no shared case restarts a host that holds synthetic identities | partly | `test: local/pkg/business/issuer/durable_test.go#TestSyntheticIdentitiesAndAgentToolsAreAsTheyWereLeftAcrossARestart` `pending: an unattended step in the production profile's restart cases` `test: local/pkg/business/issuer/durable_test.go#TestARemovalTheStoreDidNotKeepStillRemovesTheGrants` |
 | INV-88 | What a host admitted of a delivery survives a restart: a binding withdrawn before it is withdrawn after it and a later generation is refused, a service a later generation dropped is refused, an earlier generation than the one applied is refused, and a withdrawal that arrives first after it is admitted. An admission is kept before it is applied, so a process that dies between the two leaves one to finish, never a module nobody admitted | held | `subtest: conformance/production.go#a restart keeps what was delivered and withdrawn: a withdrawal stays terminal, a service a generation dropped stays refused, and a withdrawal is admitted after it` `test: local/plugins/registry_test/delivery_restart_test.go#TestAWithdrawalTheProcessDiedInTheMiddleOfIsFinishedByTheNextStart` |
 | INV-89 | A hop key registered under a credential that bound none does not outlive the requirement of a bound one: turned on, it withdraws every such key, the ones kept across a restart included, and a key a credential bound replaces an unbound pin at once. Held on the local authority; the launcher does not bind the key yet (codefly-dev/cli#1463) | partly | `test: local/pkg/business/issuer/admission_binding_test.go#TestRequiringABoundKeyWithdrawsWhatAnUnboundCredentialRegistered` `pending: the launcher binds the hop's key in its credential (codefly-dev/cli#1463)` |
+| INV-98 | A restart changes neither what protects a module nor how old an answer may be: the enforcement profile each module was composed under, each method's declared freshness and the freshness an administrator approved are what they were, so an unapproved longer freshness is still not served, and a module held in-process that the host no longer lists is named when the host starts. Held in the shared core's journaled store; on the local authority a start is refused while such a module stands | held | `test: core/authority/restart_test.go#TestARestartKeepsEnforcementProfilesAndFreshnessAsDeclaredAndAsApproved` `test: core/memstore/durable_test.go#TestEveryFieldOfEveryRecordSurvivesTheJournal` `test: local/pkg/business/issuer/durable_test.go#TestARestartKeepsWhatProtectsAModuleAndRefusesAnInProcessProfileNobodyStates` |
 
 ## The hop
 

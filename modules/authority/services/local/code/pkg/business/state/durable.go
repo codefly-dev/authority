@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
@@ -344,6 +345,18 @@ func (s *State) Start(ctx context.Context, load func() error) error {
 	err := s.store.Seed(ctx, func() error {
 		if err := load(); err != nil {
 			return err
+		}
+		// The store outlives the composition that stated what protects each
+		// module. A module it holds under the in-process profile, which
+		// trusts the module's own process to run the check, that this run's
+		// composition no longer states so, is not served on the last run's
+		// word: the start is refused, by the module's name.
+		unpermitted, err := s.svc.UnpermittedInProcess(ctx)
+		if err != nil {
+			return err
+		}
+		if len(unpermitted) > 0 {
+			return fmt.Errorf("%w: the store holds %s under the in-process enforcement profile, and this run's composition does not state it: state the profile for each in the composition (enforcement), or deliver each behind the hop on a new store", ErrForbidden, strings.Join(unpermitted, ", "))
 		}
 		if !s.seeded {
 			digests, err := json.Marshal(s.fixtures)

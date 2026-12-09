@@ -14,6 +14,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 
 	"gateway/pkg/business/issuer"
 	"gateway/pkg/business/state"
@@ -804,5 +805,65 @@ func TestAFixtureThatDiffersFromTheSeedIsNamedAndNotApplied(t *testing.T) {
 	}
 	if members := k.State.GroupMembers("acme", "idp-late"); slices.Contains(teamsOf(k, "gia"), "latecomers") {
 		t.Fatalf("the edit was applied to the seeded store: gia is in latecomers (group %v)", members)
+	}
+}
+
+// protected is a module that serves one method under profile, an answer for
+// which may be reused for seconds.
+func protected(name, profile string, seconds uint32) state.Manifest {
+	read := []*basev1.WorkScopeV1{{ResourceKind: name + ".note", Actions: []string{"read"}}}
+	return state.Manifest{Name: name, Principal: name, Kind: "module", Generation: 1, Bindings: map[string]state.Binding{},
+		ResourceKinds: read, Enforcement: profile,
+		Methods: map[string]state.MethodPolicy{"/" + name + ".v1.Notes/Read": {Requires: read, FreshnessSeconds: seconds}}}
+}
+
+// What protects a module, and how old an answer for its methods may be, are
+// the store's across a restart: a module composed behind the hop is behind
+// the hop after it and one composed in-process is in-process, each with the
+// freshness it declared. The profile a module is held under is no longer
+// only this run's word, so a start whose composition does not state the
+// in-process profile for a module the store holds under it is refused, by
+// the module's name, where it would have served it on the last run's word.
+func TestARestartKeepsWhatProtectsAModuleAndRefusesAnInProcessProfileNobodyStates(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	o.Enforcement = map[string]string{"checked": domain.EnforcementInProcess}
+	k := o.Boot(t)
+	for _, m := range []state.Manifest{protected("checked", domain.EnforcementInProcess, 30), protected("behind", domain.EnforcementHop, 10)} {
+		if _, err := k.State.ApplyManifest(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := func(k *testkit.Kit) string {
+		t.Helper()
+		var out []string
+		for _, name := range []string{"behind", "checked"} {
+			m, ok := k.State.Module(name)
+			if !ok {
+				t.Fatalf("%s is not composed", name)
+			}
+			out = append(out, fmt.Sprintf("%s %s %d", name, m.Enforcement, m.Methods["/"+name+".v1.Notes/Read"].FreshnessSeconds))
+		}
+		return strings.Join(out, "; ")
+	}
+	const want = "behind hop 10; checked in-process 30"
+	if got := held(k); got != want {
+		t.Fatalf("as composed: %s", got)
+	}
+	if got := held(o.Boot(t)); got != want {
+		t.Fatalf("after the restart: %s, want %s", got, want)
+	}
+
+	// The next run's composition no longer states the in-process profile.
+	o.Stop()
+	o.Enforcement = nil
+	if _, err := o.BootBeside(t); err == nil || !strings.Contains(err.Error(), "checked") || !errors.Is(err, state.ErrForbidden) {
+		t.Fatalf("a start whose composition states no in-process profile for a module the store holds under it: %v", err)
+	}
+	// Stated again, the host starts, on the store as it was.
+	journalOf(o).Lose(errors.New("the refused start ended"))
+	o.Admissions.(*memstore.MemoryJournal).Lose(errors.New("the refused start ended"))
+	o.Enforcement = map[string]string{"checked": domain.EnforcementInProcess}
+	if got := held(o.Boot(t)); got != want {
+		t.Fatalf("after the refused start: %s, want %s", got, want)
 	}
 }

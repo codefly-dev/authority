@@ -14,7 +14,7 @@ require (
 	github.com/codefly-dev/authority/libraries/fixture-composition/go v0.1.0
 	github.com/codefly-dev/authority/libraries/hop/go v0.5.0
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261209223401-7d5e322fb126
-	github.com/codefly-dev/authority/libraries/solutionhost/go v0.0.0-20261209223401-7d5e322fb126
+	github.com/codefly-dev/authority/libraries/solutionhost/go v0.1.0
 	github.com/codefly-dev/core v0.19.42
 	github.com/codefly-dev/sdk-go v0.4.5-0.20261129203255-a159653e8d16
 	github.com/codefly-dev/service-postgres/libs/go v0.0.165

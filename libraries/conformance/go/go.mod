@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.0
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884
-	github.com/codefly-dev/authority/libraries/solutionhost/go v0.0.0-20261209223401-7d5e322fb126
+	github.com/codefly-dev/authority/libraries/solutionhost/go v0.1.0
 	github.com/codefly-dev/core v0.19.42
 	github.com/google/uuid v1.6.0
 	google.golang.org/grpc v1.85.0

@@ -34,6 +34,10 @@ type Outliving struct {
 	// every boot, as the kit's own is: it seeds the store the first process
 	// finds empty and nothing after that.
 	Extra []byte
+	// Enforcement, when set, is the enforcement profile this run's
+	// composition states for each module named, stated at every boot before
+	// anything is loaded: configuration, which a restart reads again.
+	Enforcement map[string]string
 	// OnStop, when set, is told when the serving process's store or ledger
 	// stops for good, as a process is told to end.
 	OnStop func(error)
@@ -125,6 +129,9 @@ func (o *Outliving) BootBeside(t *testing.T) (*Kit, error) {
 	// The whole start is one commit of the journal: the process that starts
 	// next finds the store seeded entire, or as this one found it.
 	if err := st.Start(ctx, func() error {
+		for module, profile := range o.Enforcement {
+			st.StateEnforcement(module, profile)
+		}
 		if err := composed(k, whole); err != nil {
 			return err
 		}

@@ -20,7 +20,7 @@ signing key and its open sessions are a run's own.
 
 | Across a restart of the local authority with `DURABILITY=store` | |
 |---|---|
-| **Survives** | modules and their generations; installations, what each owns and the dependencies approved with them; role grants and every revocation of one; revisions and epochs; delegations and their revocations; suspensions, standing and lifted; role views; access grants; organisations, people and their teams as they were last changed; what was delivered and withdrawn, by binding, with the workloads each generation lists; the sessions *ended*, for the longest capability lifetime plus five minutes; synthetic identities, agent tool declarations and the bounds mode; the fixture provider's groups, the answer applied to each person and each organisation's baseline; spent single-use capabilities; the hop's registered admission keys and pins; approvals of artifacts |
+| **Survives** | modules and their generations, the enforcement profile each was composed under, and each method's declared freshness and the freshness an administrator approved; installations, what each owns and the dependencies approved with them; role grants and every revocation of one; revisions and epochs; delegations and their revocations; suspensions, standing and lifted; role views; access grants; organisations, people and their teams as they were last changed; what was delivered and withdrawn, by binding, with the workloads each generation lists; the sessions *ended*, for the longest capability lifetime plus five minutes; synthetic identities, agent tool declarations and the bounds mode; the fixture provider's groups, the answer applied to each person and each organisation's baseline; spent single-use capabilities; the hop's registered admission keys and pins; approvals of artifacts |
 | **Does not survive** | the Work Context signing key (every capability issued before the restart is refused after it, which fails closed); open sessions (people sign in again; a capability issued to a session nobody ended lives out its own minutes); the decisions, audit events and notifications the host recorded |
 | **Not provided at all** | replicas; sign-in by a real identity provider; a key service; a limit on the image's size or a commit that writes less than the whole image |
 
@@ -192,6 +192,15 @@ Approvals were already kept, in the authority's store.
 - **spent capabilities.** `postgres.Replay`, one statement per capability;
 - **the hop's registrations.** `issuer.KeepAdmissions`.
 
+- **what protects a module, and how old an answer may be.** The enforcement
+  profile a module was composed under and each method's declared freshness
+  are the module's record; the freshness an administrator approved is the
+  consent's. A restart turns no module in-process and lengthens no
+  freshness: one delivered since and approved by nobody is still not served.
+  Because the store now outlives the composition that stated the profiles,
+  a start whose composition does not state the in-process profile for a
+  module the store holds under it is refused, by the module's name
+  (`Service.UnpermittedInProcess`, asked in `State.Start`);
 - **what was delivered.** Every delivery admitted is kept by binding: the
   attested bytes of its manifest, who signed them, the authority's document
   delivered beside it. Admission decides from that, so across a restart a

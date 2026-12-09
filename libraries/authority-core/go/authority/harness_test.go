@@ -78,7 +78,13 @@ func solution(name string, ownerAware bool) domain.Module {
 // its solutions installed.
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := bareHarness(t)
+	return newHarnessOn(t, memstore.New())
+}
+
+// newHarnessOn is newHarness over a store the test opened.
+func newHarnessOn(t *testing.T, store *memstore.Store) *harness {
+	t.Helper()
+	h := bareHarnessOn(t, store)
 	for _, m := range []domain.Module{
 		{Name: "store", Principal: "store", Kind: domain.KindModule, Generation: 1, OwnerAware: true,
 			ResourceKinds: []*basev1.WorkScopeV1{sc(kind, "admin", "create", "read", "write")},

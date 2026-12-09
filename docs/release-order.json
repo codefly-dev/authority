@@ -19,8 +19,7 @@
       "module": "github.com/codefly-dev/authority/libraries/solutionhost/go",
       "directory": "libraries/solutionhost/go",
       "released": "v0.0.0-20261209223401-7d5e322fb126",
-      "next": "v0.0.0-20261209223401-7d5e322fb126",
-      "tree": "sha256:bd474489de12ea342f23e4a6fd3418129bd4b73865c1c8aa4360c4860668e3b2"
+      "next": "v0.1.0"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
