@@ -3,10 +3,12 @@ package access_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/access"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 )
 
@@ -176,5 +178,100 @@ func TestAGrantAndItsJournalRecordCommitOrFailTogether(t *testing.T) {
 	journaled := len(events)
 	if n, err := forget(); err != nil || n != 0 || len(events) != journaled {
 		t.Fatalf("forgetting nothing answered %d, %v and journaled %d more", n, err, len(events)-journaled)
+	}
+}
+
+// An uninstall ends the grants made to the installation, and that is a change
+// of the grants like any other: it is journaled through the same hook, in the
+// uninstall's transaction, naming the installation, who uninstalled it and
+// each grant ended. A journal that fails aborts the uninstall, so no grant
+// ends unrecorded on this path either.
+func TestAnUninstallJournalsTheGrantsItEndsOrDoesNotHappen(t *testing.T) {
+	unavailable := errors.New("the journal is unavailable")
+	var events []domain.Event
+	refuse := false
+	w := newWorldRecording(t, func(_ context.Context, tx access.Tx, e domain.Event) error {
+		if tx == nil {
+			t.Error("the journal was handed no transaction")
+		}
+		if refuse {
+			return unavailable
+		}
+		events = append(events, e)
+		return nil
+	})
+	b := authority.StableInstallationID(acme, "b")
+	installation := domain.AccessSubject{Kind: domain.AccessInstallation, ID: b}
+	da, db := w.doc("da", "dana"), w.doc("db", "dana")
+	v1 := db
+	v1.Resource.Version = "v1"
+	first := w.share(w.as("dana", "a"), da, installation, "read")
+	second := w.share(w.as("dana", "a"), v1, installation, "read")
+	kept := w.share(w.as("dana", "a"), da, person("carol"), "read")
+	held := func() (n int) {
+		t.Helper()
+		if err := w.store.ReadAccess(w.ctx, func(tx access.Tx) error {
+			grants, err := tx.AccessGrantsTo(acme, []domain.AccessSubject{installation}, time.Time{})
+			n = len(grants)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	active := func() bool {
+		t.Helper()
+		var inst domain.Installation
+		if err := w.store.Read(w.ctx, func(tx authority.Tx) (err error) { inst, err = tx.Installation(b); return err }); err != nil {
+			t.Fatal(err)
+		}
+		return inst.Status == domain.Active
+	}
+	journaled := len(events)
+
+	// The journal fails: the installation stays, with its grants.
+	refuse = true
+	if err := w.auth.Uninstall(w.ctx, w.person("alex"), acme, b); !errors.Is(err, unavailable) {
+		t.Fatalf("an uninstall whose access journal failed answered %v; want the journal's error", err)
+	}
+	if held() != 2 || !active() || len(events) != journaled {
+		t.Fatalf("an uninstall whose access journal failed took effect: grants=%d active=%v", held(), active())
+	}
+
+	// Journaled, it commits: one record naming both grants, and nobody else's.
+	refuse = false
+	if err := w.auth.Uninstall(w.ctx, w.person("alex"), acme, b); err != nil {
+		t.Fatal(err)
+	}
+	if held() != 0 || active() {
+		t.Fatalf("after the uninstall the installation holds %d grants, active=%v", held(), active())
+	}
+	if len(events) != journaled+1 {
+		t.Fatalf("the uninstall journaled %d access records, want one: %+v", len(events)-journaled, events[journaled:])
+	}
+	e := events[len(events)-1]
+	if e.Kind != domain.AccessForgotten || e.Organization != acme || e.Actor != "alex" || e.Subject != b ||
+		e.Detail["subject_kind"] != "installation" || e.Detail["subject_id"] != b || e.Detail["grants"] != "2" || e.Detail["reason"] != string(domain.InstallationUninstalled) {
+		t.Fatalf("the uninstall journaled %+v", e)
+	}
+	for _, g := range []domain.AccessGrant{first, second} {
+		if !strings.Contains(","+e.Detail["grant_ids"]+",", ","+g.ID+",") {
+			t.Fatalf("the record names grants %q, not %s", e.Detail["grant_ids"], g.ID)
+		}
+	}
+	if strings.Contains(e.Detail["grant_ids"], kept.ID) || e.Detail["references"] != docKind+"/da,"+docKind+"/db@v1" {
+		t.Fatalf("the record names %q on %q; want the installation's two grants alone", e.Detail["grant_ids"], e.Detail["references"])
+	}
+	if !w.check(w.as("carol", "a"), da).Allowed {
+		t.Fatal("the uninstall ended a grant made to a person")
+	}
+
+	// An installation that held no grant is uninstalled and journals none.
+	journaled = len(events)
+	if err := w.auth.Uninstall(w.ctx, w.person("alex"), acme, authority.StableInstallationID(acme, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != journaled {
+		t.Fatalf("uninstalling an installation that held no grant journaled %+v", events[journaled:])
 	}
 }

@@ -18,7 +18,8 @@ import (
 const AccessChangesKept = 4096
 
 // accessJournal is this host's journal of the access grants: each grant made
-// or refreshed, each revoke and each forget, recorded through the access
+// or refreshed, each revoke, each forget and the grants an uninstall ends
+// (access.JournalRecording), recorded through the access
 // core's hook (access.Config.Journal) inside the transaction that makes the
 // change. The core calls the hook last in that transaction and the in-memory
 // store commits whatever its function returned without error, so a change
@@ -31,11 +32,11 @@ type accessJournal struct {
 }
 
 // record is the hook. It refuses a change it cannot name: a record with no
-// organization, actor or subject is no audit record, so the change is not
-// made.
+// organization or subject is no audit record, so the change is not made. The
+// actor is empty only for the host's own uninstall, which nobody asked for.
 func (j *accessJournal) record(_ context.Context, tx access.Tx, e domain.Event) error {
-	if tx == nil || e.Kind == "" || e.Organization == "" || e.Actor == "" || e.Subject == "" {
-		return errors.New("access journal: a change of the grants names its kind, organization, actor and subject")
+	if tx == nil || e.Kind == "" || e.Organization == "" || e.Subject == "" {
+		return errors.New("access journal: a change of the grants names its kind, organization and subject")
 	}
 	e.Detail = maps.Clone(e.Detail)
 	j.mu.Lock()

@@ -1,8 +1,10 @@
 package conformance
 
 import (
+	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,11 +133,27 @@ func (sp *principalSuite) teamRejoined(t *testing.T) {
 // membership before it and signed after. The member holds the role through
 // the team alone, so a capability that still checks is one the host left
 // standing.
+//
+// What the case can and cannot prove. The removal starts only once every
+// issuer has been issued a capability, and the issuers keep asking until
+// after it has returned, so each round does race. But a removal is a few
+// writes, and the fault this hunts (what a capability is sealed to moved
+// before the membership is written, or read apart from it) shows only when
+// an issuance lands between two of them: on a fast host that window is
+// microseconds wide, and rounds alone seldom hit it. A host that can hold
+// the window open names WidenMembershipChange, and the case then holds every
+// other round's removal between its steps while the issuers run: the fault
+// is then found every time. Without it the case is a probabilistic check,
+// and the catalogue (INV-101) says so.
+//
+// An issuance that fails during the race fails as a refusal or a retry
+// (PermissionDenied, Aborted, Unavailable); a host that sheds load
+// (ResourceExhausted) is given time; anything else fails the case, by code.
 func (sp *principalSuite) teamRace(t *testing.T) {
 	f, A, leaver := sp.f, sp.f.A, sp.f.TeamLeaver
 	sp.teamHoldsUser(t)
 	t.Cleanup(func() { sp.removeFromTeam(t, leaver, f.Team) })
-	const issuers, rounds, most = 4, 3, 60
+	const issuers, rounds = 8, 6
 	bearer := sp.as(t, leaver)
 	ask := map[string]any{"person": map[string]any{}, "audience": A.Solution}
 
@@ -144,13 +162,38 @@ func (sp *principalSuite) teamRace(t *testing.T) {
 		var mu sync.Mutex
 		var roots, children []protoreflect.Message
 		var failure error
+		var attempts atomic.Int64
+		// more waits until the issuers have asked n more times, or two seconds.
+		more := func(n int64) {
+			until, deadline := attempts.Load()+n, time.Now().Add(2*time.Second)
+			for attempts.Load() < until && time.Now().Before(deadline) {
+				time.Sleep(200 * time.Microsecond)
+			}
+		}
+		// again classifies an issuance that failed: true when the issuer
+		// asks again, false when the case has failed.
+		again := func(what string, err error) bool {
+			switch status.Code(err) {
+			case codes.PermissionDenied, codes.Aborted, codes.Unavailable:
+				return true
+			case codes.ResourceExhausted:
+				time.Sleep(5 * time.Millisecond)
+				return true
+			}
+			mu.Lock()
+			if failure == nil {
+				failure = fmt.Errorf("%s answered %s: %w", what, status.Code(err), err)
+			}
+			mu.Unlock()
+			return false
+		}
 		stop := make(chan struct{})
 		var wg sync.WaitGroup
 		for range issuers {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for range most {
+				for {
 					select {
 					case <-stop:
 						return
@@ -158,52 +201,68 @@ func (sp *principalSuite) teamRace(t *testing.T) {
 					}
 					root, err := sp.c.call(bearer, "host.authority.v1.AuthorityService", "Issue", ask)
 					if err != nil {
-						// Refused once they are out; anything else is the host failing.
-						if code := status.Code(err); code != codes.PermissionDenied && code != codes.Aborted && code != codes.Unavailable {
-							mu.Lock()
-							failure = err
-							mu.Unlock()
+						attempts.Add(1)
+						if !again("Issue for the member", err) {
+							return
 						}
 						continue
 					}
 					child, err := sp.child(t, root, A, "store")
+					attempts.Add(1)
 					mu.Lock()
 					roots = append(roots, root)
 					if err == nil {
 						children = append(children, child)
 					}
 					mu.Unlock()
+					if err != nil && !again("the solution's hop on the member's capability", err) {
+						return
+					}
 				}
 			}()
 		}
-		// The removal lands while they issue: wait until some have been.
+		// The removal starts only once the issuers are all being issued.
 		deadline := time.Now().Add(30 * time.Second)
 		for {
 			mu.Lock()
-			n := len(children)
+			n, failed := len(children), failure != nil
 			mu.Unlock()
-			if n >= issuers || time.Now().After(deadline) {
+			if n >= 2*issuers || failed || time.Now().After(deadline) {
 				break
 			}
-			time.Sleep(time.Millisecond)
+			time.Sleep(200 * time.Microsecond)
+		}
+		before := len(children)
+		widened := f.WidenMembershipChange != nil && round%2 == 0
+		restore := func() {}
+		if widened {
+			// Held between its steps until the issuers have asked again, several times each.
+			restore = f.WidenMembershipChange(func() { more(4 * issuers) })
 		}
 		sp.removeFromTeam(t, leaver, f.Team)
+		restore()
+		// The issuers outlast the removal: they ask again after it returned.
+		more(2 * issuers)
 		close(stop)
 		wg.Wait()
 		if failure != nil {
 			t.Fatalf("round %d: an issuance racing the removal failed otherwise than by a refusal: %v", round, failure)
 		}
-		if len(children) < issuers {
-			t.Fatalf("round %d: %d capabilities were issued through the team's role before the removal: the race was not run", round, len(children))
+		if before < 2*issuers {
+			t.Fatalf("round %d: %d capabilities were issued through the team's role before the removal started: the race was not run", round, before)
+		}
+		how := "a removal run as the host runs it"
+		if widened {
+			how = "a removal held between its steps (WidenMembershipChange)"
 		}
 		for _, capability := range children {
 			if err := sp.check(capability); status.Code(err) != codes.PermissionDenied {
-				t.Fatalf("round %d: of %d capabilities issued through the team's role while the member was being removed, one still checks after the removal returned (Check answered %v): a membership change racing issuance left a capability standing", round, len(children), err)
+				t.Fatalf("round %d, %s: of %d capabilities issued through the team's role while the member was being removed, one still checks after the removal returned (Check answered %v): a membership change racing issuance left a capability standing", round, how, len(children), err)
 			}
 		}
 		for _, root := range roots {
 			if _, err := sp.child(t, root, A, "store"); status.Code(err) != codes.PermissionDenied {
-				t.Fatalf("round %d: of %d capabilities issued at the solution while the member was being removed, one is still hopped on after the removal returned (Issue answered %v)", round, len(roots), err)
+				t.Fatalf("round %d, %s: of %d capabilities issued at the solution while the member was being removed, one is still hopped on after the removal returned (Issue answered %v)", round, how, len(roots), err)
 			}
 		}
 		_, err := sp.root(t, leaver, A)
@@ -216,6 +275,8 @@ func (sp *principalSuite) teamRace(t *testing.T) {
 func (sp *principalSuite) teamRoleOnly(t *testing.T) {
 	f, A, B, member := sp.f, sp.f.A, sp.f.B, sp.f.TeamMember
 	sp.teamHoldsUser(t)
+	// B is installed, so that holding no role on it is what is refused.
+	sp.ensure(t, f.Organization, B)
 	u := sp.principal(t, f.Organization, A)
 	instA := str(sp.ensure(t, f.Organization, A), "id")
 
@@ -271,7 +332,12 @@ func (sp *principalSuite) teamRoleOnly(t *testing.T) {
 func (sp *principalSuite) teamIsolation(t *testing.T) {
 	f, A, leaver := sp.f, sp.f.A, sp.f.TeamLeaver
 	sp.teamHoldsUser(t)
-	t.Cleanup(func() { sp.teamHoldsUser(t); sp.removeFromTeam(t, leaver, f.Team) })
+	t.Cleanup(func() {
+		sp.teamHoldsUser(t)
+		sp.removeFromTeam(t, leaver, f.Team)
+		// The other organisation is left as it was found: no role of this case's.
+		sp.roleAs(t, f.OtherAdmin, "RevokeRole", f.OtherOrganization, A, "user", sp.person(t, f.OtherMember))
+	})
 	elsewhereA := str(sp.ensure(t, f.OtherOrganization, A), "id")
 
 	// The other organisation's administrator names this organisation's team

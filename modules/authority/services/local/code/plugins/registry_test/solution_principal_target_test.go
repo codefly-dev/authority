@@ -28,6 +28,26 @@ func TestTheLocalAuthorityMeetsTheSolutionPrincipalTarget(t *testing.T) {
 	// A host of its own, on a clock of its own: it runs beside the other
 	// suites of this package, which each build theirs.
 	t.Parallel()
+	// Membership changes go over the session interface, as the administrator.
+	solutionPrincipalTarget(t, func(*testkit.Kit, *conformance.SolutionPrincipalCase) {})
+}
+
+// The same contract with membership changed by the host's own path, as a
+// host that signs real people in changes it (RemoveFromTeam and AddToTeam):
+// the suite's fixture hooks are exercised here, so a host that names them
+// finds them proven against one implementation.
+func TestTheLocalAuthorityMeetsTheSolutionPrincipalTargetByItsOwnMembershipPath(t *testing.T) {
+	t.Parallel()
+	solutionPrincipalTarget(t, func(k *testkit.Kit, f *conformance.SolutionPrincipalCase) {
+		f.RemoveFromTeam = k.State.LeaveTeam
+		f.AddToTeam = k.State.JoinTeam
+	})
+}
+
+// solutionPrincipalTarget runs the suite on a local authority of its own;
+// membership names how the fixture changes team membership.
+func solutionPrincipalTarget(t *testing.T, membership func(*testkit.Kit, *conformance.SolutionPrincipalCase)) {
+	t.Helper()
 	k := testkit.New(t)
 	// Two people whose own organisation grants reach one existing resource of
 	// the store's kind (one administers it, one reads it), and a member of a
@@ -70,7 +90,7 @@ people:
 	if err != nil {
 		t.Fatal(err)
 	}
-	conformance.RunSolutionPrincipalTarget(t, conn, descriptors, conformance.SolutionPrincipalCase{
+	f := conformance.SolutionPrincipalCase{
 		Organization: "acme", OtherOrganization: "globex", Generation: 1,
 		A:     conformance.SolutionUnderTest{Solution: "principal-a", Credential: k.Credential(t, "principal-a")},
 		B:     conformance.SolutionUnderTest{Solution: "principal-b", Credential: k.Credential(t, "principal-b")},
@@ -89,5 +109,9 @@ people:
 		SignAuthority:          testkit.SignAuthority,
 		DeliveryCredential:     func(module string) string { return k.Credential(t, module) },
 		HostCoordinate:         "local", HostDomain: "local",
-	})
+		// The race case holds a removal between its two steps.
+		WidenMembershipChange: k.State.WidenMembershipChange,
+	}
+	membership(k, &f)
+	conformance.RunSolutionPrincipalTarget(t, conn, descriptors, f)
 }

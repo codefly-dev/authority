@@ -108,7 +108,9 @@ type Config struct {
 	// it, as authority.Config.Journal does for the authority core: a grant
 	// made or refreshed (domain.AccessGranted), a grant revoked
 	// (domain.AccessRevoked) and the grants on a removed reference ended
-	// (domain.AccessForgotten, when there were any). It is called last in the
+	// (domain.AccessForgotten, when there were any; an uninstalled
+	// installation's grants are recorded the same way by JournalRecording or
+	// EndInstallationGrants, given this hook). It is called last in the
 	// write transaction, with the transaction the host's store opened
 	// (Primary's when one is set), which may hold more than Tx names (the
 	// host's SQL transaction): the record and the change commit together or

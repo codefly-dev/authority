@@ -398,7 +398,7 @@
         "authorizationRevision": {
           "type": "string",
           "format": "uint64",
-          "description": "authorization_revision is the issuer's current membership/policy revision."
+          "description": "authorization_revision is the revision of the capability's organization\nat the issuer when it was minted; a capability sealed to an earlier one\nis refused. It moves when what every capability of the organization\nrests on changes: an installation uninstalled, a resource detached, a\ndelivery that narrows, an approved upgrade, a re-convergence. It does\nnot move on a change to one principal. A role revoked, a delegation\nrevoked and a change to one person's team membership each end that\nprincipal's capabilities through the principal's own epoch, which the\nseal carries, and end nobody else's: a host that moves this revision on\na team membership change revokes more than the contract allows."
         },
         "replayPolicy": {
           "type": "string",

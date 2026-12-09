@@ -3,6 +3,9 @@ package access
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
@@ -62,9 +65,46 @@ type Tx interface {
 // ForgetInstallation ends every grant made to an installation, for good: the
 // host calls it in the transaction that uninstalls. A reinstall keeps the
 // installation's id and principal, so a grant left standing would be held
-// again by the next incarnation; none is.
+// again by the next incarnation; none is. It journals nothing: a host that
+// journals the grants calls EndInstallationGrants instead.
 func ForgetInstallation(tx Tx, organization, installationID string) (int, error) {
 	return tx.DeleteAccessGrantsTo(organization, domain.AccessSubject{Kind: domain.AccessInstallation, ID: installationID})
+}
+
+// EndInstallationGrants is ForgetInstallation for a host that journals the
+// grants: it ends every grant made to the installation, expired ones too,
+// answers the grants it ended, and records them through record (the host's
+// access.Config.Journal) in the same transaction, as one
+// domain.AccessForgotten naming the installation, who uninstalled it and each
+// grant ended. An error from record aborts the uninstall. Nothing ended is
+// nothing journaled; a nil record journals nothing.
+func EndInstallationGrants(ctx context.Context, tx Tx, record func(context.Context, Tx, domain.Event) error, organization, installationID, actor string) ([]domain.AccessGrant, error) {
+	subject := domain.AccessSubject{Kind: domain.AccessInstallation, ID: installationID}
+	ended, err := tx.AccessGrantsTo(organization, []domain.AccessSubject{subject}, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	n, err := tx.DeleteAccessGrantsTo(organization, subject)
+	if err != nil {
+		return nil, err
+	}
+	if n != len(ended) {
+		return nil, fmt.Errorf("access: %d grants of installation %s were listed and %d ended: the uninstall is not journaled as it happened", len(ended), installationID, n)
+	}
+	if len(ended) == 0 || record == nil {
+		return ended, nil
+	}
+	ids, references := make([]string, len(ended)), make([]string, len(ended))
+	for i, g := range ended {
+		ids[i] = g.ID
+		references[i] = g.Kind + "/" + g.ResourceID
+		if g.Version != "" {
+			references[i] += "@" + g.Version
+		}
+	}
+	return ended, record(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: organization, Actor: actor, Subject: installationID,
+		Detail: map[string]string{"reason": string(domain.InstallationUninstalled), "subject_kind": string(subject.Kind), "subject_id": installationID,
+			"grants": strconv.Itoa(len(ended)), "grant_ids": strings.Join(ids, ","), "references": strings.Join(references, ",")}})
 }
 
 // Journal wraps a host's authority journal (authority.Config.Journal) so an
@@ -73,15 +113,25 @@ func ForgetInstallation(tx Tx, organization, installationID string) (int, error)
 // the access grants (the in-memory store's does); such a transaction that
 // does not is an error, so the uninstall fails rather than leaving a grant a
 // reinstall would revive. A host with its own stores deletes in its own
-// uninstall transaction instead (ForgetInstallation). next may be nil.
+// uninstall transaction instead (EndInstallationGrants). next may be nil.
+// The grants it ends are not journaled: a host that journals them uses
+// JournalRecording.
 func Journal(next func(context.Context, authority.Tx, domain.Event) error) func(context.Context, authority.Tx, domain.Event) error {
+	return JournalRecording(nil, next)
+}
+
+// JournalRecording is Journal for a host that journals the grants: the grants
+// an uninstall ends are recorded through record, the hook the host gives the
+// access service (Config.Journal), inside the uninstall's transaction, so no
+// grant ends unrecorded on any path. A record that fails aborts the uninstall.
+func JournalRecording(record func(context.Context, Tx, domain.Event) error, next func(context.Context, authority.Tx, domain.Event) error) func(context.Context, authority.Tx, domain.Event) error {
 	return func(ctx context.Context, tx authority.Tx, e domain.Event) error {
 		if e.Kind == domain.InstallationUninstalled {
 			grants, ok := tx.(Tx)
 			if !ok {
 				return errors.New("access: the authority transaction carries no access grants, so an uninstall cannot forget them")
 			}
-			if _, err := ForgetInstallation(grants, e.Organization, e.Subject); err != nil {
+			if _, err := EndInstallationGrants(ctx, grants, record, e.Organization, e.Subject, e.Actor); err != nil {
 				return err
 			}
 		}

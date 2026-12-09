@@ -176,6 +176,10 @@ export const PlacementSchema: GenMessage<Placement> = /*@__PURE__*/
  * answer be computed at no earlier a state by naming one as a minimum. The
  * module stores and returns it, compares it only for byte equality, and never
  * reads it: only the host orders two revisions. A revision does not expire.
+ * It is not WorkContextV1.authorization_revision: it orders the states an
+ * access decision is read at and ends no capability. A change of team
+ * membership moves it, and does not move the organization's authorization
+ * revision.
  *
  * A host that does not serve minimums yet refuses a request that names one, or
  * asks for FRESHNESS_HEAD, FAILED_PRECONDITION rather than ignoring it. A host

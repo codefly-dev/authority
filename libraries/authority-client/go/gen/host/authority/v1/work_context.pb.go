@@ -59,7 +59,16 @@ type WorkContextV1 struct {
 	ExpiresAtUnix int64 `protobuf:"varint,8,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"`
 	// nonce identifies the capability. Replay behavior is separately explicit.
 	Nonce string `protobuf:"bytes,9,opt,name=nonce,proto3" json:"nonce,omitempty"`
-	// authorization_revision is the issuer's current membership/policy revision.
+	// authorization_revision is the revision of the capability's organization
+	// at the issuer when it was minted; a capability sealed to an earlier one
+	// is refused. It moves when what every capability of the organization
+	// rests on changes: an installation uninstalled, a resource detached, a
+	// delivery that narrows, an approved upgrade, a re-convergence. It does
+	// not move on a change to one principal. A role revoked, a delegation
+	// revoked and a change to one person's team membership each end that
+	// principal's capabilities through the principal's own epoch, which the
+	// seal carries, and end nobody else's: a host that moves this revision on
+	// a team membership change revokes more than the contract allows.
 	AuthorizationRevision uint64 `protobuf:"varint,10,opt,name=authorization_revision,json=authorizationRevision,proto3" json:"authorization_revision,omitempty"`
 	// replay_policy is "idempotent" or "single-use". A verifier still needs a
 	// durable replay store to enforce single-use consumption.

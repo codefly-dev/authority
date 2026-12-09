@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,6 +48,13 @@ func TestTheLocalAuthorityPassesTheAccessSuite(t *testing.T) {
 		if seen[kind] == 0 {
 			t.Fatalf("the access suite ran and the host journaled no %s: %v", kind, seen)
 		}
+	}
+	// H13 uninstalls an installation that holds a grant: the grants an
+	// uninstall ends are journaled too, each named.
+	if !slices.ContainsFunc(k.State.AccessChanges(), func(e domain.Event) bool {
+		return e.Kind == domain.AccessForgotten && e.Detail["reason"] == string(domain.InstallationUninstalled) && e.Detail["subject_kind"] == "installation" && e.Detail["grant_ids"] != ""
+	}) {
+		t.Fatal("the access suite uninstalled an installation holding a grant and the host journaled no grant ended by an uninstall")
 	}
 }
 

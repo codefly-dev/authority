@@ -383,22 +383,57 @@ a member back, each naming the missing fixture).
 | Case | What a host must do to pass |
 | --- | --- |
 | a member put back in a team is issued afresh, and nothing issued before they left is revived | Putting a member back makes them a member from the next `Issue`, and revives nothing: their call through the team's role, the store's hop on it and the call made as the team (a cast) stay refused at `Check`, at the store's methods and at a hop, before and after the fresh issuance; leaving again ends the fresh capability too. Needs `AddToTeam` (or the wire call) |
-| a membership change racing issuance leaves no capability standing | Four callers are issued capabilities through the team's role while the member is removed, three times over. Once the removal has returned, every capability any of them was issued is refused `PermissionDenied` at `Check`, no hop is issued on any, and a fresh ask "holds no role". A host must make the read of membership and the read of what a capability is sealed to one consistent step (or move what it is sealed to after the membership write commits), so an issuance that read the old membership never signs a capability that outlives the removal. An issuance that fails during the race must fail `PermissionDenied`, `Aborted` or `Unavailable`. Needs `AddToTeam` |
+| a membership change racing issuance leaves no capability standing | Eight callers are issued capabilities through the team's role while the member is removed, six rounds. The removal starts only once every caller has been issued one, and the callers keep asking until after it has returned. Then every capability any of them was issued is refused `PermissionDenied` at `Check`, no hop is issued on any, and a fresh ask "holds no role". A host must make the read of membership and the read of what a capability is sealed to one consistent step (or move what it is sealed to after the membership write commits), so an issuance that read the old membership never signs a capability that outlives the removal. An issuance that fails during the race must fail `PermissionDenied`, `Aborted` or `Unavailable`; `ResourceExhausted` is waited out; any other code fails the case, named. Needs `AddToTeam`. **Probabilistic unless the host names the optional `WidenMembershipChange`** (below) |
 | a role held through a team is the team's role and no more, for its members and nobody else | A member holds exactly the team's role on the installation it was granted on (`ListHeld`, `Check` at the store and its methods); an ask beyond it is refused "widens", never trimmed, at the solution's hop and the store's; the member grants, revokes and lists no role (`PermissionDenied`) and the grants are unchanged; they hold no role on another installation; a person outside the team holds nothing through it and is not offered it to act as. No membership change |
 | a team reaches nobody outside its organisation, and a membership change in one organisation ends nothing in another | Another organisation's administrator granting this organisation's team a role on their own installation is refused "not a team of" and lists no such grant, cannot be cast onto the team and is not offered it; a capability of the other organisation, issued first, still checks and is hopped on after a member is put in the team here, removed from it, and after the team's role is revoked and granted again. Needs `AddToTeam` |
+
+**The race case and `WidenMembershipChange`.** The fault the race case hunts
+(what a capability is sealed to is moved before the membership is written,
+or the two are read apart) shows only when an issuance lands between two
+writes of the removal. On a fast host that window is microseconds wide:
+measured on the local authority with the two steps deliberately swapped, the
+case without the hook passed every time. `SolutionPrincipalCase.WidenMembershipChange`
+is an optional fixture hook: `func(pause func()) (restore func())`, by which
+a host makes each removal wait in `pause` between its steps. The case then
+holds every other round's removal there while the callers keep asking, and
+the same swapped host fails every run. A host that cannot offer the hook
+still runs the case, as a probabilistic check; INV-101 is `partly` for that
+reason. The local authority names it (`State.WidenMembershipChange`) and
+runs the whole suite on both membership paths: the session interface's
+calls, and its own `RemoveFromTeam` / `AddToTeam`
+(`TestTheLocalAuthorityMeetsTheSolutionPrincipalTargetByItsOwnMembershipPath`).
 
 What the suite already held and these do not repeat: removal takes effect on
 the next `Check` (case 16, `team_removal.go`); a role held through a team
 ends with membership and with the team's grant (case 16, `role_union.go`);
 a cast holds its team's role alone (`team_cast.go`).
 
-**Over-revocation is not conformant.** The contract ends, on a membership
-change, the capabilities of the person whose membership changed (the core's
-`PersonChanged`: "every capability the person holds"), as a revoked role ends
-its subject's and "nobody else's" (repository README, "Roles and the permission matrix"). A host
-may not move the whole organisation's revision on a team membership change:
-case 16 and H3 now check a capability another member was issued before the
-change, and it must stand.
+**Contract change (2026-12-09): a team membership change revokes per
+person.** New with this change, and stated here in its own right, since
+nothing before it said so: *a change to one person's team membership ends
+the capabilities of that person, and of nobody else. It does not move the
+organisation's revision.* Until now the contract said what a membership
+change must end and was silent on what it must leave; the proto even called
+`authorization_revision` a "membership/policy revision", which read as
+leave to move it. Both proto comments are corrected with this change
+(`WorkContextV1.authorization_revision`, and `AccessRevision`, which is a
+different revision and does move on a membership).
+
+- *Why.* Revocation is targeted everywhere else: `RevokeRole` moves its
+  subject's epoch and the suite already fails a host where it ends another
+  person's capability (case 15, "theirs alone"); revoking one delegation
+  ends that delegation's capabilities and no other (INV-21). A team edit
+  that ends every capability of the organisation lets any administrator of
+  any team interrupt every in-flight capability and agent run in it, by
+  adding or removing one member.
+- *What kind of rule it is.* Over-revocation fails closed: nobody holds
+  authority they should not. This is an availability rule, not a
+  confidentiality one, and a host that breaks it is disruptive, not unsafe.
+- *How it is held.* Case 16 and H3 check a capability another member was
+  issued **before** the change, and it must still check and be hopped on
+  (INV-100). A host that moves the organisation's revision on a membership
+  change fails both until it revokes per person (the core's `PersonChanged`
+  moves the changed person's epoch, which is what the local authority calls).
 
 The modules' side is no longer a target: the readers now honour owners and
 their tests run by default. `libraries/hop/go` `owner_test.go` (the stamp never

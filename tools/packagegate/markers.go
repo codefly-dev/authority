@@ -21,45 +21,41 @@ var (
 	markerTheirs = strings.Repeat(">", 7)
 )
 
-// unread are the directories ConflictMarkers does not enter: git's own, and
-// what .gitignore keeps out of a commit (dependencies, builds, a run's state).
-var unread = map[string]bool{".git": true, "node_modules": true, ".venv": true, "__pycache__": true, ".pytest_cache": true,
-	"dist": true, "build": true, ".cache": true, ".codefly": true, ".idea": true, ".vscode": true}
-
-// ConflictMarkers reports every line under root that an unresolved merge
-// left behind, as "<path>:<line>: <marker>": a line that begins with seven
-// '<', '|' or '>' followed by a space or the end of the line, or that is
-// exactly seven '='. Binary files are not read. A document that needs such a
-// line (a heading underlined with exactly seven '=') says it another way.
-func ConflictMarkers(root string) ([]string, error) {
+// ConflictMarkers reports every line an unresolved merge left in files,
+// paths relative to root, as "<path>:<line>: <marker>". The caller names the
+// files: the repository's check names what git tracks (git ls-files), so
+// nothing committed is skipped for the name of its directory, and nothing
+// untracked is read.
+//
+// A marker is a line that begins with seven '<', '|' or '>' followed by a
+// space or the end of the line. A line of exactly seven '=' is one only after
+// a line of seven '<' in the same file with no closing seven '>' since: by
+// itself it is a heading's underline, which a document may carry. Binary
+// files are not read, and a path that is no regular file (a submodule, a
+// symbolic link, a file deleted and not yet committed) is passed over.
+func ConflictMarkers(root string, files []string) ([]string, error) {
 	var found []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	for _, file := range files {
+		path := filepath.Join(root, filepath.FromSlash(file))
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if d.IsDir() {
-			if unread[d.Name()] && path != root {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
+		if !info.Mode().IsRegular() {
+			continue
 		}
 		lines, err := markedLines(path)
 		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, line := range lines {
-			found = append(found, filepath.ToSlash(rel)+":"+line)
+			found = append(found, filepath.ToSlash(file)+":"+line)
 		}
-		return nil
-	})
-	return found, err
+	}
+	return found, nil
 }
 
 func markedLines(path string) ([]string, error) {
@@ -73,6 +69,7 @@ func markedLines(path string) ([]string, error) {
 		return nil, nil // binary
 	}
 	var out []string
+	open := false // inside a conflict: after seven '<', before seven '>'
 	for n := 1; ; n++ {
 		// Only a line's first bytes say whether it is a marker: the rest of
 		// a long line is read and dropped.
@@ -81,7 +78,18 @@ func markedLines(path string) ([]string, error) {
 		for errors.Is(err, bufio.ErrBufferFull) {
 			_, err = r.ReadSlice('\n')
 		}
-		if marker := markerOf(strings.TrimRight(line, "\r\n")); marker != "" {
+		marker := markerOf(strings.TrimRight(line, "\r\n"))
+		switch marker {
+		case markerOurs:
+			open = true
+		case markerTheirs:
+			open = false
+		case markerSplit:
+			if !open {
+				marker = ""
+			}
+		}
+		if marker != "" {
 			out = append(out, fmt.Sprintf("%d: %s", n, marker))
 		}
 		if err != nil {
@@ -93,7 +101,8 @@ func markedLines(path string) ([]string, error) {
 	}
 }
 
-// markerOf is the conflict marker line is, or empty.
+// markerOf is the marker line begins with, or empty. Seven '=' is one only
+// as the whole line.
 func markerOf(line string) string {
 	if line == markerSplit {
 		return markerSplit

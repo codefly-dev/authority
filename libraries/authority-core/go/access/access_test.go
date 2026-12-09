@@ -57,7 +57,12 @@ func solution(name string) domain.Module {
 		}}
 }
 
-func newWorld(t *testing.T) *world {
+func newWorld(t *testing.T) *world { return newWorldRecording(t, nil) }
+
+// newWorldRecording is newWorld for a host that journals the grants: record
+// is told what an uninstall ends, as the access service built with it is told
+// the rest.
+func newWorldRecording(t *testing.T, record func(context.Context, access.Tx, domain.Event) error) *world {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -69,11 +74,11 @@ func newWorld(t *testing.T) *world {
 	n := 0
 	w.auth, err = authority.New(w.store, authority.Config{Issuer: "https://authority.test", KeyID: "k1", Signer: private, Keys: keys{public}, Replay: replay,
 		Clock: func() time.Time { return w.now }, NewID: func() string { n++; return fmt.Sprintf("id-%d", n) },
-		Journal: access.Journal(nil)})
+		Journal: access.JournalRecording(record, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.svc, err = access.New(w.auth, w.store, access.Config{Clock: func() time.Time { return w.now }})
+	w.svc, err = access.New(w.auth, w.store, access.Config{Clock: func() time.Time { return w.now }, Journal: record})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -505,14 +505,22 @@ kept verifying, and kept being admitted by `Check`, until it expired; only
 `ListResources`, read at the time of the call, answered it nothing. A module
 that reads what admitted a call instead of asking `ListResources` relies on
 `Check`, which now refuses it. The subject's other capabilities sealed to
-those installations are issued again; nobody else's are touched. A change of
-team membership is held to the same rule (2026-12-09): it ends the
-capabilities of the person whose membership changed (`PersonChanged` moves
-that person's epoch) and no other member's, so a host that moves the whole
-organisation's revision on it does not conform; the suite now checks a
-capability another member was issued before the change
+those installations are issued again; nobody else's are touched.
+
+**New rule (contract change, 2026-12-09): a change to one person's team
+membership ends that person's capabilities, and nobody else's; it does not
+move the organisation's revision.** The contract did not say this before:
+it said what a membership change ends, and the proto called
+`authorization_revision` a "membership/policy revision". The rule makes
+membership as targeted as a role's revoke above and one delegation's
+(INV-21): otherwise any team's administrator interrupts every in-flight
+capability and agent run of the organisation by editing one team.
+Over-revocation fails closed, so this is an availability rule. A host
+applies it by moving the changed person's epoch (`PersonChanged`); the suite
+checks a capability another member was issued before the change
 ([conformance README](libraries/conformance/go/README.md), "Team
-membership"). Uninstall,
+membership"; INV-100), and the proto comments say what does move the
+organisation's revision. Uninstall,
 detachment, a narrowing delivery, an approved upgrade and a re-convergence
 move the organisation's revision, which every capability carries, and always
 ended such a hop.
@@ -1251,11 +1259,16 @@ in `plugins/registry_test/access_test.go`. `storetest.RunAccess` and
 `authority.Config.Journal`: a grant made or refreshed
 (`access.granted`), a revoke (`access.revoked`) and a forget that ended at
 least one grant (`access.forgotten`) each call it last in the write
-transaction, with the transaction the host's store opened, so a host writes
+transaction, and the grants an uninstall ends are recorded through the same
+hook inside the uninstall's transaction, naming each grant
+(`access.JournalRecording`, or `access.EndInstallationGrants` for a host
+with its own stores; `access.forgotten` with reason
+`installation.uninstalled`), with the transaction the host's store opened, so a host writes
 its audit record with the change and no longer wraps the store's transaction
 to do it. A journal that fails aborts the change; nil journals nothing.
 `TestAGrantAndItsJournalRecordCommitOrFailTogether`
-(`libraries/authority-core/go/access/journal_test.go`) holds both halves:
+and `TestAnUninstallJournalsTheGrantsItEndsOrDoesNotHappen`
+(`libraries/authority-core/go/access/journal_test.go`) hold both halves:
 the record the journal wrote is rolled back with a refused change, and
 committed with an accepted one. The local authority records through it, in
 memory and bounded (`State.AccessChanges`), and its access suite run checks
@@ -2894,14 +2907,17 @@ was written in it.
 
 `make policy-gate` also fails on a committed merge-conflict marker
 (2026-12-09): `TestNoCommittedConflictMarkers` (`tools/packagegate`) reads
-every file of the repository and names each line that begins with seven `<`,
-`|` or `>`, or is exactly seven `=`. It runs with the module's tests in CI.
+every file git tracks (`git ls-files`, so no directory is skipped by name)
+and names each line that begins with seven `<`, `|` or `>`, and a line of
+exactly seven `=` inside an open conflict (after seven `<`, before seven
+`>`): a heading underlined with seven `=` passes. It runs with the module's
+tests in CI.
 
 ### The invariant catalogue
 
 [`docs/invariants.md`](docs/invariants.md) lists each security property the
 contract promises, its status (held, partly, open) and the conformance case
-or test that holds it: 85 today, 61 held, 22 partly, 2 open. The partly-held
+or test that holds it: 85 today, 60 held, 23 partly, 2 open. The partly-held
 and open rows say what is missing and where it is expected from.
 `TestTheInvariantCatalogueCitesWhatExists`
 (`libraries/conformance/go/catalogue_test.go`) fails when a cited case or

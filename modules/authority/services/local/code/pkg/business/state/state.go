@@ -284,6 +284,9 @@ type State struct {
 	// unattended is the host's synthetic identities, agent tool declarations
 	// and the decisions it was told (unattended.go).
 	unattended *unattended
+	// membershipGap runs between the two steps of a removal from a team
+	// (WidenMembershipChange); nil outside a test.
+	membershipGap func()
 	// accessJournal is the changes of the access grants (accessjournal.go).
 	accessJournal *accessJournal
 	// services is what modules filed through the optional host interfaces,
@@ -343,7 +346,10 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 	cfg.PermitsInProcess = func(module string) bool { return state.statedProfile(module) == domain.EnforcementInProcess }
 	// An uninstall forgets the installation's access grants in its own
 	// transaction: the store carries both, and a reinstall revives none.
-	cfg.Journal = forgetSeating(access.Journal(cfg.Journal))
+	// The grants it ends are journaled through the access core's own hook,
+	// the one the access service is given below (accessJournal).
+	journal := &accessJournal{}
+	cfg.Journal = forgetSeating(access.JournalRecording(journal.record, cfg.Journal))
 	// The local authority serves the kill switches. It keeps no journal of a
 	// change of authority (the hook above forgets access grants and records
 	// nothing): its record of a suspension is the suspension history itself,
@@ -386,7 +392,6 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 	// behind the store (FreezeAccessReads); the store is the newest state,
 	// which serves every revision minimum the reader has not reached.
 	lag := memstore.Lagging(store)
-	journal := &accessJournal{}
 	grants, err := access.New(svc, lag, access.Config{Clock: svc.Now, MinRevisions: true, Primary: store, Journal: journal.record})
 	if err != nil {
 		return nil, err
@@ -812,6 +817,15 @@ func (s *State) changeTeams(ctx context.Context, organization, person string, ch
 	if err != nil {
 		return classify(err)
 	}
+	// Two steps are left of a change: the store's, which committed, and this
+	// host's own copy of the person, which a sign-in reads. A test holds the
+	// change between them (WidenMembershipChange).
+	s.mu.RLock()
+	between := s.membershipGap
+	s.mu.RUnlock()
+	if between != nil {
+		between()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p, ok := s.people[person]; ok && p.Organization == organization {
@@ -819,6 +833,26 @@ func (s *State) changeTeams(ctx context.Context, organization, person string, ch
 		s.people[person] = p
 	}
 	return nil
+}
+
+// WidenMembershipChange makes every change of a person's teams wait in pause
+// between its two steps until restore is called: what a test, and the
+// conformance suite's race case
+// (SolutionPrincipalCase.WidenMembershipChange), use to hold the window open
+// that an issuance must not slip through. The steps are the store's
+// transaction, which writes the membership and moves the person's epoch
+// together, and this host's own copy of the person, which a sign-in reads:
+// held between them, the store says the person left and the copy says they
+// have not, and nothing issued in that window may stand.
+func (s *State) WidenMembershipChange(pause func()) (restore func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.membershipGap = pause
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.membershipGap = nil
+	}
 }
 
 // JoinTeam puts person in team, a team of their organisation's directory:

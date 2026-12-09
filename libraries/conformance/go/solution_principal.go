@@ -110,7 +110,13 @@ type SolutionPrincipalCase struct {
 	// host that names RemoveFromTeam: the team-membership cases that need a
 	// member back fail by name without it. A host that serves the session
 	// interface's AddFixtureTeamMember names none.
-	AddToTeam              func(ctx context.Context, personID, team string) error
+	AddToTeam func(ctx context.Context, personID, team string) error
+	// WidenMembershipChange is optional: a host that can hold a removal from
+	// a team between its steps (the membership written, what a capability is
+	// sealed to moved) makes each removal wait in pause there until restore
+	// is called. The race case then finds an issuance that slips between
+	// the steps every time; without it the case is a probabilistic check.
+	WidenMembershipChange  func(pause func()) (restore func())
 	RemoveFromOrganization func(ctx context.Context, personID string) error
 	// DeleteTeam deletes a team of Organization as the host does: nobody is
 	// a member of it afterwards and it is granted nothing more.
