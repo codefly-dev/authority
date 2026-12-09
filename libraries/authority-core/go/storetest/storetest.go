@@ -346,7 +346,10 @@ func Run(t *testing.T, open Open) {
 		inst := domain.Installation{ID: uuid.NewString(), Organization: f.orgA, Target: f.name("target"), Status: domain.Pending, Revision: 3,
 			AgentRole: "reader", PrincipalID: uuid.NewString(), InstalledBy: f.onlyA,
 			Consent: domain.ConsentReceipt{OperationID: uuid.NewString(), Intent: "intent", Revision: 3, Generation: 2, Digest: "sha256:reviewed",
-				ReachDigest: "sha256:reach", Reach: `{"reader":[{"path":["a","store"],"module":"store","via":"binding"}]}`},
+				ReachDigest: "sha256:reach", Reach: `{"reader":[{"path":["a","store"],"module":"store","via":"binding"}]}`,
+				// The dependencies an administrator approved: a store that
+				// drops the record keeps a consent that approves none.
+				Dependencies: `{"reader":[{"path":["a","desk","store"],"module":"store","via":"dependency","declarer":"desk","method":"/d.D/Run","binding":"store"}]}`},
 			Owned: map[string][]string{"store.item": {"a", "b"}}}
 		module := domain.Installation{ID: uuid.NewString(), Organization: f.orgB, Target: f.name("module"), Status: domain.Active, Revision: 1}
 		write(t, func(tx authority.Tx) error {
@@ -638,6 +641,9 @@ func (f *fixture) module(kind string) domain.Module {
 		ResourceKinds: []*basev1.WorkScopeV1{{ResourceKind: "storetest.item", Actions: []string{"read", "write"}}},
 		Bindings:      map[string]domain.Binding{"store": {ID: "store", Audience: "store", InvokeScopes: read, HeadlessScopes: read, LookupScopes: read}},
 		Methods:       map[string]domain.MethodPolicy{"/s.S/Read": {Requires: read}, "GET /open": {AnyCheckedCaller: true}}}
+	// A declared service dependency is authority an administrator approves:
+	// a store that drops it keeps an approved declaration that grants none.
+	m.Dependencies = []domain.ServiceDependency{{Method: "/s.S/Read", Binding: "store", Scopes: read}}
 	if kind == domain.KindSolution {
 		onward := []*basev1.WorkScopeV1{{ResourceKind: "storetest.onward", Actions: []string{"read"}}}
 		m.Roles = map[string][]*basev1.WorkScopeV1{domain.AdminRole: read, "reader": append(slices.Clone(read), onward...)}
@@ -705,6 +711,10 @@ func sameModule(t *testing.T, got, want domain.Module) {
 		for id, scopes := range bindings {
 			ok = ok && sameScopes(got.Through[role][id], scopes)
 		}
+	}
+	ok = ok && len(got.Dependencies) == len(want.Dependencies)
+	for i, d := range want.Dependencies {
+		ok = ok && i < len(got.Dependencies) && got.Dependencies[i].Method == d.Method && got.Dependencies[i].Binding == d.Binding && sameScopes(got.Dependencies[i].Scopes, d.Scopes)
 	}
 	if !ok {
 		t.Errorf("module reads %+v, want %+v", got, want)

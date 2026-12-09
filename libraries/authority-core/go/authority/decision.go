@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/codefly-dev/authority/libraries/authority-core/go/decide"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/workcontext"
@@ -123,6 +124,11 @@ func (d *Decision) of(wc *basev1.WorkContextV1) {
 	}
 	if d.Binding == "" {
 		d.Binding = wc.GetOperationBinding().GetBindingId()
+	}
+	// A capability whose last hop exercised a declared dependency says so:
+	// its check is recorded as that operation, never as an invoke.
+	if _, _, method, dependency := dependencyOf(wc); dependency && d.Operation == "" {
+		d.Operation = decide.DependencyPrefix + method
 	}
 }
 

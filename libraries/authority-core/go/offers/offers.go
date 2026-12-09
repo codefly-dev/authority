@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/decide"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/scope"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
@@ -31,6 +32,11 @@ type Review struct {
 	// the data sources tied to it (domain.Module.SourceGovernance): what an
 	// administrator approves alongside the roles.
 	SourceGovernance []*Scope
+	// ServiceDependencies are the calls the target declares it makes for
+	// itself while serving its own methods (domain.Module.Dependencies).
+	// What each role's holders can cause through any module's dependency is
+	// in that role's Reach, via "dependency": approving the offer approves it.
+	ServiceDependencies []domain.ServiceDependency
 	// RolesDeclared, Page and Closure are the core's (authority.ReviewedOffer).
 	RolesDeclared, Page    bool
 	Closure, OptionalEdges []string
@@ -57,6 +63,9 @@ type Reach struct {
 	Module, Via, Confinement string
 	Scopes                   []*Scope
 	Operations               []string
+	// Declarer, Method and Binding name the one declared service dependency
+	// a row via "dependency" is (domain.ReachRow); empty on every other row.
+	Declarer, Method, Binding string
 }
 
 type Capability struct {
@@ -85,8 +94,8 @@ func Project(offer authority.ReviewedOffer, bindings map[string]*runnablev1.Prep
 	a := offer.Approval
 	out := &Review{Target: m.Name, ToolsComposed: len(bindings) > 0,
 		InstallationRole: m.InstallationRole, EdgeDependencies: slices.Clone(m.EdgeDependencies),
-		SourceGovernance: offerScopes(m.SourceGovernance, false, nil),
-		RolesDeclared:    offer.RolesDeclared, Page: offer.Page, Closure: slices.Clone(offer.Closure), OptionalEdges: slices.Clone(offer.OptionalEdges)}
+		SourceGovernance: offerScopes(m.SourceGovernance, false, nil), ServiceDependencies: decide.NormalizeDependencies(m.Dependencies),
+		RolesDeclared: offer.RolesDeclared, Page: offer.Page, Closure: slices.Clone(offer.Closure), OptionalEdges: slices.Clone(offer.OptionalEdges)}
 	// A member's read carries no consent tuple: only an administrator consents.
 	if a.Digest != "" {
 		out.Approval = &domain.ConsentApproval{TargetID: a.TargetID, Generation: a.Generation, ExpectedRevision: a.ExpectedRevision, Digest: a.Digest, ReachDigest: a.ReachDigest}
@@ -104,7 +113,7 @@ func Project(offer authority.ReviewedOffer, bindings map[string]*runnablev1.Prep
 		role := &Role{Name: name, Scopes: offerScopes(m.Roles[name], false, nil)}
 		for _, r := range offer.Reach[name] {
 			role.Reach = append(role.Reach, &Reach{Path: slices.Clone(r.Path), Module: r.Module, Via: r.Via, Confinement: r.Confinement,
-				Scopes: offerScopes(r.Scopes, false, nil), Operations: slices.Clone(r.Operations)})
+				Scopes: offerScopes(r.Scopes, false, nil), Operations: slices.Clone(r.Operations), Declarer: r.Declarer, Method: r.Method, Binding: r.Binding})
 		}
 		role.Scopes = append(role.Scopes, offerScopes(m.OwnedRoles[name], true, inst.Owned)...)
 		// What the role reaches, by kind and action: its confinement to the

@@ -33,6 +33,9 @@ func ValidateModule(m domain.Module) error {
 	if err := sourceGovernance(m); err != nil {
 		return err
 	}
+	if err := serviceDependencies(m); err != nil {
+		return err
+	}
 	return noOwners(m)
 }
 
@@ -193,6 +196,9 @@ func validateModule(m domain.Module) error {
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(m.Bindings)) {
+		if strings.Contains(id, "#") {
+			return domain.Refuse("binding %q: a binding id holds no \"#\", which marks a dependency hop in a capability's operation binding", id)
+		}
 		b := m.Bindings[id]
 		lookupCeiling := b.InvokeScopes
 		if len(lookupCeiling) == 0 {

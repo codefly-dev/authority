@@ -250,6 +250,9 @@ func ScopesFor(b domain.Binding, operation, def string) (Scopes, error) {
 	case "lookup":
 		return b.LookupScopes, nil
 	}
+	if _, dependency := DependencyOperation(operation); dependency {
+		return nil, domain.Refuse("operation %q is a declared dependency, which only a module's hop on a capability addressed to it exercises", operation)
+	}
 	return nil, domain.Refuse("operation %q is none of invoke, headless and lookup", operation)
 }
 
@@ -270,6 +273,10 @@ type RoleChange struct {
 	Role, PersonID, TeamID string
 	// Subject is the person granted, when PersonID names one the host knows.
 	Subject *domain.Person
+	// SubjectInstallation is the installation whose principal PersonID
+	// names, when it names no member: the grant is a target-solution consent
+	// (ConsentedRoles).
+	SubjectInstallation *domain.Installation
 	// TeamOfOrganization: the host's team directory holds TeamID in the
 	// installation's organization, whether or not anyone belongs to it yet.
 	TeamOfOrganization bool
@@ -322,6 +329,9 @@ func ChangeRole(r RoleChange) error {
 	}
 	if (r.PersonID == "") == (r.TeamID == "") {
 		return domain.Malformed("a role grant names exactly one person or team")
+	}
+	if r.PersonID != "" && r.Subject == nil && r.SubjectInstallation != nil {
+		return consentTo(r)
 	}
 	if r.PersonID != "" && (r.Subject == nil || r.Subject.Organization != inst.Organization) {
 		return domain.Refuse("%q is not a member of %s", r.PersonID, inst.Organization)
@@ -415,4 +425,47 @@ func ValidResourceID(id string) error {
 		return domain.Malformed("resource id %q is not a usable id", id)
 	}
 	return nil
+}
+
+// Target-solution consent. An installation acting for itself (its agent)
+// reaches another solution's data only where that solution's installation
+// consented: an administrator of the organization, or a holder of the admin
+// role on the target installation, granted the source installation's
+// principal the user role there. It is a role grant like a person's: listed,
+// journaled, revoked by RevokeRole (which ends what was issued on it), ended
+// by either installation's uninstall, and never wider than the role the
+// target's own consent approved. The source solution's role naming the
+// target's kinds is the source asking; it is never the target's consent.
+
+// consentTo decides a grant whose subject is an installation's principal:
+// both installations active in one organization, two different solutions,
+// and the user role only, since the admin role administers the installation
+// and no machine is handed that. An installation of another organization is
+// answered as any stranger is.
+func consentTo(r RoleChange) error {
+	inst, source := r.Installation, r.SubjectInstallation
+	switch {
+	case source.Organization != inst.Organization || source.Status != domain.Active:
+		return domain.Refuse("%q is not a member of %s", r.PersonID, inst.Organization)
+	case source.ID == inst.ID:
+		return domain.Refuse("installation %s consents to another solution's installation, never to itself", inst.ID)
+	case r.Solution.Kind != domain.KindSolution:
+		return domain.Refuse("%s is not a solution: target-solution consent is a role on a solution's installation", inst.Target)
+	case r.Role != domain.UserRole:
+		return domain.Refuse("an installation is granted the %q role on %s and no other: %q administers the installation", domain.UserRole, inst.Target, r.Role)
+	}
+	return nil
+}
+
+// ConsentedRoles are the roles target's grants give the installation whose
+// principal is source: the target-solution consent it holds there. Only the
+// user role counts, whatever a store holds.
+func ConsentedRoles(source string, target domain.Installation, grants []domain.RoleGrant) []string {
+	var roles []string
+	for _, g := range grants {
+		if source != "" && g.InstallationID == target.ID && g.PersonID == source && g.Role == domain.UserRole && !slices.Contains(roles, g.Role) {
+			roles = append(roles, g.Role)
+		}
+	}
+	return roles
 }

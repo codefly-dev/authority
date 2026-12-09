@@ -18,6 +18,10 @@ const (
 	ReachRole    = "role"    // the role's own scopes, on the target
 	ReachBinding = "binding" // the target, then each module it reaches, acting for the holder
 	ReachPerson  = "person"  // an edge the target's page reaches on the holder's own session
+	// ReachDependency: a module the holder can call, acting for itself on the
+	// holder's chain, through a service dependency it declares for a method
+	// the holder's capability there is admitted to (domain.ServiceDependency).
+	ReachDependency = "dependency"
 )
 
 // The confinements of a solution's role on its own target
@@ -192,6 +196,7 @@ func reach(target domain.Module, literal, owned Scopes, addressed map[string]Sco
 			add(next, []string{target.Name, next.Name}, ReachPerson, "", nil)
 		}
 	}
+	dependencyRows(target, modules, rows)
 	out := make([]domain.ReachRow, 0, len(rows))
 	for _, key := range slices.Sorted(maps.Keys(rows)) {
 		row := *rows[key]
@@ -205,6 +210,92 @@ func reach(target domain.Module, literal, owned Scopes, addressed map[string]Sco
 		out = append(out, row)
 	}
 	return out
+}
+
+// dependencyRows adds what the holder's chains can cause through declared
+// service dependencies: wherever what a chain carries at a module is admitted
+// to a method that module declares a dependency for, a row of its own for
+// that declaration (the declaring module, the method and the binding), with
+// the declaration's scopes at the binding's audience, within the binding and
+// what the audience serves and may carry (DependencyCarried). One row per
+// declaration: an approval covers exactly the declarations it lists, each
+// with its own scopes, and never the union of what several consume at one
+// audience. A dependency row's scopes can trigger a dependency of the module
+// it reaches, so the pass repeats until nothing grows. What is carried at a
+// module is read as the union of its rows: a static maximum, as every row
+// is; issuance admits the one capability presented to the method.
+func dependencyRows(target domain.Module, modules map[string]domain.Module, rows map[string]*domain.ReachRow) {
+	textOf := func(scopes Scopes) string {
+		var b strings.Builder
+		for _, sc := range scope.Normalize(scopes) {
+			b.WriteString(scopeText(sc).key())
+		}
+		return b.String()
+	}
+	for grew := true; grew; {
+		grew = false
+		carried, paths := map[string]Scopes{}, map[string][]string{}
+		for _, key := range slices.Sorted(maps.Keys(rows)) {
+			row := rows[key]
+			if row.Via == ReachPerson {
+				continue
+			}
+			carried[row.Module] = append(carried[row.Module], row.Scopes...)
+			if _, ok := paths[row.Module]; !ok {
+				paths[row.Module] = row.Path
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(carried)) {
+			m := target
+			if name != target.Name {
+				m = moduleNamed(modules, name)
+			}
+			for _, d := range NormalizeDependencies(m.Dependencies) {
+				b, declared := m.Bindings[d.Binding]
+				next, composed := modules[b.Audience]
+				if !declared || !composed || AdmitMethod(m, d.Method, carried[name]) != nil {
+					continue
+				}
+				consumed := DependencyCarried(next, scope.Intersect(scope.Intersect(d.Scopes, BindingScopes(b)), next.ResourceKinds))
+				if len(consumed) == 0 {
+					continue
+				}
+				key := strings.Join([]string{next.Name, ReachDependency, "", m.Name, d.Method, d.Binding}, "\x00")
+				row, ok := rows[key]
+				if !ok {
+					row = &domain.ReachRow{Path: append(slices.Clone(paths[name]), next.Name), Module: next.Name, Via: ReachDependency, Declarer: m.Name, Method: d.Method, Binding: d.Binding}
+					rows[key] = row
+				}
+				before := textOf(row.Scopes)
+				row.Scopes = scope.Normalize(append(row.Scopes, consumed...))
+				grew = grew || !ok || textOf(row.Scopes) != before
+			}
+		}
+	}
+}
+
+// SameRow is whether two rows are the same place reached the same way: the
+// module, the way and the confinement, and for a dependency the one
+// declaration it is.
+func SameRow(a, b domain.ReachRow) bool {
+	return a.Module == b.Module && a.Via == b.Via && a.Confinement == b.Confinement && a.Declarer == b.Declarer && a.Method == b.Method && a.Binding == b.Binding
+}
+
+// SplitDependencies parts a reach into its rows that are no dependency and
+// its dependency rows, each by role.
+func SplitDependencies(reach map[string][]domain.ReachRow) (plain, dependencies map[string][]domain.ReachRow) {
+	plain, dependencies = map[string][]domain.ReachRow{}, map[string][]domain.ReachRow{}
+	for role, rows := range reach {
+		plain[role] = []domain.ReachRow{}
+		for _, row := range rows {
+			if row.Via == ReachDependency {
+				dependencies[role] = append(dependencies[role], row)
+			} else {
+				plain[role] = append(plain[role], row)
+			}
+		}
+	}
+	return plain, dependencies
 }
 
 // Through is what a capability holding held carries at next over one
@@ -328,6 +419,9 @@ type reachRowText struct {
 	Module      string       `json:"module"`
 	Via         string       `json:"via"`
 	Confinement string       `json:"confinement,omitempty"`
+	Declarer    string       `json:"declarer,omitempty"`
+	Method      string       `json:"method,omitempty"`
+	Binding     string       `json:"binding,omitempty"`
 	Scopes      []scopeLine  `json:"scopes,omitempty"`
 	Operations  []string     `json:"operations,omitempty"`
 	Policies    []policyLine `json:"policies,omitempty"`
@@ -366,7 +460,7 @@ func EncodeReach(reach map[string][]domain.ReachRow) (text, digest string, err e
 	for role, rows := range reach {
 		lines := []reachRowText{}
 		for _, r := range rows {
-			line := reachRowText{Path: r.Path, Module: r.Module, Via: r.Via, Confinement: r.Confinement, Operations: r.Operations}
+			line := reachRowText{Path: r.Path, Module: r.Module, Via: r.Via, Confinement: r.Confinement, Operations: r.Operations, Declarer: r.Declarer, Method: r.Method, Binding: r.Binding}
 			for _, sc := range scope.Normalize(r.Scopes) {
 				line.Scopes = append(line.Scopes, scopeText(sc))
 			}
@@ -404,7 +498,7 @@ func DecodeReach(text string) (map[string][]domain.ReachRow, error) {
 	for role, lines := range in {
 		rows := []domain.ReachRow{}
 		for _, l := range lines {
-			row := domain.ReachRow{Path: l.Path, Module: l.Module, Via: l.Via, Confinement: l.Confinement, Operations: l.Operations}
+			row := domain.ReachRow{Path: l.Path, Module: l.Module, Via: l.Via, Confinement: l.Confinement, Operations: l.Operations, Declarer: l.Declarer, Method: l.Method, Binding: l.Binding}
 			for _, s := range l.Scopes {
 				row.Scopes = append(row.Scopes, s.scope())
 			}
@@ -460,9 +554,12 @@ func ReachWidensWithin(approved, next map[string][]domain.ReachRow, declared dom
 			if row.Via != ReachRole {
 				at = strings.Join(row.Path, " > ")
 			}
-			i := slices.IndexFunc(approved[role], func(a domain.ReachRow) bool {
-				return a.Module == row.Module && a.Via == row.Via && a.Confinement == row.Confinement
-			})
+			if row.Via == ReachDependency {
+				// One declaration, named: an approval of another one at
+				// the same audience says nothing of this one.
+				at = fmt.Sprintf("%s for %s of %s through %s", at, row.Method, row.Declarer, row.Binding)
+			}
+			i := slices.IndexFunc(approved[role], func(a domain.ReachRow) bool { return SameRow(a, row) })
 			var was domain.ReachRow // a row the receipt does not hold lists nothing
 			if i >= 0 {
 				was = approved[role][i]
