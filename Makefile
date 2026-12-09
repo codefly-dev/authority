@@ -11,9 +11,12 @@ export CONFORMANCE_REQUIRE_CLAIM := 1
 verify: policy-gate unit role-plan playground-check scenarios
 
 # The build-time policy check: a published method that declares no method
-# policy, or two, fails here, before the hop refuses every call to it.
+# policy, or two, fails here, before the hop refuses every call to it. With
+# it, the cheapest check there is: no file carries a line an unresolved merge
+# left behind (tools/packagegate/markers.go).
 policy-gate:
 	cd tools/packagegate && go run ./cmd/policygate $(addprefix ../../,$(sort $(patsubst %/module.codefly.yaml,%,$(wildcard modules/*/module.codefly.yaml))))
+	cd tools/packagegate && go test -count=1 -run '^TestNoCommittedConflictMarkers$$' .
 
 # The two client implementations that reserve hop admissions in Postgres must
 # exercise the same real transport regression as the hosted Go/Python jobs.

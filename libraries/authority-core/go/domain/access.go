@@ -71,7 +71,9 @@ func (g AccessGrant) Live(now time.Time) bool {
 func (g AccessGrant) Gives(action string) bool { return slices.Contains(g.Actions, action) }
 
 // AccessGranted and AccessRevoked are the changes of an access grant a host
-// journals; AccessForgotten is an uninstalled installation's grants ended.
+// journals (access.Config.Journal); AccessForgotten is the grants on a
+// reference its module removed, ended. An uninstalled installation's grants
+// end in the transaction InstallationUninstalled is journaled in.
 const (
 	AccessGranted   EventKind = "access.granted"
 	AccessRevoked   EventKind = "access.revoked"

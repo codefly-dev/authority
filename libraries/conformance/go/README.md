@@ -176,7 +176,8 @@ is registered at the host.
 `AccessCase` embeds `SolutionPrincipalCase` (the cast and the host's own
 `Uninstall`, `RemoveFromTeam` and `RemoveFromOrganization`; a host that serves
 the session interface's `RemoveFixtureTeamMember` names no `RemoveFromTeam`,
-and the suite removes its member through the call, as `Admin`) and adds
+and the suite removes its member through the call, as `Admin`; a host that
+names `RemoveFromTeam` names `AddToTeam` beside it) and adds
 `CollectionKind`, `Advance` (the host's clock moved forward; nil waits in real
 time) and `InstalledRead` (a host's class of installed-content read bindings;
 nil when it has none). The suite delivers its own declarations for A, B, C and
@@ -202,7 +203,7 @@ a decision, `DECISION_DENIED`, whose reason names no resource.
 | --- | --- | --- |
 | H1 | a document shared with a person | allowed at every version with `BASIS_RESOURCE_GRANT`; its sibling in the same collection denied |
 | H2 | a share pinned to one version | that version allowed with `BASIS_VERSION_GRANT` alone; another version, and a question naming no version, denied; the pinned grant is its own row |
-| H3 | a share to a team | its members allowed; after `RemoveFromTeam` the leaver is denied on the next check and the other member is not |
+| H3 | a share to a team | its members allowed; after `RemoveFromTeam` the leaver is denied on the next check and the other member is not: the capability they were issued before the change is still allowed, as a fresh one is |
 | H4 | a grant expiring at T | allowed before with `valid_until_unix` at most T; denied once the clock passes T; an expiry in the past refused; an expired grant is nothing to revoke |
 | H5 | a grant on a collection | covers a document under it with `BASIS_ANCESTOR_GRANT`; under another collection denied; only the collection's owner or administrator grants it |
 | H6 | a grant on the document | still allowed after the document moves to another collection |
@@ -360,9 +361,44 @@ then runs these cases, each making its own grants:
 13. a child never widens the owner, the actions or the ids it narrowed to
 14. an existing resource joins the principal only by a transfer from the organization or its person, administered on that resource through the person's own grants, by a holder of write on the principal's data (fourteen named refusals)
 15. revoking a person's role stops their access at once, theirs alone; their old capabilities stay dead after a re-grant
-16. a team's role is its members' access; revoking it or leaving the team stops them at once; a direct grant survives the team's revoke. Its last step, `team_removal.go`, is the host removing a member from the team (the session interface's `RemoveFixtureTeamMember` called by the administrator where the host serves it, which the local authority does; the host's own `RemoveFromTeam` otherwise): the authority reads a person's teams from the host and ends nothing already issued unless the host tells it the person changed, so a host passes only if, by the next call, `Check` refuses with "revoked" what the member was issued through the team's role (their call through A, and the store's own hop on it, sealed to the store's installation), `ListResources` refuses it too, a fresh ask at A "holds no role", the session they had cast onto the team issues nothing and what it was issued is refused, a new cast is refused "could not grant", `ListCastableTeams` offers them the team no more, the capability they held through the role granted to them directly on B is refused with the rest and that role is issued again, freshly, and another member of the team is untouched; where the host serves the membership calls, the member themself, another member, a member who administers nothing, another organisation's administrator and a call with no bearer are each refused and change nothing, and a person put back (`AddFixtureTeamMember`) is issued through the team's role again while nothing issued before they left is revived
+16. a team's role is its members' access; revoking it or leaving the team stops them at once; a direct grant survives the team's revoke. Its last step, `team_removal.go`, is the host removing a member from the team (the session interface's `RemoveFixtureTeamMember` called by the administrator where the host serves it, which the local authority does; the host's own `RemoveFromTeam` otherwise): the authority reads a person's teams from the host and ends nothing already issued unless the host tells it the person changed, so a host passes only if, by the next call, `Check` refuses with "revoked" what the member was issued through the team's role (their call through A, and the store's own hop on it, sealed to the store's installation), `ListResources` refuses it too, a fresh ask at A "holds no role", the session they had cast onto the team issues nothing and what it was issued is refused, a new cast is refused "could not grant", `ListCastableTeams` offers them the team no more, the capability they held through the role granted to them directly on B is refused with the rest and that role is issued again, freshly, and another member of the team is untouched (the capability they were issued **before** the change still checks and is hopped on after it, and after the leaver is put back: a membership change ends the capabilities of the person it changed and nobody else's, so a host that ends every capability of the organisation on it fails here); where the host serves the membership calls, the member themself, another member, a member who administers nothing, another organisation's administrator and a call with no bearer are each refused and change nothing, and a person put back (`AddFixtureTeamMember`) is issued through the team's role again while nothing issued before they left is revived
 17. a person leaving the organization loses the solution's data at once
 18. uninstalling disables the principal at once and its data stays owned; old capabilities (a person's, the agent's, a parent's children) stay dead after reinstall and re-grant
+
+### Team membership: the cases registered by name (2026-12-09)
+
+Four cases of `RunSolutionPrincipalTarget` (`team_membership.go`), run after
+case 16, are registered by name in `profile_cases.go` (`principalCases`,
+profile `installations`): unregistered, one fails by name; claimed and never
+run, it fails the claim. Each asserts through `Issue` and `Check` on
+capabilities the people were issued, and reads no revision, epoch or store of
+the host, so a host that keeps membership in a database or an identity
+provider is held to what one that keeps it in memory is. They take
+`TeamLeaver` out of `Team` and put them back: over
+`RemoveFixtureTeamMember` / `AddFixtureTeamMember` where the host serves them,
+and by the fixture's `RemoveFromTeam` and **`AddToTeam`** otherwise (a host
+that names `RemoveFromTeam` and no `AddToTeam` fails the three cases that put
+a member back, each naming the missing fixture).
+
+| Case | What a host must do to pass |
+| --- | --- |
+| a member put back in a team is issued afresh, and nothing issued before they left is revived | Putting a member back makes them a member from the next `Issue`, and revives nothing: their call through the team's role, the store's hop on it and the call made as the team (a cast) stay refused at `Check`, at the store's methods and at a hop, before and after the fresh issuance; leaving again ends the fresh capability too. Needs `AddToTeam` (or the wire call) |
+| a membership change racing issuance leaves no capability standing | Four callers are issued capabilities through the team's role while the member is removed, three times over. Once the removal has returned, every capability any of them was issued is refused `PermissionDenied` at `Check`, no hop is issued on any, and a fresh ask "holds no role". A host must make the read of membership and the read of what a capability is sealed to one consistent step (or move what it is sealed to after the membership write commits), so an issuance that read the old membership never signs a capability that outlives the removal. An issuance that fails during the race must fail `PermissionDenied`, `Aborted` or `Unavailable`. Needs `AddToTeam` |
+| a role held through a team is the team's role and no more, for its members and nobody else | A member holds exactly the team's role on the installation it was granted on (`ListHeld`, `Check` at the store and its methods); an ask beyond it is refused "widens", never trimmed, at the solution's hop and the store's; the member grants, revokes and lists no role (`PermissionDenied`) and the grants are unchanged; they hold no role on another installation; a person outside the team holds nothing through it and is not offered it to act as. No membership change |
+| a team reaches nobody outside its organisation, and a membership change in one organisation ends nothing in another | Another organisation's administrator granting this organisation's team a role on their own installation is refused "not a team of" and lists no such grant, cannot be cast onto the team and is not offered it; a capability of the other organisation, issued first, still checks and is hopped on after a member is put in the team here, removed from it, and after the team's role is revoked and granted again. Needs `AddToTeam` |
+
+What the suite already held and these do not repeat: removal takes effect on
+the next `Check` (case 16, `team_removal.go`); a role held through a team
+ends with membership and with the team's grant (case 16, `role_union.go`);
+a cast holds its team's role alone (`team_cast.go`).
+
+**Over-revocation is not conformant.** The contract ends, on a membership
+change, the capabilities of the person whose membership changed (the core's
+`PersonChanged`: "every capability the person holds"), as a revoked role ends
+its subject's and "nobody else's" (repository README, "Roles and the permission matrix"). A host
+may not move the whole organisation's revision on a team membership change:
+case 16 and H3 now check a capability another member was issued before the
+change, and it must stand.
 
 The modules' side is no longer a target: the readers now honour owners and
 their tests run by default. `libraries/hop/go` `owner_test.go` (the stamp never
@@ -467,10 +503,11 @@ everything it runs, as before.
 
 What the claim tracks, and what it does not:
 
-- **Tracked by name:** every case of `Run` / `RunParallel`. A required
-  fixture a host omits fails its case, as before.
+- **Tracked by name:** every case of `Run` / `RunParallel`, and the four
+  team-membership cases of `RunSolutionPrincipalTarget` (`principalCases`).
+  A required fixture a host omits fails its case, as before.
 - **Tracked as a whole:** `RunSolutionPrincipalTarget`, `RunArtifacts` and
-  `RunAccess`. `Main` knows each was called, not which of its subtests ran;
+  `RunAccess`. `Main` knows each was called, not which of its other subtests ran;
   their own fixture checks fail a missing fixture.
 - **Not required:** `RunAccessRevisions`.
 - **Still skipped inside a claimed profile**, each naming why, where the
@@ -508,7 +545,10 @@ package whole.
 
 A new case of `Run` is registered in `profile_cases.go` in the change that
 adds it: unregistered, it fails by name on every host, and this package's
-`TestEveryCaseOfTheHostSuiteIsInOneProfile` fails before that. A new profile
+`TestEveryCaseOfTheHostSuiteIsInOneProfile` fails before that. A case of
+`RunSolutionPrincipalTarget` added through `sp.run` is registered in
+`principalCases` the same way
+(`TestEveryNamedCaseOfTheSolutionPrincipalSuiteIsInOneProfile`). A new profile
 or entry point is one entry in `profiles.go`.
 
 The composition case "a delivery that is unsigned, or changed after it was

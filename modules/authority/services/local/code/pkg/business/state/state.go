@@ -284,6 +284,8 @@ type State struct {
 	// unattended is the host's synthetic identities, agent tool declarations
 	// and the decisions it was told (unattended.go).
 	unattended *unattended
+	// accessJournal is the changes of the access grants (accessjournal.go).
+	accessJournal *accessJournal
 	// services is what modules filed through the optional host interfaces,
 	// audit and notification (hostservices.go): never read by a decision.
 	services *hostServices
@@ -342,10 +344,12 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 	// An uninstall forgets the installation's access grants in its own
 	// transaction: the store carries both, and a reinstall revives none.
 	cfg.Journal = forgetSeating(access.Journal(cfg.Journal))
-	// The local authority serves the kill switches. It keeps no journal of
-	// any change (the hook above forgets access grants and records nothing):
-	// its record of a suspension is the suspension history itself, which is
-	// never deleted (README, "Kill switches").
+	// The local authority serves the kill switches. It keeps no journal of a
+	// change of authority (the hook above forgets access grants and records
+	// nothing): its record of a suspension is the suspension history itself,
+	// which is never deleted (README, "Kill switches"). Changes of the access
+	// grants are journaled through the access core's own hook
+	// (accessJournal, below).
 	cfg.Suspensions = true
 	// Work nobody is present for: the fixture's synthetic identities and
 	// agent tool declarations, and every decision kept (unattended.go).
@@ -382,14 +386,15 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 	// behind the store (FreezeAccessReads); the store is the newest state,
 	// which serves every revision minimum the reader has not reached.
 	lag := memstore.Lagging(store)
-	grants, err := access.New(svc, lag, access.Config{Clock: svc.Now, MinRevisions: true, Primary: store})
+	journal := &accessJournal{}
+	grants, err := access.New(svc, lag, access.Config{Clock: svc.Now, MinRevisions: true, Primary: store, Journal: journal.record})
 	if err != nil {
 		return nil, err
 	}
 	state = &State{store: store, svc: svc, access: grants, accessLag: lag, attester: attester, audience: audience, trustDomain: runTrustDomain(anchor),
 		orgs: map[string]string{}, people: map[string]Person{}, byToken: map[string]string{}, roles: map[string]Role{},
 		sessions: map[string]Session{}, deliveries: map[string]*appliedDelivery{}, Approvals: &MemoryApprovals{},
-		unattended: extras, services: newHostServices(),
+		unattended: extras, services: newHostServices(), accessJournal: journal,
 		groupVersions: map[string]uint64{}, applied: map[string]authority.AppliedGroups{}, baselines: map[string]uint64{}, providerBaselines: map[string]uint64{}, ended: map[string]time.Time{}}
 	extras.unbound = state.unboundAgentTools
 	state.endedRetention = cmp.Or(cfg.MaxTTL, authority.DefaultMaxTTL) + endedAllowance

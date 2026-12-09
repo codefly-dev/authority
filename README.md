@@ -505,7 +505,14 @@ kept verifying, and kept being admitted by `Check`, until it expired; only
 `ListResources`, read at the time of the call, answered it nothing. A module
 that reads what admitted a call instead of asking `ListResources` relies on
 `Check`, which now refuses it. The subject's other capabilities sealed to
-those installations are issued again; nobody else's are touched. Uninstall,
+those installations are issued again; nobody else's are touched. A change of
+team membership is held to the same rule (2026-12-09): it ends the
+capabilities of the person whose membership changed (`PersonChanged` moves
+that person's epoch) and no other member's, so a host that moves the whole
+organisation's revision on it does not conform; the suite now checks a
+capability another member was issued before the change
+([conformance README](libraries/conformance/go/README.md), "Team
+membership"). Uninstall,
 detachment, a narrowing delivery, an approved upgrade and a re-convergence
 move the organisation's revision, which every capability carries, and always
 ended such a hop.
@@ -1238,6 +1245,21 @@ suite both hosts run, and `conformance.RunAccessRevisions`
 the one a host that serves minimums also runs (R1 to R16); the local authority runs both
 in `plugins/registry_test/access_test.go`. `storetest.RunAccess` and
 `storetest.RunAccessSequence` are the contract every `access.Store` meets.
+
+**The access core journals inside its transaction (2026-12-09).**
+`access.Config.Journal` is the access core's equivalent of
+`authority.Config.Journal`: a grant made or refreshed
+(`access.granted`), a revoke (`access.revoked`) and a forget that ended at
+least one grant (`access.forgotten`) each call it last in the write
+transaction, with the transaction the host's store opened, so a host writes
+its audit record with the change and no longer wraps the store's transaction
+to do it. A journal that fails aborts the change; nil journals nothing.
+`TestAGrantAndItsJournalRecordCommitOrFailTogether`
+(`libraries/authority-core/go/access/journal_test.go`) holds both halves:
+the record the journal wrote is rolled back with a refused change, and
+committed with an accepted one. The local authority records through it, in
+memory and bounded (`State.AccessChanges`), and its access suite run checks
+each kind was journaled.
 
 ## The edge: the browser's origin (2026-10-23)
 
@@ -2870,11 +2892,16 @@ Before this, the gate caught a method with no policy and passed one that
 declared two, and an OpenAPI route passed by carrying the extension, whatever
 was written in it.
 
+`make policy-gate` also fails on a committed merge-conflict marker
+(2026-12-09): `TestNoCommittedConflictMarkers` (`tools/packagegate`) reads
+every file of the repository and names each line that begins with seven `<`,
+`|` or `>`, or is exactly seven `=`. It runs with the module's tests in CI.
+
 ### The invariant catalogue
 
 [`docs/invariants.md`](docs/invariants.md) lists each security property the
 contract promises, its status (held, partly, open) and the conformance case
-or test that holds it: 51 today, 31 held, 12 partly, 8 open. The partly-held
+or test that holds it: 85 today, 61 held, 22 partly, 2 open. The partly-held
 and open rows say what is missing and where it is expected from.
 `TestTheInvariantCatalogueCitesWhatExists`
 (`libraries/conformance/go/catalogue_test.go`) fails when a cited case or

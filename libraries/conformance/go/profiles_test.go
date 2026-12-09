@@ -69,6 +69,87 @@ func TestEveryCaseOfTheHostSuiteIsInOneProfile(t *testing.T) {
 	}
 }
 
+// The cases the solution-principal suite registers by name are held the same
+// way: each sp.run names a registered case, each registration is a case
+// sp.run names, and no name is a case of the host suite too (a claim records
+// what ran by name).
+func TestEveryNamedCaseOfTheSolutionPrincipalSuiteIsInOneProfile(t *testing.T) {
+	fset := token.NewFileSet()
+	packages, err := parser.ParseDir(fset, ".", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := map[string]bool{}
+	for _, pkg := range packages {
+		for path, file := range pkg.Files {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok || len(call.Args) != 3 {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "run" {
+					return true
+				}
+				if x, ok := sel.X.(*ast.Ident); !ok || x.Name != "sp" {
+					return true
+				}
+				name, ok := literal(call.Args[1])
+				if !ok {
+					t.Errorf("%s: sp.run is given a name that is not a literal, so its registration cannot be read", fset.Position(call.Pos()))
+					return true
+				}
+				named[name] = true
+				return true
+			})
+		}
+	}
+	if len(named) == 0 {
+		t.Fatal("the source scan found no sp.run: it no longer reads the solution-principal suite's named cases")
+	}
+	for name := range named {
+		if _, ok := principalCases[name]; !ok {
+			t.Errorf("case %q is in no profile: register it in profile_cases.go (principalCases)", name)
+		}
+	}
+	for name, p := range principalCases {
+		if !named[name] {
+			t.Errorf("profile_cases.go registers %q, which no sp.run of the suite is named", name)
+		}
+		if _, both := hostCases[name]; both {
+			t.Errorf("case %q is registered for the host suite and for the solution-principal suite", name)
+		}
+		if !slices.Contains(suites[SuiteSolutionPrincipal].Profiles, p) {
+			t.Errorf("case %q is registered in %q, which the solution-principal suite does not span", name, p)
+		}
+	}
+	// Unregistered, a case fails by name; registered and never run, it fails the claim.
+	if _, err := (*claim)(nil).admitIn(principalCases, "a case nobody registered"); err == nil || !strings.Contains(err.Error(), "a case nobody registered") {
+		t.Fatalf("an unregistered case is admitted, or refused without its name: %v", err)
+	}
+	cl, err := newClaim(Core, Installations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.enter(SuiteSolutionPrincipal); err != nil {
+		t.Fatal(err)
+	}
+	for name := range principalCases {
+		if missing := cl.missing(); !slices.ContainsFunc(missing, func(m string) bool { return strings.Contains(m, strconv.Quote(name)) }) {
+			t.Fatalf("the claim does not miss %q, which never ran: %v", name, missing)
+		}
+		if admitted, err := cl.admitIn(principalCases, name); err != nil || !admitted {
+			t.Fatalf("%q is not admitted under a claim of its profile: %v", name, err)
+		}
+		if missing := cl.missing(); slices.ContainsFunc(missing, func(m string) bool { return strings.Contains(m, strconv.Quote(name)) }) {
+			t.Fatalf("the claim still misses %q after it ran: %v", name, missing)
+		}
+	}
+}
+
 type runNames struct {
 	exact    []string    // c.run(t, f, "name", …)
 	composed [][2]string // c.run(t, f, "prefix"+x+"suffix", …)

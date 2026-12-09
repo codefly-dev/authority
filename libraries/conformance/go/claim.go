@@ -98,8 +98,11 @@ func (cl *claim) enter(suite Suite) error {
 // admit answers whether a case of the host suite runs under the claim. A case
 // no profile registers is an error whatever is claimed: the registry is what
 // a claim is read against, so nothing runs outside it.
-func (cl *claim) admit(name string) (bool, error) {
-	profile, ok := hostCases[name]
+func (cl *claim) admit(name string) (bool, error) { return cl.admitIn(hostCases, name) }
+
+// admitIn is admit for the cases one entry point registers by name.
+func (cl *claim) admitIn(cases map[string]Profile, name string) (bool, error) {
+	profile, ok := cases[name]
 	if !ok {
 		return false, fmt.Errorf("conformance: case %q is in no profile: register it in profile_cases.go", name)
 	}
@@ -115,8 +118,9 @@ func (cl *claim) admit(name string) (bool, error) {
 }
 
 // missing is what a claim leaves unproven after a whole run: each required
-// entry point that never ran and, once the host suite ran, each of its cases
-// of a claimed profile that did not.
+// entry point that never ran and, once an entry point that registers cases by
+// name ran (the host suite, and the solution-principal suite's team
+// membership cases), each of its cases of a claimed profile that did not.
 func (cl *claim) missing() []string {
 	cl.mu.Lock()
 	defer cl.mu.Unlock()
@@ -127,12 +131,14 @@ func (cl *claim) missing() []string {
 				out = append(out, fmt.Sprintf("profile %s is claimed and %s never ran", p, suite))
 			}
 		}
-		if !cl.entered[SuiteHost] {
-			continue
-		}
-		for _, name := range casesOf(p) {
-			if !cl.ran[name] {
-				out = append(out, fmt.Sprintf("profile %s is claimed and its case %q never ran", p, name))
+		for suite, cases := range map[Suite]map[string]Profile{SuiteHost: hostCases, SuiteSolutionPrincipal: principalCases} {
+			if !cl.entered[suite] {
+				continue
+			}
+			for name, profile := range cases {
+				if profile == p && !cl.ran[name] {
+					out = append(out, fmt.Sprintf("profile %s is claimed and its case %q never ran", p, name))
+				}
 			}
 		}
 	}

@@ -24,6 +24,7 @@ import (
 	"gateway/plugins/installation"
 	"gateway/plugins/session"
 
+	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	conformance "github.com/codefly-dev/authority/libraries/conformance/go"
 )
 
@@ -31,8 +32,22 @@ func TestTheLocalAuthorityPassesTheAccessSuite(t *testing.T) {
 	// A host of its own, on a clock of its own: it runs beside the other
 	// suites of this package, which each build theirs.
 	t.Parallel()
-	conn, descriptors, f := accessHost(t)
+	k, conn, descriptors, f := accessKit(t)
 	conformance.RunAccess(t, conn, descriptors, f)
+	// The suite's grants, revokes and forgets went through the access core,
+	// whose journal hook this host records them by: each is there, named.
+	seen := map[domain.EventKind]int{}
+	for _, e := range k.State.AccessChanges() {
+		if e.Organization == "" || e.Actor == "" || e.Subject == "" || e.Detail["kind"] == "" || e.Detail["resource_id"] == "" {
+			t.Fatalf("an access change was journaled without naming where, who or what: %+v", e)
+		}
+		seen[e.Kind]++
+	}
+	for _, kind := range []domain.EventKind{domain.AccessGranted, domain.AccessRevoked, domain.AccessForgotten} {
+		if seen[kind] == 0 {
+			t.Fatalf("the access suite ran and the host journaled no %s: %v", kind, seen)
+		}
+	}
 }
 
 // The local authority serves revision minimums: a decision asked with one is
@@ -48,6 +63,13 @@ func TestTheLocalAuthorityPassesTheAccessRevisionSuite(t *testing.T) {
 // accessHost is a local authority of its own serving the access interface,
 // and the fixture the access suites run on.
 func accessHost(t *testing.T) (*grpc.ClientConn, []byte, conformance.AccessCase) {
+	t.Helper()
+	_, conn, descriptors, f := accessKit(t)
+	return conn, descriptors, f
+}
+
+// accessKit is accessHost with the host itself, for what a test reads of it.
+func accessKit(t *testing.T) (*testkit.Kit, *grpc.ClientConn, []byte, conformance.AccessCase) {
 	t.Helper()
 	// The suite moves the host's clock to pass a grant's expiry: the kit's
 	// own readable epoch, advancing with the wall clock, plus what it asked.
@@ -88,7 +110,7 @@ func accessHost(t *testing.T) (*grpc.ClientConn, []byte, conformance.AccessCase)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return conn, descriptors, conformance.AccessCase{
+	return k, conn, descriptors, conformance.AccessCase{
 		SolutionPrincipalCase: conformance.SolutionPrincipalCase{
 			Organization: "acme", OtherOrganization: "globex", Generation: 1,
 			A:     conformance.SolutionUnderTest{Solution: "principal-a", Credential: k.Credential(t, "principal-a")},

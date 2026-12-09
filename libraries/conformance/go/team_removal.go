@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // teamRemoval is the host removing a member from a team: over the session
@@ -30,7 +31,11 @@ import (
 //     through what they are issued from then on: the capability they held
 //     through the role granted to them directly on B is refused with the
 //     others, naming the revocation, and that role is issued again, freshly;
-//     another member of the team is untouched;
+//     another member of the team is untouched: the capability they were
+//     issued BEFORE the change still checks after it, and hops, as well as
+//     a fresh one being issued. A host that ends every capability of the
+//     organisation on one member's removal fails here: a membership change
+//     ends the capabilities of the person it changed, nobody else's;
 //   - where the host serves the membership calls, the call is the
 //     administrator's alone (the leaver, another member and another
 //     organisation's administrator are each refused and change nothing),
@@ -58,8 +63,10 @@ func (sp *principalSuite) teamRemoval(t *testing.T) {
 		t.Fatalf("a member must be able to act as their team: %v", err)
 	}
 	asTeam := sp.must(t)(sp.through(t, as, A, "store"))
+	// Another member's capability, issued before the change: it must outlive it.
+	stays := sp.must(t)(sp.through(t, f.TeamMember, A, "store"))
 	for name, capability := range map[string]error{"the call through the team's role": sp.check(through), "the store's hop on it": sp.check(deeper),
-		"the call through their own role": sp.check(own), "the call made as the team": sp.check(asTeam)} {
+		"the call through their own role": sp.check(own), "the call made as the team": sp.check(asTeam), "another member's call": sp.check(stays)} {
 		if capability != nil {
 			t.Fatalf("%s is refused while they are a member: %v", name, capability)
 		}
@@ -86,6 +93,7 @@ func (sp *principalSuite) teamRemoval(t *testing.T) {
 	// The role held directly survives, through a fresh capability only.
 	refused(t, sp.check(own), codes.PermissionDenied, "revoked")
 	exactOwnedScope(t, msg(sp.must(t)(sp.through(t, leaver, B, "store")), "context"), f.Kind, []string{"read"}, sp.principal(t, f.Organization, B))
+	sp.untouched(t, stays, "removing one member from the team")
 	exactOwnedScope(t, msg(sp.must(t)(sp.through(t, f.TeamMember, A, "store")), "context"), f.Kind, []string{"read"}, sp.principal(t, f.Organization, A))
 
 	if !sp.membershipOverTheWire() {
@@ -100,6 +108,7 @@ func (sp *principalSuite) teamRemoval(t *testing.T) {
 	}
 	refused(t, sp.check(through), codes.PermissionDenied, "revoked")
 	refused(t, sp.check(deeper), codes.PermissionDenied, "revoked")
+	sp.untouched(t, stays, "putting one member back in the team")
 	// The call is the organisation's administrator's alone, on their own
 	// session: anybody else is refused and the member stays.
 	change := map[string]any{"team_id": f.Team, "person_id": sp.personID(t, leaver)}
@@ -132,6 +141,19 @@ func (sp *principalSuite) teamRemoval(t *testing.T) {
 	_, err = sp.root(t, leaver, A)
 	refused(t, err, codes.PermissionDenied, "holds no role")
 	exactOwnedScope(t, msg(sp.must(t)(sp.through(t, leaver, B, "store")), "context"), f.Kind, []string{"read"}, sp.principal(t, f.Organization, B))
+}
+
+// untouched requires a capability another person was issued before a change
+// to check after it, and to be hopped on: a change to one person's membership
+// ends that person's capabilities and nobody else's.
+func (sp *principalSuite) untouched(t *testing.T, capability protoreflect.Message, change string) {
+	t.Helper()
+	if err := sp.check(capability); err != nil {
+		t.Fatalf("%s ended a capability another person already held: %v: a membership change ends the capabilities of the person it changed, and nobody else's (a host that moves the whole organisation's revision on it revokes more than the contract allows)", change, err)
+	}
+	if _, err := sp.hop(t, capability); err != nil {
+		t.Fatalf("%s refused the hop on a capability another person already held: %v", change, err)
+	}
 }
 
 // sessionService is the session interface's service.

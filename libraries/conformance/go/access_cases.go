@@ -64,7 +64,7 @@ func (as *accessSuite) cases(t *testing.T) {
 		as.allowed(t, as.token(t, f.TeamMember, A), da, "BASIS_RESOURCE_GRANT")
 		as.allowed(t, as.token(t, f.TeamLeaver, A), da, "BASIS_RESOURCE_GRANT")
 		as.denied(t, as.token(t, carol, A), da)
-		before := as.token(t, f.TeamLeaver, A)
+		before, stays := as.token(t, f.TeamLeaver, A), as.token(t, f.TeamMember, A)
 		as.removeFromTeam(t, f.TeamLeaver, f.Team)
 		// What they were issued as a member decides nothing more, and a
 		// capability issued since is denied the team's grant.
@@ -72,6 +72,9 @@ func (as *accessSuite) cases(t *testing.T) {
 			t.Fatal("a capability issued before the member left the team is still allowed by the team's grant")
 		}
 		as.denied(t, as.token(t, f.TeamLeaver, A), da)
+		// The member who stayed is untouched: the capability they were issued
+		// before the change is still allowed, as a fresh one is.
+		as.allowed(t, stays, da, "BASIS_RESOURCE_GRANT")
 		as.allowed(t, as.token(t, f.TeamMember, A), da, "BASIS_RESOURCE_GRANT")
 	})
 	t.Run("H4 a grant expiring at T is held before T and not after the clock passes it", func(t *testing.T) {

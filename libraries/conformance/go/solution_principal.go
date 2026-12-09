@@ -87,7 +87,8 @@ import (
 //     (the interface has none). RemoveFromTeam: the host's own path to take
 //     a member out of a team, for a host that does not serve the session
 //     interface's RemoveFixtureTeamMember; a host that serves it names none,
-//     and the suite calls it as Admin. The suite removes
+//     and the suite calls it as Admin. AddToTeam: the host's own path to
+//     put that member back, named with RemoveFromTeam. The suite removes
 //     TwoTeamMember from Team and deletes SecondTeam, nothing else. Install
 //     must converge for the suite's solutions.
 type SolutionPrincipalCase struct {
@@ -105,7 +106,12 @@ type SolutionPrincipalCase struct {
 	Existing                                       string
 	Uninstall                                      func(ctx context.Context, installationID string) error
 	RemoveFromTeam                                 func(ctx context.Context, personID, team string) error
-	RemoveFromOrganization                         func(ctx context.Context, personID string) error
+	// AddToTeam is the host's own path to put a member back in a team, for a
+	// host that names RemoveFromTeam: the team-membership cases that need a
+	// member back fail by name without it. A host that serves the session
+	// interface's AddFixtureTeamMember names none.
+	AddToTeam              func(ctx context.Context, personID, team string) error
+	RemoveFromOrganization func(ctx context.Context, personID string) error
 	// DeleteTeam deletes a team of Organization as the host does: nobody is
 	// a member of it afterwards and it is granted nothing more.
 	DeleteTeam                  func(ctx context.Context, team string) error
@@ -550,6 +556,7 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 			sp.teamRemoval(t)
 		})
 	})
+	sp.teamMembership(t)
 	t.Run("a member of two teams granted different roles on one installation holds both roles and the union of their scopes at every audience; cast onto one team they hold that team's alone; revoking one team's role leaves the other's and ends the capabilities issued before", func(t *testing.T) {
 		if f.SecondTeam == "" || f.SecondTeam == f.Team || f.TwoTeamMember == "" {
 			t.Fatal("required conformance fixture missing: SecondTeam, another team than Team, and TwoTeamMember, a member of both")
