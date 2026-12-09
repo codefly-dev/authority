@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
@@ -29,34 +30,44 @@ const SyntheticPrefix = "synthetic:"
 // delegation id (rootSession). A module does not parse either: it reads the
 // synthetic answer of Check (IsSynthetic).
 //
-// After the prefix the root session names the mint and the workload that
-// asked for it ("synthetic:<mint>@<minter>", syntheticSession): the minter
+// After the prefix the root session names the mint, the release of the
+// workload that asked for it and that workload's module
+// ("synthetic:<mint>@<generation>@<minter>", syntheticSession): the minter
 // acts on nothing in the chain, and is the one workload that holds what it
-// minted, so its suspension has to find the capability (suspendedIn).
+// minted, so its suspension has to find the capability (suspendedIn), a
+// suspension of the one release that minted included.
 const SyntheticSessionPrefix = SyntheticPrefix
 
-// syntheticMinterSeparator parts the mint's id from the minter's name in a
-// minted capability's root session. A minter's name follows the first one.
+// syntheticMinterSeparator parts the mint's id, the minter's generation and
+// the minter's name in a minted capability's root session. The name follows
+// the second one.
 const syntheticMinterSeparator = "@"
 
 // syntheticSession is the root session of a capability minted for a
-// synthetic identity by minter, the module whose workload asked.
-func syntheticSession(mint, minter string) (string, error) {
+// synthetic identity by minter, the module whose workload asked, delivered
+// at generation then.
+func syntheticSession(mint, minter string, generation uint64) (string, error) {
 	if mint == "" || strings.Contains(mint, syntheticMinterSeparator) {
 		return "", fmt.Errorf("authority: the host's NewID answered %q, which cannot name a synthetic mint: an id is not empty and holds no %q", mint, syntheticMinterSeparator)
 	}
-	return SyntheticSessionPrefix + mint + syntheticMinterSeparator + minter, nil
+	return SyntheticSessionPrefix + mint + syntheticMinterSeparator + strconv.FormatUint(generation, 10) + syntheticMinterSeparator + minter, nil
 }
 
 // syntheticMinter is the module whose workload minted the capability wc
-// descends from: none for a capability that is not synthetic, or whose root
-// session names none.
-func syntheticMinter(wc *basev1.WorkContextV1) string {
+// descends from, and the generation it was delivered at then: no module for
+// a capability that is not synthetic, or whose root session does not name
+// both.
+func syntheticMinter(wc *basev1.WorkContextV1) (minter string, generation uint64) {
 	if !syntheticRoot(wc) {
-		return ""
+		return "", 0
 	}
-	_, minter, _ := strings.Cut(strings.TrimPrefix(rootSession(wc), SyntheticSessionPrefix), syntheticMinterSeparator)
-	return minter
+	_, rest, _ := strings.Cut(strings.TrimPrefix(rootSession(wc), SyntheticSessionPrefix), syntheticMinterSeparator)
+	release, minter, named := strings.Cut(rest, syntheticMinterSeparator)
+	generation, err := strconv.ParseUint(release, 10, 64)
+	if !named || err != nil {
+		return "", 0
+	}
+	return minter, generation
 }
 
 // IsSyntheticID is whether id is in the namespace of synthetic identities.
@@ -198,6 +209,16 @@ func (s *Service) issueForSynthetic(ctx context.Context, w Workload, id string, 
 	if w.Module == "" || !slices.Contains(identity.Minters, w.Module) {
 		return Issued{}, domain.Refuse("%s is not allowlisted to mint synthetic identity %s", cmp.Or(w.Module, "the caller"), id)
 	}
+	// The minter is something a kill switch can name: a delivered module
+	// installed at the identity's organization. An allowlist entry that is
+	// neither would mint what no suspension could stop.
+	var minter domain.Module
+	if err := s.store.Read(ctx, func(tx Tx) (err error) {
+		minter, err = minterStands(tx, identity.Organization, w.Module)
+		return err
+	}); err != nil {
+		return Issued{}, err
+	}
 	// The host's own store, under no overlay: the id is nobody else's. A
 	// person, a module, an installation's principal or a client holding it is
 	// a host that broke the namespace, and nothing is minted over it.
@@ -230,7 +251,7 @@ func (s *Service) issueForSynthetic(ctx context.Context, w Workload, id string, 
 			return Issued{}, domain.Refuse("synthetic identity %s is tied to organization %s and is minted nowhere else: not at %s", id, identity.Organization, asked)
 		}
 	}
-	session, err := syntheticSession(s.cfg.NewID(), w.Module)
+	session, err := syntheticSession(s.cfg.NewID(), w.Module, minter.Generation)
 	if err != nil {
 		return Issued{}, err
 	}
@@ -244,13 +265,36 @@ func syntheticRoot(wc *basev1.WorkContextV1) bool {
 	return wc.GetOwnerPrincipalKind() == "human" && strings.HasPrefix(rootSession(wc), SyntheticSessionPrefix)
 }
 
+// minterStands refuses a minter no kill switch could name at org: a module
+// that is not delivered (never, or withdrawn since), or that org does not
+// hold an active installation of. It is what Suspend requires of an agent
+// (suspensionSubject), read at the mint and at every presentation of what
+// was minted, so a synthetic capability never outlives the reach of its
+// minter's suspension.
+func minterStands(tx Tx, org, minter string) (domain.Module, error) {
+	m, err := tx.ModuleNamed(minter)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.Module{}, domain.Refuse("%s mints no synthetic identity at %s: it is no delivered module, so nothing could suspend it", minter, org)
+	}
+	if err != nil {
+		return domain.Module{}, err
+	}
+	inst, err := installationOf(tx, org, m.Name)
+	if errors.Is(err, domain.ErrNotFound) || (err == nil && inst.Status != domain.Active) {
+		return domain.Module{}, domain.Refuse("%s mints no synthetic identity at %s: it is not installed there, so nothing could suspend it there", minter, org)
+	}
+	return m, err
+}
+
 // syntheticOfClaims holds a presented capability to what its owner is now.
 // One minted for a synthetic identity is refused once the identity is no
 // longer configured at its organization; one whose owner is in the reserved
 // namespace without descending from such a mint is refused, since no session
 // and no delegation of a person carries one; one marked as minted whose
 // owner is outside the namespace is refused, since no mint makes one; and
-// one that names no minter is refused, since every mint names its own.
+// one that names no minter is refused, since every mint names its own; and
+// one whose minter is no longer a delivered module installed at the
+// organization is refused (minterStands).
 func syntheticOfClaims(tx Tx, wc *basev1.WorkContextV1) error {
 	if wc.GetOwnerPrincipalKind() != "human" {
 		return nil
@@ -262,10 +306,17 @@ func syntheticOfClaims(tx Tx, wc *basev1.WorkContextV1) error {
 	case minted != reserved:
 		return domain.Refuse("%s: only a capability minted for a synthetic identity names one as its owner, and it names nobody else", owner)
 	}
-	if syntheticMinter(wc) == "" {
+	minter, _ := syntheticMinter(wc)
+	if minter == "" {
 		// Every mint names its minter: one that names none is no mint of
 		// this authority's, and nothing could stop it with its minter.
 		return domain.Refuse("the capability for synthetic identity %s names no workload that minted it", owner)
+	}
+	// What a minter minted ends with the minter: withdrawn, or uninstalled
+	// at the organization, it can no longer be suspended there, so nothing
+	// it minted is honoured for the rest of its window.
+	if _, err := minterStands(tx, wc.GetTenantId(), minter); err != nil {
+		return err
 	}
 	p, err := memberRecord(tx, wc.GetTenantId(), owner)
 	if errors.Is(err, domain.ErrNotFound) {

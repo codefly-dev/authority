@@ -93,6 +93,9 @@ func TestASuspensionStopsUnattendedWork(t *testing.T) {
 		{"the workload that minted, at another release", func(*harness) authority.SuspendRequest {
 			return authority.SuspendRequest{Kind: domain.SubjectAgent, Subject: "ledger", Generation: 2}
 		}, false, "agent ledger at generation 2", nil},
+		{"the installation of the workload that minted", func(h *harness) authority.SuspendRequest {
+			return authority.SuspendRequest{Kind: domain.SubjectInstallation, Subject: h.installationOf("ledger")}
+		}, false, "installation ", []string{ledgerRoot, ledgerHop}},
 		{"the synthetic identity, as a person is", func(*harness) authority.SuspendRequest {
 			return authority.SuspendRequest{Kind: domain.SubjectPerson, Subject: smoke}
 		}, false, "person " + smoke, []string{storeRoot, storeHop, ledgerRoot, ledgerHop}},
@@ -203,8 +206,8 @@ func TestASyntheticMintNamesItsMinter(t *testing.T) {
 	t.Parallel()
 	s := newSynthetic(t)
 	issued := s.must(s.mint("store", smoke, authority.IssueRequest{}))
-	if got, want := issued.Context.GetSessionId(), authority.SyntheticSessionPrefix+"id-"; len(got) < len(want) || got[:len(want)] != want || got[len(got)-len("@store"):] != "@store" {
-		t.Fatalf("the mint's root session is %q; want it to name its mint and, after @, the store that minted it", got)
+	if got, want := issued.Context.GetSessionId(), authority.SyntheticSessionPrefix+"id-"; len(got) < len(want) || got[:len(want)] != want || got[len(got)-len("@1@store"):] != "@1@store" {
+		t.Fatalf("the mint's root session is %q; want it to name its mint, the release that minted and the store", got)
 	}
 	// A host whose ids could be read as naming another minter mints nothing.
 	cfg := s.cfg
@@ -402,4 +405,183 @@ func TestADependencyHopOnABoundedAgentsCapabilityIsHeldToItsTools(t *testing.T) 
 	if err := atVault(child); err != nil {
 		t.Fatalf("with the agent resumed: %v", err)
 	}
+}
+
+// installationOf is the id of target's installation at acme, as stored.
+func (h *harness) installationOf(target string) string {
+	h.t.Helper()
+	all, err := h.svc.Installations(h.ctx, h.person("alex"), acme)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, inst := range all {
+		if inst.Target == target {
+			return inst.ID
+		}
+	}
+	h.t.Fatalf("%s has no installation at %s", target, acme)
+	return ""
+}
+
+// A minter is something a kill switch can name: a delivered module installed
+// at the identity's organization, which is what Suspend requires of an agent.
+// An allowlist entry that is neither mints nothing, so no capability exists
+// that neither an administrator nor the host could stop with its minter.
+func TestASyntheticIdentityIsMintedOnlyByAModuleAKillSwitchCanName(t *testing.T) {
+	t.Parallel()
+	s := newSynthetic(t)
+	s.cfg.SyntheticIdentities = s.ids
+	s.serveSuspensions()
+	// ghost is no module at all; d is delivered and installed nowhere.
+	s.ids.put(domain.SyntheticIdentity{ID: smoke, Organization: acme, Minters: []string{"store", "ghost", "d"}})
+	if _, err := s.svc.ApplyModule(s.ctx, solution("d", true)); err != nil {
+		t.Fatal(err)
+	}
+	for minter, reason := range map[string]string{
+		"ghost": "ghost mints no synthetic identity at acme: it is no delivered module",
+		"d":     "d mints no synthetic identity at acme: it is not installed there",
+	} {
+		_, err := s.mint(minter, smoke, authority.IssueRequest{})
+		refused(t, err, reason)
+		code(t, err, domain.Denied)
+		// The refusal is the kill switches' own limit: neither an
+		// administrator nor the host can name this minter to stop it.
+		r := authority.SuspendRequest{Kind: domain.SubjectAgent, Subject: minter, Organization: acme, Reason: why}
+		if _, err := s.svc.Suspend(s.ctx, s.person("alex"), r); err == nil {
+			t.Fatalf("an administrator suspended %s, which mints nothing because nobody could", minter)
+		}
+		if _, err := s.svc.SuspendAsHost(s.ctx, "operator", r); err == nil {
+			t.Fatalf("the host suspended %s at acme, which mints nothing because nobody could", minter)
+		}
+	}
+	// Installed, d mints as any allowlisted module does.
+	s.install(acme, "d")
+	s.must(s.mint("d", smoke, authority.IssueRequest{}))
+	s.must(s.mint("store", smoke, authority.IssueRequest{}))
+}
+
+// What a minter minted ends with the minter. Uninstalled at the
+// organization, or withdrawn, it can no longer be suspended there, so its
+// outstanding mints are refused outright at Check and at a hop, never left
+// to live out their window beyond every kill switch.
+func TestWhatAMinterMintedIsRefusedOnceTheMinterIsGone(t *testing.T) {
+	t.Parallel()
+	s := newSynthetic(t)
+	s.ids.put(domain.SyntheticIdentity{ID: smoke, Organization: acme, Minters: []string{"store", "b", "ledger"}})
+	hop := func(root authority.Issued) (authority.Issued, error) {
+		return s.svc.IssueChild(s.ctx, root.Token, authority.Workload{Module: "a"}, authority.IssueRequest{Binding: "store"})
+	}
+	byStore := s.must(s.mint("store", smoke, authority.IssueRequest{}))
+	for minter, gone := range map[string]struct {
+		leave  func() error
+		reason string
+	}{
+		"b": {func() error { return s.svc.Uninstall(s.ctx, s.person("alex"), acme, s.inst(acme, "b").ID) },
+			"b mints no synthetic identity at acme: it is not installed there"},
+		"ledger": {func() error { return s.svc.WithdrawModule(s.ctx, "ledger") },
+			"ledger mints no synthetic identity at acme: it is no delivered module"},
+	} {
+		root := s.must(s.mint(minter, smoke, authority.IssueRequest{}))
+		child := s.must(hop(root))
+		if err := s.check(root); err != nil {
+			t.Fatal(err)
+		}
+		if err := gone.leave(); err != nil {
+			t.Fatal(err)
+		}
+		// What was out is refused wherever it is presented. A host whose
+		// uninstall or withdrawal moves a revision refuses it for that first.
+		for what, err := range map[string]error{"the mint": s.check(root), "its hop": s.check(child), "a new hop": second2(hop(root)),
+			"a listing": second2(s.svc.ListResources(s.ctx, child.Token, "store", kind, "read"))} {
+			if err == nil {
+				t.Fatalf("%s is honoured after %s left", what, minter)
+			}
+		}
+		_, err := s.mint(minter, smoke, authority.IssueRequest{})
+		refused(t, err, gone.reason)
+		// And no revision is what holds it: a root signed now that names the
+		// departed minter is refused for the minter alone, at Check and hop.
+		late, err := s.svc.IssueSyntheticRootForTest(s.ctx, smoke, acme, authority.SyntheticSessionPrefix+"late@1@"+minter, authority.IssueRequest{Audience: "a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		refused(t, s.check(late), gone.reason)
+		_, err = hop(late)
+		refused(t, err, gone.reason)
+		byStore = s.must(s.mint("store", smoke, authority.IssueRequest{}))
+	}
+	// Another minter's mints of the same identity are untouched.
+	if err := s.check(byStore); err != nil {
+		t.Fatalf("the store's mint, once other minters are gone: %v", err)
+	}
+}
+
+// A capability for a synthetic identity whose root names no minter is no
+// mint of this authority's: signed by it all the same, it is refused
+// wherever it is presented.
+func TestASyntheticCapabilityNamingNoMinterIsRefused(t *testing.T) {
+	t.Parallel()
+	s := newSynthetic(t)
+	const reason = "names no workload that minted it"
+	for _, session := range []string{authority.SyntheticSessionPrefix + "legacy", authority.SyntheticSessionPrefix + "legacy@", authority.SyntheticSessionPrefix + "legacy@store", authority.SyntheticSessionPrefix + "legacy@one@store", authority.SyntheticSessionPrefix + "legacy@1@"} {
+		root, err := s.svc.IssueSyntheticRootForTest(s.ctx, smoke, acme, session, authority.IssueRequest{Audience: "a"})
+		if err != nil {
+			t.Fatalf("signing a root under %q: %v", session, err)
+		}
+		refused(t, s.check(root), reason)
+		_, err = s.svc.IssueChild(s.ctx, root.Token, authority.Workload{Module: "a"}, authority.IssueRequest{Binding: "store"})
+		refused(t, err, reason)
+	}
+	// The control: the same signing under a session that names an installed
+	// minter is a mint like any other.
+	named, err := s.svc.IssueSyntheticRootForTest(s.ctx, smoke, acme, authority.SyntheticSessionPrefix+"mint@1@store", authority.IssueRequest{Audience: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.check(named); err != nil {
+		t.Fatalf("a root naming its minter: %v", err)
+	}
+}
+
+// A suspension of one release of a minter stops what that release minted for
+// as long as it stands, redelivery or not: the mint records the release, so
+// delivering the minter again frees nothing. What the new release mints is
+// its own, and a suspension of every release stops both.
+func TestRedeliveringASuspendedMinterFreesNothingItMinted(t *testing.T) {
+	t.Parallel()
+	l, _, _ := unattendedLines(t)
+	held := l.held["smoke at a, minted by the ledger"]
+	mint := func() (authority.Issued, error) {
+		return l.svc.IssueForSynthetic(l.ctx, authority.Workload{Module: "ledger"}, smoke, authority.IssueRequest{Audience: "a"})
+	}
+	first := authority.SuspendRequest{Kind: domain.SubjectAgent, Subject: "ledger", Generation: 1, Reason: why}
+	if _, err := l.svc.Suspend(l.ctx, l.person("alex"), first); err != nil {
+		t.Fatal(err)
+	}
+	suspended(t, l.check(held), "agent ledger at generation 1")
+	redelivered := ledger()
+	redelivered.Generation = 2
+	if _, err := l.svc.ApplyModule(l.ctx, redelivered); err != nil {
+		t.Fatal(err)
+	}
+	suspended(t, l.check(held), "agent ledger at generation 1")
+	_, err := l.svc.IssueChild(l.ctx, held.Token, authority.Workload{Module: "a"}, authority.IssueRequest{Binding: "store"})
+	suspended(t, err, "agent ledger at generation 1")
+	// The release delivered now is not the one suspended.
+	fresh := l.must(mint())
+	if err := l.check(fresh); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.svc.Resume(l.ctx, l.person("alex"), first); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.check(held); err != nil {
+		t.Fatalf("the first release's mint, once its suspension is lifted: %v", err)
+	}
+	every := authority.SuspendRequest{Kind: domain.SubjectAgent, Subject: "ledger", Reason: why}
+	if _, err := l.svc.Suspend(l.ctx, l.person("alex"), every); err != nil {
+		t.Fatal(err)
+	}
+	suspended(t, l.check(held), "agent ledger")
+	suspended(t, l.check(fresh), "agent ledger")
 }
