@@ -605,8 +605,9 @@ func (s *Service) stillStands(ctx context.Context, wc *basev1.WorkContextV1) err
 //     its chain is (or is installed as, in its organization), or that its
 //     audience is installed as there: a suspended installation neither acts
 //     nor is called;
-//   - an agent's that owns it or acts on its chain, at every release or at
-//     the one its module is delivered at now. Calls to a suspended agent's
+//   - an agent's that owns it or acts on its chain, or that minted the
+//     synthetic capability it descends from (its installation's likewise),
+//     at every release or at the one its module is delivered at now. Calls to a suspended agent's
 //     own pages by people are not stopped by it: the installation's
 //     suspension stops those.
 //
@@ -648,6 +649,23 @@ func suspendedIn(tx Tx, wc *basev1.WorkContextV1) error {
 				return err
 			}
 			actors = append(actors, resolved{agent, generation, installation})
+		}
+		// The workload that minted a synthetic capability acts on no hop of
+		// it and is the one that holds it: it is read as an actor, by the
+		// name the mint recorded (syntheticMinter).
+		if minter := syntheticMinter(wc); minter != "" {
+			by := resolved{agent: minter}
+			switch m, err := tx.ModuleNamed(minter); {
+			case err == nil:
+				inst, err := installationOf(tx, org, m.Name)
+				if err != nil && !errors.Is(err, domain.ErrNotFound) {
+					return err
+				}
+				by.generation, by.installation = m.Generation, inst.ID
+			case !errors.Is(err, domain.ErrNotFound):
+				return err
+			}
+			actors = append(actors, by)
 		}
 		_, _, installation, err := actingAs(tx, org, wc.GetAudience())
 		audience = resolved{installation: installation}
