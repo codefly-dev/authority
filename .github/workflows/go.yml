@@ -126,6 +126,11 @@ jobs:
         run: |
           set -- ; for module in ../../modules/*/module.codefly.yaml; do set -- "$@" "$(dirname "$module")"; done
           go run ./cmd/policygate "$@"
+      # Said in the log, not only passed: how many of the trees the release
+      # order records were read from the commits their versions name.
+      - name: every recorded tree is read from its commit
+        if: matrix.module == 'tools/packagegate'
+        run: go test -count=1 -v -run '^TestARecordedTreeIsTheOneItsCommitCarries$' .
       - name: ordinary-build reach performance guard
         if: matrix.module == 'libraries/authority-core/go' && matrix.shard == 1
         run: go test ./decide -run '^TestReachOfIsFastOnDenseCompositions$' -count=1
