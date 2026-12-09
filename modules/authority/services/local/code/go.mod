@@ -7,12 +7,12 @@ require (
 	buf.build/go/protovalidate v1.4.1
 	connectrpc.com/connect v1.21.1
 	connectrpc.com/vanguard v0.4.0
-	github.com/codefly-dev/authority/libraries/authority-client/go v0.4.0
-	github.com/codefly-dev/authority/libraries/authority-core/go v0.3.0
+	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.0
+	github.com/codefly-dev/authority/libraries/authority-core/go v0.4.0
 	github.com/codefly-dev/authority/libraries/conformance/go v0.0.0-20261129221315-a99d7c853884
 	github.com/codefly-dev/authority/libraries/delivery/go v0.0.0-20261129221315-a99d7c853884
 	github.com/codefly-dev/authority/libraries/fixture-composition/go v0.0.0-20261129221315-a99d7c853884
-	github.com/codefly-dev/authority/libraries/hop/go v0.4.0
+	github.com/codefly-dev/authority/libraries/hop/go v0.5.0
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884
 	github.com/codefly-dev/authority/libraries/solutionhost/go v0.0.0-20261129221315-a99d7c853884
 	github.com/codefly-dev/core v0.19.42
@@ -131,7 +131,7 @@ replace github.com/codefly-dev/authority/libraries/fixture-composition/go => ../
 replace github.com/codefly-dev/authority/libraries/solutionhost/go => ../../../../../libraries/solutionhost/go
 
 // The enforcement profiles and the declared freshness live in this checkout's
-// client (enforce, CheckResponse.freshness_seconds), which no published
-// version carries yet: drop this once authority-client/go is tagged and the
-// require above names that tag.
+// client (enforce, CheckResponse.freshness_seconds). The require above names
+// the tag that will carry them, which is pushed before this module's own:
+// docs/release-order.json, held by tools/packagegate.
 replace github.com/codefly-dev/authority/libraries/authority-client/go => ../../../../../libraries/authority-client/go

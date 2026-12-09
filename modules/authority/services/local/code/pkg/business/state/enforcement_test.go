@@ -16,7 +16,7 @@ func serving(name, profile string) state.Manifest {
 	read := []*basev1.WorkScopeV1{{ResourceKind: name + ".note", Actions: []string{"read"}}}
 	return state.Manifest{Name: name, Principal: name, Kind: "module", Generation: 1, Bindings: map[string]state.Binding{},
 		ResourceKinds: read, Enforcement: profile,
-		Methods:       map[string]state.MethodPolicy{"/" + name + ".v1.Notes/Read": {Requires: read}}}
+		Methods: map[string]state.MethodPolicy{"/" + name + ".v1.Notes/Read": {Requires: read}}}
 }
 
 // The local authority is the reference host: it requires an enforcement

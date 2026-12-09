@@ -1,0 +1,23 @@
+{
+  "why": "The Go libraries this repository tags, in the order their tags are pushed. A module that builds a library from this checkout (a replace in its go.mod) is built against that library's tree, not its last tag, so its require names the tag that will carry the tree (next); a consumer outside this repository reads the require alone, and a require left on the last tag hands it a library without the packages the module imports. Each tag is pushed only after every tag above it exists. released is the last tag pushed; when next is pushed, set released to it. tools/packagegate holds every go.mod of the repository to this file (TestEveryModuleNamesTheReleaseThatCarriesWhatItBuildsAgainst).",
+  "libraries": [
+    {
+      "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
+      "directory": "libraries/authority-client/go",
+      "released": "v0.4.0",
+      "next": "v0.5.0"
+    },
+    {
+      "module": "github.com/codefly-dev/authority/libraries/hop/go",
+      "directory": "libraries/hop/go",
+      "released": "v0.4.0",
+      "next": "v0.5.0"
+    },
+    {
+      "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
+      "directory": "libraries/authority-core/go",
+      "released": "v0.3.0",
+      "next": "v0.4.0"
+    }
+  ]
+}

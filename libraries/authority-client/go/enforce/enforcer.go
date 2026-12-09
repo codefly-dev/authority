@@ -7,13 +7,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-client/go/workcontext"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -282,6 +285,20 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	{
 		refuse := func(err error) {
 			refused := status.Convert(err)
+			// A limited call is told when to come back, as the hop's HTTP
+			// face tells it.
+			if refused.Code() == codes.ResourceExhausted {
+				for _, detail := range refused.Details() {
+					hint, ok := detail.(*errdetails.RetryInfo)
+					if !ok || hint.GetRetryDelay().CheckValid() != nil {
+						continue
+					}
+					if delay := hint.GetRetryDelay().AsDuration(); delay >= 0 {
+						w.Header().Set("Retry-After", strconv.FormatInt(int64(math.Ceil(delay.Seconds())), 10))
+						break
+					}
+				}
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(httpStatus(refused.Code()))
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": refused.Message()})

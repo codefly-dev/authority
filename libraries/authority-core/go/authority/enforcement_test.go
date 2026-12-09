@@ -236,6 +236,65 @@ func TestALongerFreshnessWaitsForAnAdministratorsApproval(t *testing.T) {
 	}
 }
 
+// A consented solution's approved reach holds the freshness it approved for
+// each operation it reaches. A module that lengthens a method's freshness
+// asks every solution that reaches the method: each one's review shows the
+// longer freshness, and a call through a solution whose administrator has not
+// approved it is answered the freshness that solution approved.
+func TestALongerFreshnessWaitsForTheConsentOfEachSolutionThatReachesTheMethod(t *testing.T) {
+	h := newHarness(t)
+	svc, events := journaled(h)
+	store := func(generation uint64, seconds uint32) domain.Module {
+		m := storeAt(generation, "admin", true)
+		read := m.Methods[storeRead]
+		read.FreshnessSeconds = seconds
+		m.Methods[storeRead] = read
+		return m
+	}
+	deliver := func(generation uint64, seconds uint32) {
+		t.Helper()
+		if _, err := svc.ApplyModule(h.ctx, store(generation, seconds)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	through := func() uint32 {
+		t.Helper()
+		at := h.must(h.through("maya", "a", "store"))
+		if err := h.callStore(at, storeRead); err != nil {
+			t.Fatal(err)
+		}
+		seconds, err := h.svc.ReusableFor(h.ctx, at.Context, "store", storeRead)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seconds
+	}
+	deliver(2, 20)
+	h.install(acme, "a") // the administrator approves a's reach, Read at 20s
+	h.grant("a", "admin", "maya")
+	if got := through(); got != 20 {
+		t.Fatalf("the freshness a's reach approved, 20s, is answered as %ds", got)
+	}
+
+	deliver(3, 50) // the store asks for longer; a's administrator approved 20s
+	inst := h.stored(acme, "a")
+	if up, err := h.svc.UpgradeAvailable(h.ctx, inst); err != nil || !up {
+		t.Fatalf("a module lengthening a freshness a solution reaches offers that solution no upgrade: %v %v", up, err)
+	}
+	const shown = "operation " + storeRead + " at store may be served on an answer up to 50s old, longer than the 20s approved"
+	if e, ok := lastEventOn(*events, domain.InstallationUpgradeAvailable, inst.ID); !ok || !strings.Contains(e.Detail["widened"], shown) {
+		t.Fatalf("the upgrade offered to a does not show the longer freshness to its reviewer: %+v", e)
+	}
+	if got := through(); got != 20 {
+		t.Fatalf("an unapproved freshness of 50s is answered as %ds through a; a's administrator approved 20s", got)
+	}
+
+	h.install(acme, "a") // the upgrade, approved
+	if got := through(); got != 50 {
+		t.Fatalf("the freshness a's administrator approved, 50s, is answered as %ds", got)
+	}
+}
+
 // The in-process profile trusts the module's own process to run the check,
 // so a host says which modules it extends that trust to: a delivery naming
 // the profile from any other module is refused, whatever else the host

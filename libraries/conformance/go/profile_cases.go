@@ -86,8 +86,12 @@ var hostCases = map[string]Profile{
 	caseFreshnessApproved: Installations,
 	caseFreshnessRevoked:  Installations,
 	caseFreshnessDown:     Installations,
-	caseProfilesRecord:    Installations,
-	caseProfilesDelivery:  Installations,
+	// A kill switch and a delegation's revocation (#135) are seen inside
+	// the same bound.
+	caseFreshnessSuspended:  Installations,
+	caseFreshnessDelegation: Installations,
+	caseProfilesRecord:      Installations,
+	caseProfilesDelivery:    Installations,
 
 	// Installations: inventory, lifecycle, consent, isolation, their own work.
 	"a module tool binding carries the person's solution role":                                                                              Installations,

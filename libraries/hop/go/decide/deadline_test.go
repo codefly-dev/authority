@@ -28,7 +28,7 @@ func (s *slow) Check(ctx context.Context, in *authorityv1.CheckRequest, _ ...grp
 	s.mu.Unlock()
 	select {
 	case <-s.release:
-		return &authorityv1.CheckResponse{Context: &authorityv1.WorkContextV1{OwnerPrincipalId: "maya", Audience: in.GetAudience(), ExpiresAtUnix: 1<<40}}, nil
+		return &authorityv1.CheckResponse{Context: &authorityv1.WorkContextV1{OwnerPrincipalId: "maya", Audience: in.GetAudience(), ExpiresAtUnix: 1 << 40}}, nil
 	case <-ctx.Done():
 		return nil, status.FromContextError(ctx.Err()).Err()
 	}

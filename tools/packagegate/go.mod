@@ -3,8 +3,9 @@ module github.com/codefly-dev/authority/tools/packagegate
 go 1.27.4
 
 require (
-	github.com/codefly-dev/authority/libraries/hop/go v0.4.0
+	github.com/codefly-dev/authority/libraries/hop/go v0.5.0
 	github.com/codefly-dev/core v0.19.42
+	golang.org/x/mod v0.43.0
 	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
@@ -18,7 +19,6 @@ require (
 	github.com/Masterminds/semver v1.5.0 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
-	github.com/codefly-dev/authority/libraries/authority-client/go v0.4.0 // indirect
 	github.com/go-openapi/analysis v1.0.1 // indirect
 	github.com/go-openapi/errors v0.22.9 // indirect
 	github.com/go-openapi/jsonpointer v1.0.2 // indirect
@@ -47,7 +47,6 @@ require (
 	github.com/yoheimuta/go-protoparser/v4 v4.14.2 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
-	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
@@ -57,3 +56,7 @@ require (
 )
 
 replace github.com/codefly-dev/authority/libraries/hop/go => ../../libraries/hop/go
+
+// The hop library beside this module is built against this checkout's client
+// (enforce), so this module is too: see docs/release-order.json.
+replace github.com/codefly-dev/authority/libraries/authority-client/go => ../../libraries/authority-client/go

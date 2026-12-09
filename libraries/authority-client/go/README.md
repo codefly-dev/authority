@@ -51,25 +51,37 @@ the authority's `Check` for every call and runs the handler only on an
 admitted answer:
 
 ```go
-check, err := enforce.New(checker.Of(authorityv1.NewAuthorityServiceClient(conn)), principal)
-server := grpc.NewServer(
-	grpc.ChainUnaryInterceptor(check.UnaryServerInterceptor()),
-	grpc.ChainStreamInterceptor(check.StreamServerInterceptor()))
+authority := authorityv1.NewAuthorityServiceClient(conn)
+check, err := enforce.New(checker.Of(authority), enforce.Keys(checker.Trust(authority)), principal,
+	enforce.Serving(methods...)) // every method the module's delivery declares
+server := grpc.NewServer(check.ServerOptions(unary, stream)...)
+// register services, then, before serving:
+if err := check.Probe(server); err != nil { return err }
 ```
 
-`check.Handler(next)` does the same for HTTP routes, and
-`inprocess.Connect(check)` (in `libraries/hop/go/inprocess`) for Connect handlers.
-Install it outermost: a method reached around it is checked by nobody. A
+`check.Handler(next)` does the same for HTTP routes (`ProbeHTTP` is its
+probe), and `inprocess.Connect(check)` (in `libraries/hop/go/inprocess`) for
+Connect handlers. Build the server from `ServerOptions`: a method reached
+around the check is checked by nobody, and `Probe` fails a server the check
+does not front. The check authenticates every Work Context against the
+authority's published keys itself, since no Verifier stands behind it. A
 handler reads who the call is for with `hop.FromContext`, as it does behind
-the hop, or the authority's answer with `enforce.FromContext`.
+the hop, or the authority's answer with `enforce.FromContext`. With `Serving`,
+a call to anything else is refused `NotFound` before the authority is asked,
+as the hop refuses a call no published route admits; a gRPC method no handler
+is registered for is checked like any other, never answered `Unimplemented`
+to a caller nobody checked.
 
 `enforce.Answers` is the part the hop shares: the refusals both profiles
-answer, the reuse of an admitted answer for the freshness its method declares
-(`CheckResponse.freshness_seconds`; zero asks every call), and the one rule
-for an authority that cannot be reached (refuse, unless an answer already
-verified is still inside that freshness). `enforce` names no generated
-binding, so a host that links its own can run it in process; `enforce/checker`
-adapts the generated client.
+answer, the reuse of an admitted answer for the freshness the authority
+returned with it (`CheckResponse.freshness_seconds`; zero asks every call),
+and the one rule for an authority that cannot be reached (refuse, unless an
+answer already verified is still inside that freshness). It keeps nothing for
+a single-use capability, believes no answer that names no verified Work
+Context addressed to the module with an expiry ahead, never reuses a refusal,
+and never extends a kept answer. `enforce` names no generated binding, so a
+host that links its own can run it in process; `enforce/checker` adapts the
+generated client.
 
 Handwritten code lives outside `gen/`, the directory Codefly replaces. The root
 module scaffold is preserved by `codefly generate client`.

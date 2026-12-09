@@ -3,6 +3,8 @@ package conformance
 import (
 	"context"
 	"crypto/ed25519"
+	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -62,12 +64,14 @@ const (
 
 // The cases of this file, by the name each runs under (profile_cases.go).
 const (
-	caseFreshnessNamed    = "freshness: a check names the freshness its method's delivery declares, held to the host's ceiling, and none unless one is declared"
-	caseFreshnessApproved = "freshness: a longer freshness is answered only once an administrator approves it"
-	caseFreshnessRevoked  = "freshness: a revoked principal is refused within the declared freshness, never later, and on the next call when none is declared"
-	caseFreshnessDown     = "freshness: when the authority cannot be reached a call is refused, or served only inside its method's declared freshness"
-	caseProfilesRecord    = "enforcement profiles: the in-process check asks what the hop asks, and the authority records the same decision for both"
-	caseProfilesDelivery  = "enforcement profiles: a delivery names the hop or the in-process check, the in-process check only where the host lists the module, and any other name is refused"
+	caseFreshnessNamed      = "freshness: a check names the freshness its method's delivery declares, held to the host's ceiling, and none unless one is declared"
+	caseFreshnessApproved   = "freshness: a longer freshness is answered only once an administrator approves it"
+	caseFreshnessRevoked    = "freshness: a revoked principal is refused within the declared freshness, never later, and on the next call when none is declared"
+	caseFreshnessDown       = "freshness: when the authority cannot be reached a call is refused, or served only inside its method's declared freshness"
+	caseFreshnessSuspended  = "freshness: a suspended person is refused within the declared freshness of their last admitted check, never later, and on the next call when none is declared; lifting restores"
+	caseFreshnessDelegation = "freshness: a revoked delegation's capability is refused within the declared freshness of its last admitted check, never later, and on the next call when none is declared"
+	caseProfilesRecord      = "enforcement profiles: the authority records one decision for one ask, the same whether the in-process check asked it or it was asked directly as the hop asks, and names each"
+	caseProfilesDelivery    = "enforcement profiles: a delivery names the hop or the in-process check, the in-process check only where the host lists the module, and any other name is refused"
 )
 
 // enforcement is the group proving the declared freshness and the
@@ -76,11 +80,12 @@ const (
 // What it drives is the shipped in-process check
 // (libraries/authority-client/go/enforce), which names no generated binding
 // of the contract and so runs beside the host's own. The hop's decision
-// (libraries/hop/go/decide) links the client's binding and cannot: it is
-// proven against the same shared core, with the same cases, in the hop-side
-// suite (libraries/conformance/hop/go: RunProfiles), where the two profiles
-// are compared for real. Here the host is held to its half: what it answers
-// a check with, and what it records for one.
+// (libraries/hop/go/decide) links the client's binding and cannot run here:
+// the two profiles are compared for real, the hop a host builds against the
+// in-process check a module builds, in the hop library
+// (libraries/hop/go/forward: TestTheInProcessCheckDecidesWhatTheHopDecides).
+// Here the host is held to its half: what it answers a check with, and what
+// it records for one.
 func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 	c.run(t, f, caseFreshnessNamed, func(t *testing.T, c *client, f Fixture) {
 		e := enforcementCase(t, f)
@@ -235,14 +240,80 @@ func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 		}
 	})
 
+	c.run(t, f, caseFreshnessSuspended, func(t *testing.T, c *client, f Fixture) {
+		enforcementCase(t, f)
+		module := c.freshModule(t, ctx, f, "conformance-fresh-suspended", enforce.InProcess, 1, declaredFreshness)
+		kept, live := c.viewerToken(t, ctx, f, module), c.viewerToken(t, ctx, f, module)
+		w := c.window(t, ctx, f, module)
+		w.admitted(t, kept, live)
+
+		admin := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.AdminToken})
+		viewer := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.ViewerToken})
+		person := map[string]any{"kind": "SUSPENSION_SUBJECT_KIND_PERSON", "id": str(viewer, "person_id")}
+		resume := func() (protoreflect.Message, error) {
+			return c.call(as(ctx, admin), authorityService, "Resume", map[string]any{"subject": person, "reason": "conformance: lifted"})
+		}
+		// Lifted however the case ends, so a shared host is left as found.
+		t.Cleanup(func() { _, _ = resume() })
+		c.must(t, as(ctx, admin), authorityService, "Suspend", map[string]any{"subject": person, "reason": suspensionWhy})
+
+		w.seenWithinTheBound(t, "a suspended person", kept, live, suspendedRefusal)
+
+		if _, err := resume(); err != nil {
+			t.Fatalf("the administrator lifts the suspension: %v", err)
+		}
+		if err := w.admit(ctx, kept, freshMethod); err != nil {
+			t.Fatalf("once the suspension is lifted the person's call is refused: %v", err)
+		}
+	})
+
+	c.run(t, f, caseFreshnessDelegation, func(t *testing.T, c *client, f Fixture) {
+		enforcementCase(t, f)
+		if f.DeliveryCredential == nil {
+			t.Fatal("required conformance fixture missing: the delivery workload credential of a delivered module (DeliveryCredential)")
+		}
+		// A module the viewer delegates to, which calls the freshness page
+		// through its one binding, the viewer as owner.
+		const relay = "conformance-fresh-delegate"
+		target := c.freshModule(t, ctx, f, "conformance-fresh-delegated", enforce.InProcess, 1, declaredFreshness)
+		toTarget := solutionhost.AuthorityBinding{ID: "fresh", Audience: target, Operations: map[string][]string{"invoke": {f.ReadKind + ":read"}}}
+		if _, err := installed(ctx, f, relay, "module")(c.deliver(ctx, f, relay, "module", 1, []string{relay + ".item"}, map[string]any{"enforcement": enforce.Hop}, 0, toTarget)); err != nil {
+			t.Fatalf("deliver %s: %v", relay, err)
+		}
+		viewer := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.ViewerToken})
+		d := c.must(t, as(ctx, viewer), authorityService, "Delegate", map[string]any{"module": relay, "purpose": "conformance: freshness",
+			"scopes": []any{scopeAsk(f.ReadKind, []string{"read"}, nil)}})
+		issue := func() string {
+			t.Helper()
+			return str(c.must(t, ctx, authorityService, "Issue", map[string]any{"delegation": map[string]any{"delegation_id": str(d, "delegation_id")},
+				"actor": map[string]any{"credential": f.DeliveryCredential(relay)}, "audience": target, "operation_binding_id": "fresh"}), "token")
+		}
+		kept, live := issue(), issue()
+		w := c.window(t, ctx, f, target)
+		w.admitted(t, kept, live)
+
+		c.must(t, as(ctx, viewer), authorityService, "RevokeDelegation", map[string]any{"delegation_id": str(d, "delegation_id")})
+
+		w.seenWithinTheBound(t, "a revoked delegation's capability", kept, live, func(t *testing.T, what string, err error) {
+			t.Helper()
+			if status.Code(err) != codes.PermissionDenied || !strings.Contains(status.Convert(err).Message(), "revoked") {
+				t.Fatalf("%s: want PermissionDenied naming the revocation, got %v", what, err)
+			}
+		})
+	})
+
 	c.run(t, f, caseProfilesRecord, func(t *testing.T, c *client, f Fixture) {
 		e := enforcementCase(t, f)
 		module := c.freshModule(t, ctx, f, "conformance-profiles", enforce.InProcess, 1, declaredFreshness)
 		token := c.viewerToken(t, ctx, f, module)
 		authority := &reachable{c: c}
 		inProcess := c.inProcess(t, ctx, f, module, authority, NewClock(time.Now()))
-		// What the hop's Decider sends the authority for a call: the token,
-		// the module it is addressed to, the method (decide.Decider).
+		// A direct ask of the host's Check, with what the hop's Decider
+		// sends for a call: the token, the module it is addressed to, the
+		// method (decide.Decider). The hop itself does not run here; that
+		// it and the in-process check send the authority the same asks is
+		// held where both run (libraries/hop/go/forward:
+		// TestTheInProcessCheckDecidesWhatTheHopDecides).
 		hop := func(ctx context.Context, token, method string) error {
 			_, err := authority.Check(ctx, token, module, method)
 			return err
@@ -267,14 +338,14 @@ func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 			fromHop, hopErr := recorded(hop, method)
 			fromCheck, checkErr := recorded(inProcess, method)
 			if status.Code(hopErr) != want || status.Code(checkErr) != want {
-				t.Fatalf("want %s: the hop's ask was answered %v, the in-process check's %v", want, hopErr, checkErr)
+				t.Fatalf("want %s: the direct ask was answered %v, the in-process check's %v", want, hopErr, checkErr)
 			}
 			if fromHop.ID == "" || fromHop.ID == fromCheck.ID {
 				t.Fatalf("each ask is its own decision, named so that a reused call can cite it: %q and %q", fromHop.ID, fromCheck.ID)
 			}
 			fromHop.ID, fromCheck.ID = "", ""
 			if fromHop != fromCheck {
-				t.Fatalf("the authority recorded two different decisions for one ask:\n  hop:        %+v\n  in-process: %+v", fromHop, fromCheck)
+				t.Fatalf("the authority recorded two different decisions for one ask:\n  direct:     %+v\n  in-process: %+v", fromHop, fromCheck)
 			}
 			if fromHop.Method != method || (want == codes.OK) != (fromHop.Outcome == "admitted") {
 				t.Fatalf("the decision record does not say what was decided: %+v", fromHop)
@@ -344,6 +415,74 @@ func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 			refused(t, deliver("conformance-unprotected", 1, noProfile), codes.PermissionDenied, "declares no enforcement profile")
 		}
 	})
+}
+
+// window is the shipped in-process check in front of one freshness module,
+// with the clock its declared freshness is judged on and the count of the
+// checks it asked the host: what a case needs to prove when a kill switch or
+// a revocation is seen.
+type window struct {
+	c         *client
+	ctx       context.Context
+	admit     func(ctx context.Context, token, method string) error
+	authority *reachable
+	clock     *Clock
+	start     time.Time
+}
+
+func (c *client) window(t *testing.T, ctx context.Context, f Fixture, module string) *window {
+	t.Helper()
+	w := &window{c: c, ctx: ctx, authority: &reachable{c: c}, start: time.Now()}
+	w.clock = NewClock(w.start)
+	w.admit = c.inProcess(t, ctx, f, module, w.authority, w.clock)
+	return w
+}
+
+// admitted opens the window: kept is admitted at the method that declares a
+// freshness, live at the one that declares none, each on a live check.
+func (w *window) admitted(t *testing.T, kept, live string) {
+	t.Helper()
+	if err := w.admit(w.ctx, kept, freshMethod); err != nil {
+		t.Fatalf("the call to %s was refused before anything was stopped: %v", freshMethod, err)
+	}
+	if err := w.admit(w.ctx, live, liveMethod); err != nil {
+		t.Fatalf("the call to %s was refused before anything was stopped: %v", liveMethod, err)
+	}
+}
+
+// seenWithinTheBound proves when what was just stopped is seen by an
+// enforcer that had admitted it. Where the method declares no freshness, on
+// the next call. Where it declares one, no later than that long after the
+// last admitted check: the answer kept then serves until the bound and is
+// never renewed by the calls it serves, so the bound is counted from the
+// check, not from the last call. Each refusal is the authority's own
+// (isRefusal), on a live check.
+func (w *window) seenWithinTheBound(t *testing.T, what, kept, live string, isRefusal func(t *testing.T, what string, err error)) {
+	t.Helper()
+	asked := w.authority.asked.Load()
+	isRefusal(t, what+", on the next call to a method that declares no freshness", w.admit(w.ctx, live, liveMethod))
+	if w.authority.asked.Load() != asked+1 {
+		t.Fatalf("%s: the call to a method that declares no freshness was decided without asking the authority", what)
+	}
+	asked++
+	// Served again and again inside the bound, which no call extends.
+	for _, after := range []time.Duration{declaredFreshness / 3, 2 * declaredFreshness / 3, declaredFreshness - 1} {
+		w.clock.Set(w.start.Add(after * time.Second))
+		if err := w.admit(w.ctx, kept, freshMethod); err != nil {
+			t.Fatalf("%s: %ds after the admitted check, inside the declared %ds, the kept answer did not serve the call: %v", what, after, declaredFreshness, err)
+		}
+		if w.authority.asked.Load() != asked {
+			t.Fatalf("%s: inside the declared freshness the enforcer asked the authority and still admitted the call: the answer it acted on is not the authority's", what)
+		}
+	}
+	for _, after := range []time.Duration{declaredFreshness, declaredFreshness + 1} {
+		w.clock.Set(w.start.Add(after * time.Second))
+		isRefusal(t, fmt.Sprintf("%s, %ds after its last admitted check to a method declaring %ds", what, after, declaredFreshness), w.admit(w.ctx, kept, freshMethod))
+		asked++
+		if w.authority.asked.Load() != asked {
+			t.Fatalf("%s: at the end of the declared freshness the enforcer did not ask the authority", what)
+		}
+	}
 }
 
 // noProfile is a delivery that names no enforcement profile, for the one

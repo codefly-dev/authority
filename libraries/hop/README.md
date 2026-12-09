@@ -262,7 +262,19 @@ does not ask, so an unreachable authority does not fail the call; past it, or
 for a method declaring none (the default), the hop asks and an unanswered
 check refuses the call as above. The hop keeps no table of freshness: it
 reuses an answer for what the authority returned with it
-(`CheckResponse.freshness_seconds`, `enforce.Answers`).
+(`CheckResponse.freshness_seconds`, `enforce.Answers`), which the host's
+ceiling bounds (60 seconds unless the host sets another) and which is zero for
+a single-use capability; the hop keeps nothing for one either, nothing for an
+answer that names no verified Work Context, and never a refusal. No call a
+kept answer serves extends it, so a revocation, a suspension and a revoked
+delegation are seen within the declared seconds of the last admitted check.
+Each call served this way is reported to the host (`forward.Config.Reused`)
+against the decision that admitted the window.
+
+The in-process check a module runs when no hop stands in front of it
+(`libraries/authority-client/go/enforce`) is held to this hop's answers, call
+for call, by `TestTheInProcessCheckDecidesWhatTheHopDecides` in
+`forward`.
 
 ## Replicas and durable replay storage
 

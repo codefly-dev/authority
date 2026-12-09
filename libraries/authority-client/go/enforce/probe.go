@@ -10,7 +10,9 @@ import (
 	"strings"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 // ServerOptions are the options a module builds its gRPC server with under
@@ -22,7 +24,25 @@ func (e *Enforcer) ServerOptions(unary []grpc.UnaryServerInterceptor, stream []g
 	defer e.mu.Unlock()
 	e.unary = append([]grpc.UnaryServerInterceptor{e.UnaryServerInterceptor()}, unary...)
 	e.stream = append([]grpc.StreamServerInterceptor{e.StreamServerInterceptor()}, stream...)
-	return []grpc.ServerOption{grpc.ChainUnaryInterceptor(e.unary...), grpc.ChainStreamInterceptor(e.stream...)}
+	return []grpc.ServerOption{grpc.ChainUnaryInterceptor(e.unary...), grpc.ChainStreamInterceptor(e.stream...), grpc.UnknownServiceHandler(e.unserved)}
+}
+
+// unserved answers a call to a method the server registers no handler for.
+// gRPC answers such a call Unimplemented before any interceptor runs, to
+// anyone; the hop refuses it as it refuses every call (no Work Context, a
+// context addressed elsewhere) and then NotFound, since no published route
+// admits it. This is the same answer under this profile: the call is
+// checked like any other, which refuses it NotFound where the module named
+// what it serves (Serving) and asks the authority where it did not, and only
+// a call the authority admitted to a method nothing serves reads
+// Unimplemented.
+func (e *Enforcer) unserved(_ any, stream grpc.ServerStream) error {
+	method, _ := grpc.MethodFromServerStream(stream)
+	md, _ := metadata.FromIncomingContext(stream.Context())
+	if _, _, err := e.Context(stream.Context(), md, method); err != nil {
+		return err
+	}
+	return status.Errorf(codes.Unimplemented, "%s serves no method %s", e.audience, method)
 }
 
 // Probe is the startup self-probe of a module's gRPC server under the
