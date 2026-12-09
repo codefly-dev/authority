@@ -25,32 +25,37 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
       "directory": "libraries/authority-client/go",
-      "released": "v0.4.0",
-      "next": "v0.5.0"
+      "released": "v0.5.0",
+      "next": "v0.5.0",
+      "tree": "sha256:a83bc4a4047f5c6b93496d548b010738559bbcb5dcb86c9a8378cef91991855f"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
-      "released": "v0.4.0",
-      "next": "v0.5.0"
+      "released": "v0.5.0",
+      "next": "v0.5.0",
+      "tree": "sha256:02eecf142c4c296b4dd2d12fccda1f8fbd8bd7dee7eac0f548dc9eac061dde7d"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/fixture-composition/go",
       "directory": "libraries/fixture-composition/go",
-      "released": "v0.0.0-20261129221315-a99d7c853884",
-      "next": "v0.1.0"
+      "released": "v0.1.0",
+      "next": "v0.1.0",
+      "tree": "sha256:615adc693bfd5276ab49103bbcc49db88cd7b00dda8d16096790f310d993db1c"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
-      "released": "v0.3.0",
-      "next": "v0.4.0"
+      "released": "v0.4.0",
+      "next": "v0.4.0",
+      "tree": "sha256:7ee9dbc94d6cfdff15334e39f2de23fb8c1dcb8d5c52cc2f8ec905f3ba70daff"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
-      "released": "v0.0.0-20261129221315-a99d7c853884",
-      "next": "v0.1.0"
+      "released": "v0.1.0",
+      "next": "v0.1.0",
+      "tree": "sha256:b6579cf127c5bd6e1417cc9ed5433cc733e313ec6fe9849acfbcf8d68b0f4a82"
     }
   ]
 }
