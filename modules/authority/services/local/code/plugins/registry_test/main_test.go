@@ -1,6 +1,7 @@
 package registry_test
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -25,8 +26,17 @@ func claimsProduction() bool { return os.Getenv(storeEnvironment) != "" }
 // case of the profile holds yet (docs/production-profile.md). A whole run of
 // this package fails when an entry point or a case of a claimed profile never
 // ran.
+//
+// In CI the Postgres is always there (.github/workflows/go.yml starts it for
+// this module), so the production claim is always made: a run in CI that
+// names no Postgres fails here, before a test runs, rather than pass without
+// the profile.
 func TestMain(m *testing.M) {
 	profiles := []conformance.Profile{conformance.Core, conformance.Installations, conformance.Access, conformance.Audit, conformance.Notifications}
+	if os.Getenv("CI") != "" && !claimsProduction() {
+		fmt.Fprintln(os.Stderr, storeEnvironment+" is unset in CI: the local authority's production claim would be dropped without anything failing. Start the Postgres and name it (.github/workflows/go.yml).")
+		os.Exit(1)
+	}
 	if claimsProduction() {
 		profiles = append(profiles, conformance.Production)
 	}

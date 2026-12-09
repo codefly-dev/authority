@@ -3,10 +3,12 @@ package conformance
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -18,6 +20,10 @@ import (
 const (
 	productionModule = "conformance-production"
 	productionKind   = "conformance.production"
+	// Two more pages of the suite's, for what is removed before a restart:
+	// one whose role is revoked, one that is uninstalled.
+	productionRevoked     = "conformance-production-revoked"
+	productionUninstalled = "conformance-production-uninstalled"
 )
 
 // ProductionCase is the fixture of the production host profile. The three
@@ -60,6 +66,21 @@ type KeyRotationCase struct {
 
 // RestartCase restarts the host over its durable state.
 type RestartCase struct {
+	// Uninstall uninstalls an installation by the host's own path, as an
+	// operator does: the installation interface has no call for it.
+	Uninstall func(ctx context.Context, installationID string) error
+	// Seeded is a role the host's own start gave: SeededToken signs in a
+	// person its seed (a fixture, a bootstrap file, a migration that grants)
+	// grants SeededRole on the installation of SeededTarget at
+	// Host.Organization, a target of the host's, not the suite's. The suite
+	// revokes it and restarts: a host that seeds itself again at every start
+	// grants it back.
+	SeededToken, SeededTarget, SeededRole string
+	// SecondProcess starts a second process of the host over the same
+	// durable state while the first one serves, and answers why it did not
+	// start. A host that lets it start has two processes deciding from one
+	// store, each blind to what the other revoked.
+	SecondProcess func(t *testing.T) error
 	// Restart stops the host's process and starts it again over the same
 	// store, key service and replay store, with nothing else carried over.
 	// The suite then asks Connect for the new process's connection.
@@ -87,7 +108,7 @@ type GroupTeamsCase struct {
 	AddToGroup      func(ctx context.Context, personID, group string) error
 }
 
-// RunProduction proves a host meets the production profile: three cases,
+// RunProduction proves a host meets the production profile: its cases,
 // each a named subtest on the one host Connect answers. The
 // cases run in order and not in parallel: a rotation and a restart are the
 // whole host's.
@@ -108,7 +129,13 @@ func RunProduction(t *testing.T, f ProductionCase) {
 		[]any{map[string]any{"method": "/conformance.Production/Read", "requires": []any{scopeAsk(productionKind, []string{"read"}, nil)}}}, f.Host.ViewerToken, "read")
 	t.Run("a key rotation overlaps: the next key is published before it signs, the previous one verifies while published, a withdrawn one verifies nothing", p.rotation)
 	t.Run("a restart keeps installations, the roles granted on them and the single-use capabilities already spent", p.restart)
+	t.Run("a restart brings back nothing that was removed: a revoked role stays revoked and an uninstalled installation stays uninstalled", p.restartRemoved)
+	t.Run("a session ended before a restart stays ended after it", p.restartEndedSession)
+	t.Run("a suspension placed before a restart stands after it, and one lifted before it stays lifted", p.restartSuspension)
+	t.Run("a delegation revoked before a restart stays revoked after it, and another stands", p.restartDelegation)
+	t.Run("a second process over the host's durable state is refused while the first serves", p.secondProcess)
 	t.Run("a person removed from an identity-provider group loses the team's roles on the next check", p.groups)
+	t.Run("a team holds what the identity provider last said across a restart", p.restartGroups)
 }
 
 type production struct {
@@ -148,6 +175,37 @@ func (p *production) mustIssue(t *testing.T, token string) protoreflect.Message 
 	return out
 }
 
+// issueAt asks for the person's capability at one of the suite's pages.
+func (p *production) issueAt(t *testing.T, token, module string) (protoreflect.Message, error) {
+	t.Helper()
+	return p.c.call(as(p.ctx, p.signIn(t, token)), authorityService, "Issue", map[string]any{"person": map[string]any{}, "audience": module})
+}
+
+// restarted restarts the host and takes the new process's connection. Every
+// session opened before it is the last process's: the cases sign in again.
+func (p *production) restarted(t *testing.T) {
+	t.Helper()
+	r := p.f.Restart
+	if r == nil || r.Restart == nil {
+		t.Fatal("required production fixture missing: Restart (Restart); a host that is not restarted over its store proves nothing of what it keeps")
+	}
+	r.Restart(t)
+	p.connect(t)
+}
+
+// installed is the organisation's installation of target as its
+// administrator lists it: its id and its status.
+func (p *production) installed(t *testing.T, target string) (id, status string) {
+	t.Helper()
+	admin := p.signIn(t, p.f.Host.AdminToken)
+	for _, inst := range listMsgs(p.c.must(t, as(p.ctx, admin), "host.installation.v1.InstallationService", "List", map[string]any{"organization_id": p.f.Host.Organization}), "installations") {
+		if str(inst, "target") == target {
+			return str(inst, "id"), enumName(inst, "status")
+		}
+	}
+	return "", ""
+}
+
 func (p *production) check(token string) error {
 	_, err := p.c.call(p.ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": token, "audience": productionModule})
 	return err
@@ -180,7 +238,9 @@ func signedBy(capability protoreflect.Message) string {
 //   - promoted away, a key stays published and what it signed is admitted by
 //     Check, beside what the new key signs;
 //   - withdrawn, a key is published no more and what it signed is refused,
-//     Unauthenticated, from the next Check; the current key's is untouched.
+//     Unauthenticated, by the host's next Check; the current key's is
+//     untouched. (A verifier that caches Keys refuses it once it reads them
+//     again: the case holds the host, not a consumer's cache.)
 func (p *production) rotation(t *testing.T) {
 	k := p.f.Keys
 	if k == nil || k.PublishNext == nil || k.Promote == nil || k.Withdraw == nil {
@@ -371,3 +431,235 @@ func (p *production) groups(t *testing.T) {
 	}
 	refused(t, p.check(str(held, "token")), codes.PermissionDenied, "revoked")
 }
+
+// restartRemoved is what an administrator and an operator removed before a
+// restart, and a host that seeds itself at every start (from a fixture, a
+// bootstrap file, a migration that grants) would put back:
+//   - a role revoked from a person issues nothing after the restart, the
+//     suite's own grant and one the host's seed made (RestartCase.Seeded*);
+//   - an installation uninstalled is still listed as uninstalled, and
+//     issues nothing;
+//   - what nobody removed still issues.
+func (p *production) restartRemoved(t *testing.T) {
+	r := p.f.Restart
+	if r == nil || r.Uninstall == nil || r.SeededToken == "" || r.SeededTarget == "" || r.SeededRole == "" {
+		t.Fatal("required production fixture missing: Restart (Uninstall, SeededToken, SeededTarget, SeededRole); a host whose uninstall and whose own seed are not held across a restart proves nothing of what it brings back")
+	}
+	if _, err := p.issueAt(t, r.SeededToken, r.SeededTarget); err != nil {
+		t.Fatalf("the person the host's seed grants %s on %s holds nothing there: %v", r.SeededRole, r.SeededTarget, err)
+	}
+	viewer := p.f.Host.ViewerToken
+	for _, page := range []string{productionRevoked, productionUninstalled} {
+		kind := strings.ReplaceAll(page, "conformance-", "conformance.")
+		p.c.deliverPageWithMethods(t, p.ctx, p.f.Host, page, 1, []string{kind},
+			[]any{map[string]any{"method": "/conformance.Production/Read", "requires": []any{scopeAsk(kind, []string{"read"}, nil)}}}, viewer, "read")
+		if _, err := p.issueAt(t, viewer, page); err != nil {
+			t.Fatalf("the viewer holds nothing at %s before anything was removed: %v", page, err)
+		}
+	}
+	admin := p.signIn(t, p.f.Host.AdminToken)
+	revoked, _ := p.installed(t, productionRevoked)
+	p.c.must(t, as(p.ctx, admin), "host.installation.v1.InstallationService", "RevokeRole", map[string]any{
+		"organization_id": p.f.Host.Organization, "installation_id": revoked, "role": "user", "person_id": str(p.signIn(t, viewer), "person_id")})
+	seeded, _ := p.installed(t, r.SeededTarget)
+	p.c.must(t, as(p.ctx, admin), "host.installation.v1.InstallationService", "RevokeRole", map[string]any{
+		"organization_id": p.f.Host.Organization, "installation_id": seeded, "role": r.SeededRole, "person_id": str(p.signIn(t, r.SeededToken), "person_id")})
+	uninstalled, _ := p.installed(t, productionUninstalled)
+	if err := r.Uninstall(p.ctx, uninstalled); err != nil {
+		t.Fatalf("Uninstall: %v", err)
+	}
+	_, status := p.installed(t, productionUninstalled)
+	if status == "STATUS_ACTIVE" {
+		t.Fatalf("the uninstalled installation is listed %s", status)
+	}
+	removed := func(when string) {
+		t.Helper()
+		_, err := p.issueAt(t, viewer, productionRevoked)
+		if code := grpcCode(err); code != codes.PermissionDenied {
+			t.Fatalf("%s the viewer, whose role was revoked, is answered %v at %s", when, err, productionRevoked)
+		}
+		if _, err := p.issueAt(t, r.SeededToken, r.SeededTarget); grpcCode(err) != codes.PermissionDenied {
+			t.Fatalf("%s the person whose seeded role was revoked is answered %v at %s", when, err, r.SeededTarget)
+		}
+		if _, err := p.issueAt(t, viewer, productionUninstalled); err == nil {
+			t.Fatalf("%s the viewer is issued at the uninstalled %s", when, productionUninstalled)
+		}
+		if _, now := p.installed(t, productionUninstalled); now != status {
+			t.Fatalf("%s the uninstalled installation is listed %s, and was %s", when, now, status)
+		}
+		if _, now := p.installed(t, productionRevoked); now != "STATUS_ACTIVE" {
+			t.Fatalf("%s the installation whose role was revoked is listed %s", when, now)
+		}
+		if _, err := p.issue(t, viewer); err != nil {
+			t.Fatalf("%s the role nobody revoked issues nothing: %v", when, err)
+		}
+	}
+	removed("before the restart")
+	p.restarted(t)
+	removed("after the restart")
+}
+
+// restartEndedSession is a sign-out held across a restart: a capability
+// issued to a session is refused from the moment the session ends, and the
+// process that starts next, which holds none of the last one's sessions,
+// refuses it too. A host that keeps its ended sessions in memory admits it
+// again until it expires.
+func (p *production) restartEndedSession(t *testing.T) {
+	session := p.signIn(t, p.f.Host.ViewerToken)
+	held, err := p.c.call(as(p.ctx, session), authorityService, "Issue", map[string]any{"person": map[string]any{}, "audience": productionModule})
+	if err != nil {
+		t.Fatalf("Issue to the session: %v", err)
+	}
+	open := p.mustIssue(t, p.f.Host.ViewerToken)
+	if err := p.check(str(held, "token")); err != nil {
+		t.Fatalf("a capability of an open session: %v", err)
+	}
+	p.c.must(t, as(p.ctx, session), sessionService, "End", map[string]any{})
+	if code := grpcCode(p.check(str(held, "token"))); code != codes.Unauthenticated {
+		t.Fatalf("a capability of an ended session is answered %s before the restart", code)
+	}
+	p.restarted(t)
+	if err := p.check(str(held, "token")); grpcCode(err) != codes.Unauthenticated {
+		t.Fatalf("a capability issued to a session ended before the restart is answered %v after it", err)
+	}
+	if err := p.check(str(open, "token")); err != nil {
+		t.Fatalf("a capability of a session nobody ended is refused after the restart: %v", err)
+	}
+}
+
+// restartSuspension is the kill switches held across a restart:
+//   - a person suspended before it is refused after it, at Check of what
+//     they held and at Issue, by a suspension's own reason;
+//   - a person suspended and resumed before it is not stopped after it;
+//   - the standing suspension is lifted after it, and its subject is served.
+func (p *production) restartSuspension(t *testing.T) {
+	g := p.f.Groups
+	if g == nil || g.OtherMemberToken == "" {
+		t.Fatal("required production fixture missing: Groups.OtherMemberToken, the second person the suspension case stops and starts")
+	}
+	viewer := p.f.Host.ViewerToken
+	held := p.mustIssue(t, viewer)
+	subject := func(token string) map[string]any {
+		return map[string]any{"kind": "SUSPENSION_SUBJECT_KIND_PERSON", "id": str(p.signIn(t, token), "person_id")}
+	}
+	stopped, lifted := subject(viewer), subject(g.OtherMemberToken)
+	admin := func() context.Context { return as(p.ctx, p.signIn(t, p.f.Host.AdminToken)) }
+	// However the case ends, the viewer is served again: the cases after it
+	// sign them in.
+	t.Cleanup(func() {
+		_, _ = p.c.call(admin(), authorityService, "Resume", map[string]any{"subject": stopped, "reason": "conformance: lifted"})
+	})
+	p.c.must(t, admin(), authorityService, "Suspend", map[string]any{"subject": lifted, "reason": suspensionWhy})
+	p.c.must(t, admin(), authorityService, "Resume", map[string]any{"subject": lifted, "reason": "conformance: lifted"})
+	p.c.must(t, admin(), authorityService, "Suspend", map[string]any{"subject": stopped, "reason": suspensionWhy})
+	suspendedRefusal(t, "before the restart, Check of what the suspended person held", p.check(str(held, "token")))
+
+	p.restarted(t)
+
+	suspendedRefusal(t, "after the restart, Check of what the suspended person held", p.check(str(held, "token")))
+	if _, err := p.c.call(p.ctx, sessionService, "SignIn", map[string]any{"fixture_token": viewer}); err == nil {
+		t.Fatal("a person suspended before the restart signs in after it")
+	}
+	if _, err := p.c.call(p.ctx, sessionService, "SignIn", map[string]any{"fixture_token": g.OtherMemberToken}); err != nil {
+		t.Fatalf("a person whose suspension was lifted before the restart is stopped after it: %v", err)
+	}
+	p.c.must(t, admin(), authorityService, "Resume", map[string]any{"subject": stopped, "reason": "conformance: lifted"})
+	if _, err := p.issue(t, viewer); err != nil {
+		t.Fatalf("a suspension placed before the restart and lifted after it still stops its subject: %v", err)
+	}
+}
+
+// restartDelegation is one delegation's revocation held across a restart:
+// of two delegations a person made, the one revoked before the restart is
+// read as not standing after it, by its grantor, and the other as standing.
+func (p *production) restartDelegation(t *testing.T) {
+	viewer := p.f.Host.ViewerToken
+	grantor := func() context.Context { return as(p.ctx, p.signIn(t, viewer)) }
+	delegate := func(purpose string) string {
+		t.Helper()
+		d := p.c.must(t, grantor(), authorityService, "Delegate", map[string]any{"module": productionModule, "purpose": purpose,
+			"scopes": []any{scopeAsk(productionKind, []string{"read"}, nil)}})
+		return str(d, "delegation_id")
+	}
+	standing := func(id string) bool {
+		t.Helper()
+		return bool_(p.c.must(t, grantor(), authorityService, "GetDelegation", map[string]any{"delegation_id": id}), "active")
+	}
+	revoked, kept := delegate("conformance: stopped before the restart"), delegate("conformance: kept across the restart")
+	t.Cleanup(func() {
+		_, _ = p.c.call(grantor(), authorityService, "RevokeDelegation", map[string]any{"delegation_id": kept})
+	})
+	p.c.must(t, grantor(), authorityService, "RevokeDelegation", map[string]any{"delegation_id": revoked})
+	if standing(revoked) || !standing(kept) {
+		t.Fatalf("before the restart the revoked delegation stands: %t; the other: %t", standing(revoked), standing(kept))
+	}
+	p.restarted(t)
+	if standing(revoked) {
+		t.Fatal("a delegation revoked before the restart stands after it")
+	}
+	if !standing(kept) {
+		t.Fatal("revoking one delegation before the restart ended another after it")
+	}
+}
+
+// secondProcess is the host's one writer: a second process started over the
+// same durable state while the first serves does not start, and the first
+// goes on serving. Two processes deciding from one store split: one revokes
+// and the other, which never heard, goes on issuing.
+func (p *production) secondProcess(t *testing.T) {
+	r := p.f.Restart
+	if r == nil || r.SecondProcess == nil {
+		t.Fatal("required production fixture missing: Restart.SecondProcess; a host that never tried to start twice over its store proves nothing of who writes it")
+	}
+	err := r.SecondProcess(t)
+	if err == nil {
+		t.Fatal("a second process started over the durable state of a host that is serving")
+	}
+	t.Logf("refusal: %v", err)
+	held := p.mustIssue(t, p.f.Host.ViewerToken)
+	if err := p.check(str(held, "token")); err != nil {
+		t.Fatalf("the refused second process disturbed the first: %v", err)
+	}
+}
+
+// restartGroups is a team fed by an identity-provider group, across a
+// restart: a person the provider removed before it is in the team after it
+// neither by the host's memory nor by whatever the host seeds itself from,
+// another member is untouched, and the provider puts the person back after
+// it as it does at any time.
+func (p *production) restartGroups(t *testing.T) {
+	g := p.f.Groups
+	if g == nil || g.RemoveFromGroup == nil || g.AddToGroup == nil {
+		t.Fatal("required production fixture missing: Groups (RemoveFromGroup, AddToGroup)")
+	}
+	held := p.mustIssue(t, g.MemberToken)
+	member := str(p.signIn(t, g.MemberToken), "person_id")
+	if err := g.RemoveFromGroup(p.ctx, member, g.Group); err != nil {
+		t.Fatalf("RemoveFromGroup: %v", err)
+	}
+	out := func(when string) {
+		t.Helper()
+		if err := p.check(str(held, "token")); grpcCode(err) != codes.PermissionDenied {
+			t.Fatalf("%s what the removed member held is answered %v", when, err)
+		}
+		_, err := p.issue(t, g.MemberToken)
+		refused(t, err, codes.PermissionDenied, p.c.noRole())
+		if _, err := p.issue(t, g.OtherMemberToken); err != nil {
+			t.Fatalf("%s another member of the group is issued nothing: %v", when, err)
+		}
+	}
+	out("before the restart")
+	p.restarted(t)
+	out("after the restart")
+	if err := g.AddToGroup(p.ctx, member, g.Group); err != nil {
+		t.Fatalf("AddToGroup after the restart: %v", err)
+	}
+	if _, err := p.issue(t, g.MemberToken); err != nil {
+		t.Fatalf("put back by the provider after the restart, the member is issued nothing: %v", err)
+	}
+	if err := p.check(str(held, "token")); err == nil {
+		t.Fatal("a capability issued before the removal was revived")
+	}
+}
+
+func grpcCode(err error) codes.Code { return status.Code(err) }

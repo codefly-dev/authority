@@ -26,10 +26,12 @@ const (
 	// one version.
 	Access Profile = "access"
 	// Production is what a real host adds beyond the local authority's
-	// default: signing keys that rotate through next, current and previous,
-	// installations and spent single-use capabilities that survive a restart,
-	// and, where teams are fed by identity-provider groups, a removal that
-	// takes effect on the next check (RunProduction, production.go). It does
+	// default: signing keys that rotate through next, current and previous;
+	// a restart that keeps installations and spent single-use capabilities
+	// and brings back nothing that was removed, ended, suspended or revoked;
+	// one process serving the durable state; and, where teams are fed by
+	// identity-provider groups, a removal that takes effect on the next
+	// check and stands across a restart (RunProduction, production.go). It does
 	// not yet hold a case for sign-in by a real identity provider
 	// (docs/production-profile.md lists what no case holds).
 	Production Profile = "production"
@@ -67,7 +69,7 @@ var registry = []profileSpec{
 	{Core, nil, "the authority and session interfaces"},
 	{Installations, []Profile{Core}, "the installation and composition interfaces, role views and casts, artifact approvals"},
 	{Access, []Profile{Core, Installations}, "the access interface"},
-	{Production, []Profile{Core, Installations}, "what a production host adds: key rotation with overlap, durable installations and replay store, teams fed by identity-provider groups"},
+	{Production, []Profile{Core, Installations}, "what a production host adds: key rotation with overlap; a restart that keeps what was granted and spent and brings back nothing removed, ended, suspended or revoked; one process serving the durable state; teams fed by identity-provider groups"},
 	{Audit, []Profile{Core}, "the optional audit interface: a module's own audit events"},
 	{Notifications, []Profile{Core}, "the optional notification interface: a module asks its host to tell people"},
 }

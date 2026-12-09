@@ -121,6 +121,20 @@ func runProduction(t *testing.T, o *testkit.Outliving) {
 				host.stop()
 				host = serve(t, o, signer, verifier)
 			},
+			Uninstall: func(_ context.Context, id string) error { return host.kit.State.UninstallAsHost(id) },
+			// The kit seats Rémi as an administrator of the records page when
+			// it seeds an empty store (testkit.Seated).
+			SeededToken: "fixture-remi", SeededTarget: "records", SeededRole: "admin",
+			// A second process on the same journals, ledger and replay
+			// store, while the first serves.
+			SecondProcess: func(t *testing.T) error {
+				second, err := o.BootBeside(t)
+				if err == nil {
+					second.Issuer.ReleaseAdmissions()
+					second.State.Close()
+				}
+				return err
+			},
 			SingleUse: func(_ context.Context, audience string) (string, error) {
 				return o.SingleUse(host.kit, "acme", "maya", audience, testkit.Scope("conformance.production", "read"))
 			},
@@ -175,6 +189,13 @@ func TestTheLocalAuthorityMeetsTheProductionProfileOnItsPostgresStore(t *testing
 	}
 	t.Cleanup(owner.Close)
 	_, file, _, _ := runtime.Caller(0)
+	// The migrations create a role, which is the server's and not the
+	// database's: two test binaries migrating at once would both create it.
+	// One migrates at a time, under a lock every helper takes on the server's
+	// own database.
+	if _, err := admin.Exec(ctx, "SELECT pg_advisory_lock(727465001)"); err != nil {
+		t.Fatal(err)
+	}
 	for _, migration := range []string{"1_approvals.up.sql", "2_durable_state.up.sql"} {
 		sql, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "store", "migrations", migration))
 		if err != nil {
@@ -183,6 +204,9 @@ func TestTheLocalAuthorityMeetsTheProductionProfileOnItsPostgresStore(t *testing
 		if _, err := owner.Exec(ctx, string(sql)); err != nil {
 			t.Fatalf("the store's migration %s: %v", migration, err)
 		}
+	}
+	if _, err := admin.Exec(ctx, "SELECT pg_advisory_unlock(727465001)"); err != nil {
+		t.Fatal(err)
 	}
 	cfg = cfg.Copy()
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {

@@ -173,6 +173,14 @@ func storeDatabase(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer owner.Close(ctx)
+	// The migrations create a role, which is the server's and not the
+	// database's: two test binaries migrating at once would both create it.
+	// One migrates at a time, under a lock every helper takes on the server's
+	// own database.
+	if _, err := admin.Exec(ctx, "SELECT pg_advisory_lock(727465001)"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = admin.Exec(ctx, "SELECT pg_advisory_unlock(727465001)") }()
 	for _, migration := range []string{"1_approvals.up.sql", "2_durable_state.up.sql"} {
 		sql, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", migration))
 		if err != nil {
