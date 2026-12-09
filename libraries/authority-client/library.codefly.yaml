@@ -20,15 +20,17 @@ sources:
       module: authority
       service: local
       endpoint: grpc
-      contract-digest: sha256:b89f147a17c8e49e1f1e47e60c50bc003be6b0f5cb1fbacb368282e8b133cb38
+      contract-digest: sha256:f4d063d2c674d1310d2b065c498e086ecdffe0922e44f911c9178b71e3e01052
       services:
         - LocalService
         - AccessService
         - ArtifactService
+        - AuditService
         - AuthorityService
         - CompositionService
         - InstallationService
         - OfferService
+        - NotificationService
         - SessionService
       as: api
 generated-by:

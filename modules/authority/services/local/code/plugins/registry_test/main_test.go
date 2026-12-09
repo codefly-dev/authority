@@ -13,5 +13,5 @@ import (
 // memory. A whole run of this package fails when an entry point or a case of
 // a claimed profile never ran.
 func TestMain(m *testing.M) {
-	os.Exit(conformance.Main(m, conformance.Core, conformance.Installations, conformance.Access))
+	os.Exit(conformance.Main(m, conformance.Core, conformance.Installations, conformance.Access, conformance.Audit, conformance.Notifications))
 }

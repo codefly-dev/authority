@@ -31,6 +31,12 @@ const (
 	// registered and holds no case yet: a host cannot claim it until its
 	// cases land here, and the local authority never claims it.
 	Production Profile = "production"
+	// Audit and Notifications are the two optional host interfaces, which
+	// are not authority: a module files its own audit events, and asks its
+	// host to tell people. Each is a profile of one case, so a host claims
+	// it or does not; a host that claims neither is failed for neither.
+	Audit         Profile = "audit"
+	Notifications Profile = "notifications"
 )
 
 // Suite is one entry point of the suite.
@@ -42,6 +48,7 @@ const (
 	SuiteArtifacts         Suite = "RunArtifacts"               //
 	SuiteAccess            Suite = "RunAccess"                  //
 	SuiteAccessRevisions   Suite = "RunAccessRevisions"         //
+	SuiteHostServices      Suite = "RunHostServices"            // the two optional host interfaces alone
 )
 
 type profileSpec struct {
@@ -58,6 +65,8 @@ var registry = []profileSpec{
 	{Installations, []Profile{Core}, "the installation and composition interfaces, role views and casts, artifact approvals"},
 	{Access, []Profile{Core, Installations}, "the access interface"},
 	{Production, []Profile{Core}, "what a production host adds: identity provider, managed keys, durable state"},
+	{Audit, []Profile{Core}, "the optional audit interface: a module's own audit events"},
+	{Notifications, []Profile{Core}, "the optional notification interface: a module asks its host to tell people"},
 }
 
 type suiteSpec struct {
@@ -71,13 +80,16 @@ type suiteSpec struct {
 
 // suites is every entry point and the profile it belongs to.
 var suites = map[Suite]suiteSpec{
-	SuiteHost:              {Profiles: []Profile{Core, Installations}},
+	SuiteHost:              {Profiles: []Profile{Core, Installations, Audit, Notifications}},
 	SuiteSolutionPrincipal: {Profiles: []Profile{Installations}},
 	SuiteArtifacts:         {Profiles: []Profile{Installations}},
 	SuiteAccess:            {Profiles: []Profile{Access}},
 	// A host that serves revision minimums also runs it; one that does not
 	// refuses every minimum, which RunAccess (H21) holds it to.
 	SuiteAccessRevisions: {Profiles: []Profile{Access}, Optional: true},
+	// The optional interfaces' cases are cases of the host suite; a host
+	// that qualifies them apart from Run uses this entry point instead.
+	SuiteHostServices: {Profiles: []Profile{Audit, Notifications}, Optional: true},
 }
 
 // Profiles is every registered profile, in order.

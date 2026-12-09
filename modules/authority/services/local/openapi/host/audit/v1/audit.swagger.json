@@ -1,0 +1,50 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "host/audit/v1/audit.proto",
+    "description": "The audit interface: where a module files its own audit events in the\nhost's journal (a document was exported, a source was connected). It is\noptional: a host claims it or does not, and a module that finds it absent\nkeeps its events itself.\n\nIt is not authority. Nothing here issues, checks or widens a capability,\nand no decision of the authority reads what was emitted. The authority's\nown record, each change and each decision, reaches the same journal\nthrough the host, never through this interface, and no module can write\none of those rows: a module's events are filed under its own name.",
+    "version": "version not set"
+  },
+  "tags": [
+    {
+      "name": "AuditService"
+    }
+  ],
+  "consumes": [
+    "application/json"
+  ],
+  "produces": [
+    "application/json"
+  ],
+  "paths": {},
+  "definitions": {
+    "protobufAny": {
+      "type": "object",
+      "properties": {
+        "@type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {}
+    },
+    "rpcStatus": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "message": {
+          "type": "string"
+        },
+        "details": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/protobufAny"
+          }
+        }
+      }
+    }
+  }
+}

@@ -116,7 +116,20 @@ func (s *Service) RoleViewOf(ctx context.Context, session string) (domain.RoleVi
 // person who acts (TestEveryActingPersonIsReadThroughTheirView): a new call
 // that read tx.Member directly would act as every role they hold.
 func personAs(tx Tx, caller Person) (domain.Person, error) {
-	return personFor(tx, caller.Organization, caller.ID, caller.SessionID)
+	// A synthetic identity acts only as minted, and a session only as a
+	// person: a session naming a synthetic identity, or carrying the session
+	// id reserved for one, is refused whoever opened it.
+	if !caller.synthetic && strings.HasPrefix(caller.SessionID, SyntheticSessionPrefix) {
+		return domain.Person{}, domain.Refuse("session ids opening with %q are reserved for synthetic identities; no person's session carries one", SyntheticSessionPrefix)
+	}
+	p, err := personFor(tx, caller.Organization, caller.ID, caller.SessionID)
+	if err == nil && p.Synthetic != caller.synthetic {
+		if p.Synthetic {
+			return domain.Person{}, domain.Refuse("%s is a synthetic identity: it opens no session, and nothing is issued to one on a session", caller.ID)
+		}
+		return domain.Person{}, domain.Refuse("%s is no synthetic identity: nothing is minted for a real member", caller.ID)
+	}
+	return p, err
 }
 
 // personFor is id as a member of org acting from session, under that
@@ -298,4 +311,24 @@ func underView(note string, err error) error {
 		return err
 	}
 	return &domain.Refusal{Code: r.Code, Reason: fmt.Sprintf("%s (this session views as %s; sign in without the role view to act as all your roles)", r.Reason, note)}
+}
+
+// Member is the store's member, or, for an id in the namespace of synthetic
+// identities, the identity configured under it at organization and nothing
+// of the store's. It lives here because this file is the one place a
+// store's Member is read directly (TestEveryActingPersonIsReadThroughTheirView):
+// the overlay is the store as every other read sees it, and applies no view
+// of its own.
+func (t syntheticTx) Member(organization, id string) (domain.Person, error) {
+	if !IsSyntheticID(id) {
+		return t.Tx.Member(organization, id)
+	}
+	synthetic, err := t.Person(id)
+	if err != nil {
+		return domain.Person{}, err
+	}
+	if synthetic.Organization != organization {
+		return domain.Person{}, fmt.Errorf("synthetic identity %q at %s: %w", id, organization, domain.ErrNotFound)
+	}
+	return synthetic, nil
 }

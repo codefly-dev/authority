@@ -225,6 +225,9 @@ func (s *Service) issueForDelegation(ctx context.Context, id string, actor Workl
 		if through, err = decide.ScopesFor(binding, r.Operation, "invoke"); err != nil {
 			return err
 		}
+		if err := delegationOfAPerson(d); err != nil {
+			return err
+		}
 		p, err := memberRecord(tx, d.Organization, d.Grantor)
 		if err != nil {
 			return domain.Refuse("the grantor %s is no longer a member", d.Grantor)
@@ -272,7 +275,7 @@ func (s *Service) issueForDelegation(ctx context.Context, id string, actor Workl
 	if err != nil {
 		return Issued{}, err
 	}
-	current, err := s.Verify(ctx, root.Token, audience.Principal)
+	current, err := s.verifyMinted(ctx, root.Token, audience.Principal)
 	if err != nil {
 		return Issued{}, err
 	}
@@ -362,6 +365,23 @@ func delegationsStandIn(tx Tx, wc *basev1.WorkContextV1) error {
 		if d.Revoked {
 			return fmt.Errorf("the capability was revoked: delegation %s, which it was issued under, is revoked: %w", id, workcontext.ErrRevoked)
 		}
+	}
+	return nil
+}
+
+// delegationOfAPerson refuses a stored delegation that is not a person's: one
+// whose grantor is in the namespace of synthetic identities, which would
+// hand its module a capability for an identity only an allowlisted workload
+// mints, or one whose own id is, which would mark a person's work synthetic.
+// No delegation the core records is either (Delegate reads its person on a
+// session, and names it with the host's NewID); a store seeded with one is
+// refused here, at every issue.
+func delegationOfAPerson(d domain.Delegation) error {
+	if IsSyntheticID(d.Grantor) {
+		return domain.Refuse("delegation %s names the synthetic identity %s as its grantor: a synthetic identity delegates nothing, and only its allowlisted workloads are issued its capability", d.ID, d.Grantor)
+	}
+	if IsSyntheticID(d.ID) {
+		return domain.Refuse("delegation %s: ids opening with %q are reserved for synthetic identities", d.ID, SyntheticPrefix)
 	}
 	return nil
 }

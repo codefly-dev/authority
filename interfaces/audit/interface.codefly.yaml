@@ -1,0 +1,11 @@
+kind: interface
+publisher: codefly.dev
+name: audit
+description: Where a module files its own audit events in the host's journal, under its own name and in an organisation it is installed at. Optional, and not authority; no decision reads it. Implemented by the local authority.
+version: 0.1.0
+type: connect
+protobuf:
+    package: host.audit.v1
+    services:
+        - name: AuditService
+          methods: [DeclareEventTypes, Emit]

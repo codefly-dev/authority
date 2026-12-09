@@ -13,9 +13,11 @@ export * as buf_validate_pb from "./packages/buf.validate.js";
 export * as google_api_pb from "./packages/google.api.js";
 export * as host_access_v1_pb from "./packages/host.access.v1.js";
 export * as host_artifact_v1_pb from "./packages/host.artifact.v1.js";
+export * as host_audit_v1_pb from "./packages/host.audit.v1.js";
 export * as host_authority_v1_pb from "./packages/host.authority.v1.js";
 export * as host_composition_v1_pb from "./packages/host.composition.v1.js";
 export * as host_installation_v1_pb from "./packages/host.installation.v1.js";
+export * as host_notification_v1_pb from "./packages/host.notification.v1.js";
 export * as host_session_v1_pb from "./packages/host.session.v1.js";
 export * from "./gen/api_pb.js";
 export * from "./gen/buf/validate/validate_pb.js";
@@ -77,6 +79,7 @@ export {
   IdentitySchema,
   file_host_artifact_v1_artifact,
 } from "./gen/host/artifact/v1/artifact_pb.js";
+export * from "./gen/host/audit/v1/audit_pb.js";
 export {
   type AttachResourceRequest,
   AttachResourceRequestSchema,
@@ -145,6 +148,8 @@ export {
   SuspensionSubjectKind,
   SuspensionSubjectKindSchema,
   SuspensionSubjectSchema,
+  type SyntheticIdentityRef,
+  SyntheticIdentityRefSchema,
   type WorkloadCredential,
   WorkloadCredentialSchema,
   file_host_authority_v1_authority,
@@ -152,4 +157,5 @@ export {
 export * from "./gen/host/authority/v1/work_context_pb.js";
 export * from "./gen/host/composition/v1/composition_pb.js";
 export * from "./gen/host/installation/v1/installation_pb.js";
+export * from "./gen/host/notification/v1/notification_pb.js";
 export * from "./gen/host/session/v1/session_pb.js";

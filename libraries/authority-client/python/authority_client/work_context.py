@@ -225,6 +225,24 @@ class Claims:
         )
 
 
+SYNTHETIC_PREFIX = "synthetic:"
+
+
+def synthetic(context) -> bool:
+    """Whether an authenticated context descends from a synthetic identity's
+    mint: an unattended test identity, no person. The authority answers the
+    same beside Issue and Check (``CheckResponse.synthetic``), which a caller
+    asking it reads; this is for a module that authenticated the context
+    itself. The mark is the root's session: a root carries it as its own
+    ``session_id`` and a hop keeps it as its first actor's ``delegation_id``,
+    while the hop's own ``session_id`` is fresh, so reading ``session_id``
+    alone misses every hop."""
+    if context is None or context.owner_principal_kind != "human":
+        return False
+    root = context.actor_chain[0].delegation_id if len(context.actor_chain) else context.session_id
+    return root.startswith(SYNTHETIC_PREFIX)
+
+
 def authenticate_token(token: str, audience: str, trust: Trust) -> Claims:
     """The claims of one Work Context, for this module (``audience``), or
     ``Unauthenticated`` naming why they must not be believed.

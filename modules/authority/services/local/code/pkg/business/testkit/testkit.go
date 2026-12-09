@@ -443,7 +443,7 @@ func bareWithSigner(t *testing.T, clock func() time.Time, signing crypto.Signer)
 	// robin and assistant are declared for the artifact tests, which compose
 	// them themselves.
 	for _, module := range []string{"model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault",
-		"conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book"} {
+		"conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended"} {
 		launcher.Declare(Workload(module))
 	}
 	launcher.Declare(HopWorkload())
@@ -452,6 +452,8 @@ func bareWithSigner(t *testing.T, clock func() time.Time, signing crypto.Signer)
 	// when the composition names its run "local".
 	cfg := issuer.Config(Audience, "local-1", signing, clock)
 	cfg.Advisory = true
+	// And the local profile: the one host that may observe agent bounds.
+	cfg.LocalProfile = true
 	st, err := state.New(launcher.Anchor(), Audience, cfg)
 	if err != nil {
 		t.Fatal(err)

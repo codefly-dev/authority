@@ -5,11 +5,15 @@ plugins:
     package: gateway/plugins/access
   - name: artifact
     package: gateway/plugins/artifact
+  - name: audit
+    package: gateway/plugins/audit
   - name: authority
     package: gateway/plugins/authority
   - name: composition
     package: gateway/plugins/composition
   - name: installation
     package: gateway/plugins/installation
+  - name: notification
+    package: gateway/plugins/notification
   - name: session
     package: gateway/plugins/session

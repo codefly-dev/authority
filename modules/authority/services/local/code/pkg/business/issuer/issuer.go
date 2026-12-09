@@ -174,7 +174,8 @@ func (i *Issuer) checked(ctx context.Context, token, audience, method string, ad
 	if err != nil {
 		return nil, err
 	}
-	return &authorityv1.CheckResponse{Context: wc, AuthorizationRevision: revision, Refusal: refusal}, nil
+	// Synthetic is answered, never left for a callee to infer from a claim.
+	return &authorityv1.CheckResponse{Context: wc, AuthorizationRevision: revision, Refusal: refusal, Synthetic: authority.IsSynthetic(verified.Context())}, nil
 }
 
 // Issue signs a capability for one owner shape, through the core.
@@ -220,7 +221,15 @@ func (i *Issuer) issue(ctx context.Context, req *authorityv1.IssueRequest) (*aut
 		if werr != nil {
 			return nil, werr
 		}
+		// The cap source the agent states: the tools this capability is for.
+		r.Tools = as.Installation.GetTools()
 		out, err = i.svc.IssueForInstallation(ctx, w, as.Installation.GetInstallationId(), r)
+	case *authorityv1.IssueRequest_Synthetic:
+		w, werr := i.workload(ctx, req.GetActor().GetCredential(), "a synthetic identity is minted by an allowlisted workload")
+		if werr != nil {
+			return nil, werr
+		}
+		out, err = i.svc.IssueForSynthetic(ctx, w, as.Synthetic.GetIdentityId(), r)
 	case *authorityv1.IssueRequest_ParentToken:
 		w, werr := i.workload(ctx, req.GetActor().GetCredential(), "a child hop names the module acting")
 		if werr != nil {
@@ -243,7 +252,7 @@ func (i *Issuer) issue(ctx context.Context, req *authorityv1.IssueRequest) (*aut
 	if err != nil {
 		return nil, err
 	}
-	return &authorityv1.IssueResponse{Token: out.Token, ExpiresAtUnix: out.Context.GetExpiresAtUnix(), Context: wire}, nil
+	return &authorityv1.IssueResponse{Token: out.Token, ExpiresAtUnix: out.Context.GetExpiresAtUnix(), Context: wire, Synthetic: authority.IsSynthetic(out.Context)}, nil
 }
 
 // workload attests a credential to the composed module it proves.

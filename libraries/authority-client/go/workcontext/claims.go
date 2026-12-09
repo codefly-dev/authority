@@ -170,3 +170,30 @@ func safeReason(err error) refusal.Reason {
 	}
 	return refusal.Malformed
 }
+
+// SyntheticPrefix opens the id of every synthetic identity, and the root
+// session of every capability minted for one: the authority's reserved
+// namespace, in which no person's, session's or delegation's id is admitted.
+const SyntheticPrefix = "synthetic:"
+
+// Synthetic is whether an authenticated context descends from a synthetic
+// identity's mint: an unattended test identity, no person. The authority
+// answers the same beside Issue and Check (CheckResponse.synthetic), which
+// is what a caller asking it reads; this is for a module that authenticated
+// the context itself. The mark is the root's session: a root carries it as
+// its own session_id, and a hop keeps it as its first actor's delegation
+// id, while the hop's own session_id is fresh and says nothing, so reading
+// session_id alone misses every hop.
+func Synthetic(context *basev1.WorkContextV1) bool {
+	if context.GetOwnerPrincipalKind() != "human" {
+		return false
+	}
+	root := context.GetSessionId()
+	if chain := context.GetActorChain(); len(chain) > 0 {
+		root = chain[0].GetDelegationId()
+	}
+	return strings.HasPrefix(root, SyntheticPrefix)
+}
+
+// Synthetic is whether the claims are a synthetic identity's (Synthetic).
+func (c *Claims) Synthetic() bool { return c != nil && Synthetic(c.context) }

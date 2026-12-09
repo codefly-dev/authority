@@ -8,11 +8,15 @@ import (
 
 	artifact "gateway/plugins/artifact"
 
+	audit "gateway/plugins/audit"
+
 	authority "gateway/plugins/authority"
 
 	composition "gateway/plugins/composition"
 
 	installation "gateway/plugins/installation"
+
+	notification "gateway/plugins/notification"
 
 	session "gateway/plugins/session"
 )
@@ -25,9 +29,11 @@ func All() []framework.Plugin {
 	return []framework.Plugin{
 		access.New(),
 		artifact.New(),
+		audit.New(),
 		authority.New(),
 		composition.New(),
 		installation.New(),
+		notification.New(),
 		session.New(),
 	}
 }

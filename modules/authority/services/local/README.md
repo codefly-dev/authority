@@ -479,3 +479,45 @@ header-list limit and accepted that same call with a 16 KiB limit. Before
 enabling v2, test the largest expected signed context and its companion
 metadata through every client, proxy and server on the request path. The
 required limit depends on the claims and other headers that travel with them.
+
+## Work nobody is present for, and the two optional interfaces
+
+**Synthetic identities and agent tools** are fixture keys, absent from the
+shipped fixtures and read by `State.LoadFixture`
+(`pkg/business/state/unattended.go`):
+
+```yaml
+synthetic_identities:
+  - {id: "synthetic:smoke-acme", organization: acme, minters: [evaluation]}
+agent_tools:
+  - organization: acme
+    target: wiki
+    tools:
+      - {name: read-pages, audience: wiki, scopes: [{kind: wiki.page, actions: [read]}]}
+agent_bounds: observe   # or enforce, the default
+```
+
+A synthetic identity is no fixture person: its id opens with `synthetic:`, a
+namespace no person, delegation or grantor of a fixture is admitted in; it has
+no token and signs in nowhere. An administrator grants it a role as to anyone;
+the workload of a module in `minters` then asks `Issue` with `synthetic`.
+`State.RemoveSyntheticIdentity` withdraws it and removes what it was granted.
+An agent's capability is cut to what its `agent_tools` declare, enforced;
+`agent_bounds: observe` records what that would refuse instead, and only this
+host, in the run named `local`, accepts it. An `agent_tools` entry naming an
+unknown organisation, or a composed target that is no installed solution,
+refuses the fixture; one whose target the run has not delivered yet is kept
+and named at boot ("agent_tools bounds no agent yet"), and until it applies
+every agent of that organisation with no declaration of its own is issued
+nothing, so a mistyped target refuses the agent it meant. The
+repository README's sections on unattended test identities and agent bounds
+state the rules.
+
+The host keeps the newest 4096 decisions of the core in memory
+(`State.Decisions`), each mint and check for a synthetic identity marked.
+
+**Audit and notification** (`plugins/audit`, `plugins/notification`,
+`pkg/business/state/hostservices.go`) are the two optional host interfaces.
+They are not authority: neither plugin holds the issuer. A module's events
+and the notifications it asked for are kept in memory, the newest 1024 of
+each (`State.AuditEvents`, `State.Notifications`), and forgotten at a restart.

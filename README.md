@@ -1313,13 +1313,68 @@ the interface, with a suite line, or named as belonging elsewhere.
 | Live seal and revision answers for a module verifying a token (`WorkContextSources`) | the hop asks `Check`; modules verify nothing | suite: a callee refuses what does not verify; the hop's tests |
 | Which collections or resources a caller reads (saas `ListReadableSourceCollections`) | `ListResources`, by whole kind or id, each qualified by owner (the prefix and pattern forms are defined and never emitted) | suite: the authority answers which resources a context covers |
 | Executable artifact approvals (`Approve`, `Authorize`, `RevokeExecutableArtifact`) | not authority: the signed release (handbook#146) | open |
-| Audit (`EmitAuditEvent`, `DeclareAuditEventTypes`) | a module's own audit events are not authority, and this repository declares no interface for them (an earlier line here named an "optional audit interface"; none was ever built). The authority's own record is the host's journal: each change of authority through `authority.Config.Journal`, each decision and refusal through `authority.Config.Decisions` (below) | core: `TestEveryChangeIsJournaledInItsOwnTransaction`, `TestTheHostIsToldEveryDecision`; a module's own events: open |
-| Notifications (`NotifyUser`, `NotifyOrgAdmins`) | host services, optional interfaces | open |
+| Audit (`EmitAuditEvent`, `DeclareAuditEventTypes`) | not authority: the optional audit interface, `codefly.dev/audit` (`host.audit.v1.AuditService`: `DeclareEventTypes`, `Emit`), where a module files its own events under its own name in an organisation it is installed at ([below](#the-two-optional-host-interfaces-audit-and-notification-2026-12-08)). The authority's own record stays the host's journal and never passes through it: each change of authority through `authority.Config.Journal`, each decision and refusal through `authority.Config.Decisions` (below) | core: `TestEveryChangeIsJournaledInItsOwnTransaction`, `TestTheHostIsToldEveryDecision`; a module's own events: suite, optional: a module files its own audit events (the local authority claims it; Accounts: open) |
+| Notifications (`NotifyUser`, `NotifyOrgAdmins`) | not authority: the optional notification interface, `codefly.dev/notification` (`host.notification.v1.NotificationService`: `NotifyUser`, `NotifyOrgAdmins`); receiving one grants nothing ([below](#the-two-optional-host-interfaces-audit-and-notification-2026-12-08)) | suite, optional: a module asks its host to notify people (the local authority claims it; Accounts: open) |
 | Current installation identity and authored namespace | `InstallationService.Current`, confined to the authenticated module in the parent organization | shared core and public RPC tests; host adoption pending |
 
 The local authority supplies these cases. Each host must run the current suite
 against its own provider; missing required fixtures fail. Earlier Accounts
 results do not qualify later suite additions.
+
+### The two optional host interfaces: audit and notification (2026-12-08)
+
+The table above named two saas features as "not authority" and gave them no
+home. They have one now: two small interfaces of their own under `interfaces/`,
+declared, generated and published as the others are.
+
+| Interface | Service | Calls | What it is |
+|---|---|---|---|
+| `codefly.dev/audit` 0.1.0 | `host.audit.v1.AuditService` | `DeclareEventTypes`, `Emit` | a module files its own audit events in the host's journal |
+| `codefly.dev/notification` 0.1.0 | `host.notification.v1.NotificationService` | `NotifyUser`, `NotifyOrgAdmins` | a module asks its host to tell one member, or an organisation's administrators |
+
+Both are **outside the authority's decision path**, by construction and not by
+convention:
+
+- Neither issues, checks or widens a capability. No request carries a Work
+  Context and no answer is one: an event id or a notification id presented to
+  `Check` is refused (the suite asks).
+- No decision reads what they hold. `Issue`, `Check` and the access interface
+  never consult an event or a notification, so a host that loses them, or
+  never serves them, decides exactly the same.
+- The authority's own record does not pass through `Emit`. Changes and
+  decisions reach the journal through `authority.Config.Journal` and
+  `authority.Config.Decisions`; a module's event is filed under the module's
+  name, proven by its workload credential, so no module can write a row that
+  reads as the authority's.
+- What they ask of the host is two facts of its own records: the workload is a
+  composed module, and that module holds an active installation at the
+  organisation it names. Everything else is the module's word, recorded as
+  that (`actor_id` is "who did it, as the module knows them").
+
+A notification's `link` is a path on the calling module's own pages, opening
+with one `/`; an absolute URL, a scheme or `//` is refused, so no notification
+leads off the host. `NotifyOrgAdmins` answers an id and never who, or how many,
+the administrators are, and `NotifyUser` is no membership oracle: a
+`person_id` that names no member is answered exactly as one that does, and
+nobody is told. Both `Emit` and the two notify calls take an
+`idempotency_key`: the same key from the same module at the same organisation
+answers the first record and adds nothing.
+
+**Optional means claimed or not.** Each is a conformance profile of its own
+(`audit`, `notifications`), resting on `core`. A host that declares its claim
+without one is not run its case and is not failed for it. A host that claims
+one states `Fixture.Audit` or `Fixture.Notifications` and passes every case. A
+host that declares no claim runs everything, as before profiles; a nil fixture
+then means it does not claim the interface, and it is held to not serving it
+by accident: absent from its contract, or answering `Unimplemented` or
+`Unauthenticated`. `conformance.RunHostServices` runs the two alone.
+
+The local authority claims both (`plugins/audit`, `plugins/notification`,
+`pkg/business/state/hostservices.go`) with the reference a laptop needs: the
+newest 1024 events and notifications in memory, read by `State.AuditEvents` and
+`State.Notifications`, forgotten at a restart. Delivery is keeping them. A
+deployed host files events in its journal and delivers through its own inbox or
+mail. Accounts serves neither yet.
 
 ## The authority's decisions reach the host's journal (2026-11-17)
 
@@ -2147,6 +2202,251 @@ owner in the chain. A host that does not implement it fails the case.
   administrator approves it, since composition approves none.
 - An ordinary hop onward from a dependency hop reaches only what the approved
   reach already lists.
+## Unattended test identities (2026-12-08)
+
+Casts and role views suit a person checking a change. A smoke test or an
+evaluation run needs an identity with no person behind it. A **synthetic
+identity** is that: a user the host configured, tied to one organisation,
+that only an allowlisted workload can mint.
+
+**The contract change is one owner shape.** `IssueRequest.as` gains
+`synthetic` (`SyntheticIdentityRef{identity_id}`, authority 0.3.7), asked with
+`actor`, the minting workload's credential. The alternative, a flag on the
+person shape, is the larger change: `PersonSession` carries no field on
+purpose (the person is whoever the bearer authenticates as), so a flag there
+needs a bearer, and a synthetic identity must never have a session to carry
+one; it would take a mint call on the session interface as well as the flag.
+The owner shape adds one arm and one message, no call, and no claim: the Work
+Context format is unchanged (owner decision A5).
+
+What the core holds (`authority.Service.IssueForSynthetic`,
+`libraries/authority-core/go/authority/synthetic.go`):
+
+- **A reserved namespace.** A synthetic identity's id opens with `synthetic:`,
+  and so does the root session of what is minted for it. No person's,
+  session's or delegation's id is admitted there: the core never reads a
+  store's person under such an id, on any host, configured or not. The two
+  kinds of id are disjoint for good, so nothing is minted for a real member, a
+  person can never arrive under an id that is or was a synthetic identity, and
+  nothing granted to one passes to the other. An id a module, an
+  installation's principal or a client holds is refused too.
+- **Configured, never a member.** The host answers its identities through
+  `authority.Config.SyntheticIdentities`: an id, one organisation, the modules
+  whose workloads may mint it. The core reads it beside the store's members
+  and writes nothing: the identity is in no member table and is never listed
+  among an organisation's people.
+- **Only an allowlisted workload mints it**, proving which module it is; any
+  other is refused by name. A stored delegation is no way around that: one
+  whose grantor, or whose own id, is in the namespace issues nothing.
+- **Only in its organisation.** An `organization_id` naming another, or a
+  workload bound to another, is refused.
+- **It signs in nowhere.** A session whose person is a synthetic identity, or
+  whose id carries the prefix, is refused whatever it asks (`Issue`, a role
+  view, a cast, a delegation). The edge has nothing to offer it.
+- **It holds what its roles hold.** An administrator grants the identity a
+  role on an installation as to anyone (`GrantRole`, journaled as any grant),
+  and issuance decides as for a person. It holds no organisation role, so it
+  administers nothing.
+- **Removed, it is gone.** Withdrawn from the configuration, it is refused at
+  the next issue and wherever its capability is next presented;
+  `Service.ForgetSyntheticIdentity` removes every role granted to it, so one
+  configured again under the id starts with none.
+- **Journaled, and marked.** Its mint, admitted or refused, and every later
+  issue, check and listing on a capability descending from one, is told to
+  the host with `Decision.Synthetic` set (`Decision.Minter` names the module
+  that asked), so a host keeps these rows apart from its people's.
+
+**How a module tells.** The capability is person-shaped
+(`owner_principal_kind` is `human`), because the point is to exercise the path
+a person takes. `IssueResponse.synthetic` and `CheckResponse.synthetic` say it,
+for the mint and for every hop made on it; that answer is what a callee
+reads. It is not readable from `session_id`: only a root's session carries the
+prefix (followed by the mint's id, the minter's release and its module),
+a hop's own `session_id` is a fresh id, and the mark survives down a
+chain only as the first actor's `delegation_id`. A module that authenticated
+the context itself uses the client library's reader, which follows the chain
+(`workcontext.Synthetic` in Go, `synthetic` in Python and TypeScript). The
+hop's stamp does not carry the answer yet.
+
+**Every presented capability is held to its owner.** The synthetic check and
+the agent's tool bound below live in `Service.Verify`, the one verification
+`Check`, `ListResources`, `AttachResource`, `AuthorizeTransfer` and a hop's
+parent all pass, so no path honours what `Check` refuses. The remaining
+callers verify what the same call just signed (the root an issuance derives a
+hop from, an intermediate hop of a chain being rebuilt, a delegation's or a
+client's fresh root: `verifyMinted`, which still reads a revoked delegation
+and a standing suspension), and the installation setup credential
+has a verifier of its own that admits no ordinary capability.
+
+The local authority configures them in its fixture (`synthetic_identities:`
+with `id`, `organization`, `minters`; `State.ConfigureSyntheticIdentity`),
+refuses a fixture person, delegation or grantor in the namespace, and keeps
+the newest 4096 decisions in memory (`State.Decisions`), which it kept none of
+before. The suite's case is `Fixture.Synthetic`, in the `core` profile.
+
+**Open, stated plainly:**
+
+- **No profile gates minting.** Any host that sets
+  `Config.SyntheticIdentities` mints synthetic identities, a production host
+  included. What confines one is its allowlist and its organisation; whether a
+  production host should configure any is the operator's decision, and
+  nothing in the contract or the suite refuses it.
+- **Accounts** must answer `SyntheticIdentities` from configuration, accept a
+  role grant whose grantee is no row of its members table, call
+  `ForgetSyntheticIdentity` when it removes one, refuse to create a person or
+  a delegation in the namespace at its own door, and map `Decision.Synthetic`
+  into its journal.
+- **Access grants** (the access interface) made to a removed identity are not
+  purged; the id being reserved, no person inherits them.
+
+## Agent bounds: an agent is capped by what its tools declare (2026-12-08)
+
+An agent is an installation acting for itself. Until now its capability was
+bounded by its role, its binding and the reach its installation's consent
+approved. It is now also capped by **what its tools declare**, and the cap is
+enforced.
+
+**The contract change is a cap source on the agent owner shape.**
+`InstallationRef` gains `tools` (authority 0.3.7): the tools this capability
+is for, by the names the host holds their declarations under. Empty names
+every tool the agent declares, so the capability is still capped; naming tools
+only narrows, and a tool the agent does not declare is refused by name.
+**The names bind that one capability.** They are not carried in it (owner
+decision A5: no token-format change), so a hop made on it and every check are
+capped by the union of all the agent's tools at their audience, not by the
+tools the root named.
+
+The host holds the declaration (`authority.Config.AgentTools`: per agent, each
+tool's name, the audience it is held at, and the kinds and actions it needs
+there), so the capped party never chooses its own cap. Where the host holds
+one, the core (`authority/agent_bounds.go`):
+
+- **At Issue**, cuts an ask for everything held to the union of what the
+  named tools declare at the audience, and refuses an ask naming a kind or
+  action beyond it, or one the cap leaves nothing of.
+- **At each hop made for the agent** (`parent_token` on a capability an agent
+  owns), applies the cap of the hop's audience the same way: a later module
+  cannot recover what the tools withheld, so a tool declares every audience
+  its call reaches.
+- **Wherever a capability is presented** (`Check`, `ListResources`,
+  `AttachResource`, `AuthorizeTransfer`, the parent of a hop), reads the
+  declaration again and refuses a capability holding more than the agent's
+  tools declare now. A declaration that narrows therefore reaches what is
+  already out, on every path, not at `Check` alone.
+
+The cap only narrows: it is applied after the role, the binding and the
+approved reach, and never widens any of them. A person acting through the
+same solution is not capped by the agent's tools.
+
+**Observe mode is for rollout, in the local profile only.**
+`Service.ObserveAgentBounds(true)` admits what the cap would refuse and records
+the refusal it did not make in `Decision.WouldRefuse`, on the issue and on each
+check. A host states it is the local profile with `Config.LocalProfile`; any
+other host asking to observe is answered `ErrObserveOutsideLocal` and keeps
+enforcing. The local authority sets the profile from the one signal it already
+reads (the run named exactly `local`) and observes on a fixture that says
+`agent_bounds: observe`; a fixture asking that anywhere else refuses to boot.
+**`LocalProfile` is self-asserted.** It is a field the host sets about itself.
+The core refuses to observe without it, and the suite holds a host that says
+it is not local to refusing; neither can catch a deployed host that sets it
+and observes. That is open: what would close it is a profile the host cannot
+state for itself (the production profile's cases, when they exist).
+
+**An agent whose host holds no declaration is bounded as before.** That is
+the additive reading: requiring a declaration of every agent would refuse
+every installation issue of every host today, which is a rule change for the
+contract's owner and is not made here. Such an agent that names `tools` is
+refused, since a cap source that does not exist is never read as no cap.
+
+The local authority reads declarations from its fixture (`agent_tools:` with
+`organization`, `target` and each tool's `name`, `audience`, `scopes`;
+`State.DeclareAgentTools`). A declaration that bounds no agent is not read as
+"no declaration": an unknown organisation, or a composed target that is no
+installed solution, refuses the fixture; a target the run has not delivered
+yet is kept and applies when it is installed. A mistyped target looks the
+same, so while such an entry stands every agent of its organisation that has
+no declaration of its own is refused at Issue and wherever it presents a
+capability, never left unbounded; the entry is named in the refusal, at boot
+and by `State.UnboundAgentTools`.
+A store failure while reading the agent's installation fails the issue. The
+suite's case is `Fixture.AgentBounds`, in the `installations` profile.
+
+**Left, and where:** nothing signed carries a tool declaration yet. The
+natural carrier is the delivered manifest (core's signed documents and the CLI
+that prepares the Runnable bindings a tool caller lists, `offers.Project`), so
+that an administrator's approval covers it and a mistyped target cannot exist;
+until then a host states it in its own configuration and is trusted for it.
+
+## Unattended work under the kill switches and declared dependencies (2026-12-09)
+
+Synthetic identities and agent bounds landed beside `Suspend`/`Resume` and
+declared service dependencies. What holds where they meet:
+
+**A suspension stops unattended work as it stops a person's**, at Issue, at
+the Check of what was already held and at a hop from it, and lifting restores
+it no wider than its owner is held to then (a declaration narrowed, or an
+identity withdrawn, while suspended stays so):
+
+- a suspended **organisation** stops its synthetic identities and its agents;
+- a suspended **agent** (or its installation) stops its own bounded work and
+  every hop it carries, a synthetic identity's included;
+- a **synthetic identity** is suspended as a person is, by its id;
+- the **workload that minted** is on no hop of what it minted, so the mint
+  records it: the root session of a minted capability is
+  `synthetic:<mint>@<generation>@<minter module>`, every hop keeps it as its
+  first actor's `delegation_id`, and a suspension of that module as an agent
+  (or of its installation) refuses the mint, what it minted and every hop of
+  it. Another minter's capabilities for the same identity are untouched. A
+  capability whose root names no minter, or no release of it, is refused; a
+  host whose `NewID` answers an id holding `@` mints nothing.
+
+**A minter is something a kill switch can name.** `Suspend` names an agent
+only when it is a delivered module installed at the organisation, so
+`IssueForSynthetic` requires exactly that of the minter, beside the
+allowlist: an allowlisted name that is no delivered module, or a module not
+installed (actively) at the identity's organisation, mints nothing. The same
+is read wherever a minted capability is presented: once its minter is
+withdrawn, or uninstalled at the organisation, what it minted is refused
+outright at Check and at a hop, and does not live out its window beyond
+every kill switch. Installed again, the minter can be suspended again, and
+a capability still inside its window is honoured again; on the shared core an
+uninstall also moves the organisation's revision, which refuses what was out
+for good.
+
+**Releases.** A suspension of one release of a minter (`generation`) stops
+what that release minted, and what the release delivered now mints. The mint
+records the release that minted, so redelivering the minter frees nothing:
+a capability minted by release 1 stays refused under release 1's suspension
+after release 2 is delivered, while release 2 mints. A suspension of every
+release stops both. A minter withdrawn while suspended is refused as gone
+(above) whichever release was named. This is stricter than an agent's own
+work, which a release-scoped suspension stops only at the release delivered
+now (the kill switches' rule, unchanged here).
+
+The synthetic overlay on the store keeps the store's suspension record in
+reach (`syntheticSuspensionTx`): without it a host that serves both would
+read "nothing is suspended" for everyone.
+
+**A declared dependency is a hop like any other of its owner's.** Exercised
+on a synthetic identity's capability it keeps the identity as owner, is
+answered and journaled `synthetic`, and ends with the identity's
+configuration and with its minter's suspension. Exercised on a bounded
+agent's capability it is capped by the agent's tools at the audience the
+dependency reaches: a module's declaration is no way round the bound, so an
+agent whose host holds a tool declaration triggers a dependency only when
+one of its tools declares those scopes at that audience, and the audience
+reads the bound again at Check. An agent with no declaration is bounded as
+before.
+
+The suite's case is in the `installations` profile and needs the name of the
+minting workload's module and the id of its installation
+(`SyntheticCase.MinterModule`, `MinterInstallation`) and the operator hook
+(`Fixture.Suspension`); the dependency compositions are held by the
+shared core's tests (`unattended_composition_test.go`).
+
+**Left:** a minter removed from an identity's allowlist mints nothing more,
+and what it already minted lives out its window (fifteen minutes at most)
+unless the identity or the minter is suspended.
 
 ## Verify the authority
 
