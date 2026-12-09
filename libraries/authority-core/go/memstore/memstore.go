@@ -59,6 +59,8 @@ type Store struct {
 	undo  []func()
 	// records are the host's journaled records (RecordWriter).
 	records map[string][]byte
+	// seeding holds every commit back until Seed journals them as one.
+	seeding bool
 }
 
 // New is an empty store.

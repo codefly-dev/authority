@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"google.golang.org/protobuf/testing/protocmp"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/access"
@@ -97,13 +98,25 @@ func TestEveryFieldOfEveryRecordSurvivesTheJournal(t *testing.T) {
 	before.people[person.ID] = map[string]domain.Person{person.Organization: person}
 	before.teams[organization.ID] = map[string]bool{"readers": true}
 
-	// Every map and list the store snapshots holds something here: a field
-	// added to the store and not to this test fails it, before a restart
-	// drops what nothing compared.
-	written := reflect.ValueOf(before.snapshot())
+	// Every map and list the store holds, holds something here. The fields
+	// are read from the Store itself, so one added to it and to nothing else
+	// (not the snapshot, not the image, not this test) fails by name, before
+	// a restart drops what nothing compared. A field that is the process's
+	// own is named in processOnly, with why.
+	processOnly := map[string]string{
+		"undo": "what a failed transaction puts back, emptied by each one",
+	}
+	written := reflect.ValueOf(before).Elem()
 	for i := range written.NumField() {
+		field := written.Type().Field(i)
+		if kind := field.Type.Kind(); kind != reflect.Map && kind != reflect.Slice {
+			continue
+		}
+		if _, own := processOnly[field.Name]; own {
+			continue
+		}
 		if written.Field(i).Len() == 0 {
-			t.Fatalf("the test writes nothing to the store's %s, so it proves nothing of its journaling", written.Type().Field(i).Name)
+			t.Fatalf("the test writes nothing to Store.%s, so it proves nothing of its journaling: write it here, or name it in processOnly with why it is not journaled", field.Name)
 		}
 	}
 
@@ -115,16 +128,10 @@ func TestEveryFieldOfEveryRecordSurvivesTheJournal(t *testing.T) {
 	if err := after.decode(data); err != nil {
 		t.Fatal(err)
 	}
-	if diff := cmp.Diff(before.orgs, after.orgs); diff != "" {
-		t.Fatalf("the journal drops or changes an organization (-written +read):\n%s", diff)
-	}
-	if diff := cmp.Diff(before.people, after.people); diff != "" {
-		t.Fatalf("the journal drops or changes a membership (-written +read):\n%s", diff)
-	}
-	if diff := cmp.Diff(before.teams, after.teams); diff != "" {
-		t.Fatalf("the journal drops or changes a team (-written +read):\n%s", diff)
-	}
-	if diff := cmp.Diff(before.snapshot(), after.snapshot(), protocmp.Transform(), cmp.AllowUnexported(state{})); diff != "" {
+	// The whole store, compared field by field: everything but the process's
+	// own (its lock, its counters, its hold on the journal).
+	if diff := cmp.Diff(before, after, protocmp.Transform(), cmp.AllowUnexported(Store{}),
+		cmpopts.IgnoreFields(Store{}, "mu", "sequence", "epoch", "writer", "restored", "undo", "seeding")); diff != "" {
 		t.Fatalf("the journal drops or changes a field (-written +read):\n%s", diff)
 	}
 	again, err := after.encode()
@@ -484,5 +491,140 @@ func TestAnImageOfAnotherEncodingIsRefused(t *testing.T) {
 	var probe image
 	if err := json.Unmarshal([]byte(`{"Version":1}`), &probe); err != nil || probe.Version != imageVersion {
 		t.Fatal("the test's version literal is stale")
+	}
+}
+
+// A caller that walks away never stops the store. A commit runs on a context
+// of its own: handed the caller's, a cancellation in the middle of it would
+// leave an outcome nobody knows on a session the driver closes, the
+// read-back would fail, and the store would stop serving for everyone.
+func TestACallerThatWalksAwayNeverStopsTheStore(t *testing.T) {
+	journal := &MemoryJournal{}
+	stopped := 0
+	s, err := OpenWith(context.Background(), journal, func(error) { stopped++ })
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.Write(gone, func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") }); err != nil {
+		t.Fatalf("a write whose caller walked away was not committed: %v", err)
+	}
+	if _, sequence, _ := journal.Load(context.Background()); sequence != 1 {
+		t.Fatalf("the journal stands at %d after the write", sequence)
+	}
+	if err := s.Read(context.Background(), func(authority.Tx) error { return nil }); err != nil || stopped != 0 {
+		t.Fatalf("a cancelled caller stopped the store: %v, told %d times", err, stopped)
+	}
+	if err := s.Write(context.Background(), func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") }); err != nil {
+		t.Fatalf("the write after it: %v", err)
+	}
+}
+
+// A store on a leased journal answers from memory only while its hold was
+// confirmed recently: past the bound it serves nothing, reads included, and
+// serves again once the hold is confirmed. So a process whose session was
+// ended, or that was frozen, answers a stale read for no longer than the
+// bound, where it used to answer until a heartbeat noticed.
+func TestAStoreServesNothingWhileItsHoldIsUnconfirmed(t *testing.T) {
+	journal := &MemoryJournal{LeaseWithin: time.Minute}
+	s, err := Open(context.Background(), journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() error { return s.Read(context.Background(), func(authority.Tx) error { return nil }) }
+	write := func() error {
+		return s.Write(context.Background(), func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") })
+	}
+	if err := read(); err != nil {
+		t.Fatalf("a read under a hold just confirmed: %v", err)
+	}
+	journal.Unconfirm(2 * time.Minute)
+	if err := read(); !errors.Is(err, ErrUnconfirmed) {
+		t.Fatalf("a read under a hold not confirmed within its bound: %v", err)
+	}
+	if err := write(); !errors.Is(err, ErrUnconfirmed) {
+		t.Fatalf("a write under a hold not confirmed within its bound: %v", err)
+	}
+	if errors.Is(read(), ErrStopped) {
+		t.Fatal("an unconfirmed hold stopped the store for good: a heartbeat may still confirm it")
+	}
+	journal.Confirm()
+	if err := read(); err != nil {
+		t.Fatalf("a read once the hold was confirmed again: %v", err)
+	}
+	if err := write(); err != nil {
+		t.Fatalf("a write once the hold was confirmed again: %v", err)
+	}
+}
+
+// A start over the store is journaled entire or not at all. Its transactions
+// are held back and committed as one; a start that fails, or whose one
+// commit the journal does not take, leaves the journal as it was and the
+// store stopped, so the next process starts over and never from half of it.
+func TestAStartIsJournaledEntireOrNotAtAll(t *testing.T) {
+	ctx := context.Background()
+	steps := func(s *Store, fail error) func() error {
+		return func() error {
+			s.PutOrganization(domain.Organization{ID: "acme", Name: "Acme"})
+			for _, person := range []string{"maya", "remi"} {
+				if err := s.Write(ctx, func(tx authority.Tx) error { return tx.BumpPersonEpoch(person) }); err != nil {
+					return err
+				}
+			}
+			if fail != nil {
+				return fail
+			}
+			return s.Mark(ctx, "seeded")
+		}
+	}
+	journal := &MemoryJournal{}
+	s, err := Open(ctx, journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Seed(ctx, func() error {
+		err := steps(s, nil)()
+		if _, sequence, _ := journal.Load(ctx); sequence != 0 {
+			t.Errorf("the journal stands at %d in the middle of a start: a process dying here leaves half of it", sequence)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, sequence, _ := journal.Load(ctx); sequence != 1 {
+		t.Fatalf("a whole start was journaled as %d commits, want one", sequence)
+	}
+	s.Close()
+	again, err := Open(ctx, journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.Marked("seeded") {
+		t.Fatal("the start journaled is not the start read back")
+	}
+	again.Close()
+
+	for name, tc := range map[string]struct{ seed, commit error }{
+		"the start fails":                    {seed: errors.New("the fixture is refused")},
+		"the journal refuses the one commit": {commit: errors.New("the store is unreachable")},
+	} {
+		journal := &MemoryJournal{}
+		stopped := 0
+		s, err := OpenWith(ctx, journal, func(error) { stopped++ })
+		if err != nil {
+			t.Fatal(err)
+		}
+		journal.Fail = tc.commit
+		if err := s.Seed(ctx, steps(s, tc.seed)); err == nil {
+			t.Fatalf("%s: the start was reported journaled", name)
+		}
+		journal.Fail = nil
+		if image, sequence, _ := journal.Load(ctx); sequence != 0 || image != nil {
+			t.Fatalf("%s: the journal holds part of the start (sequence %d)", name, sequence)
+		}
+		if err := s.Read(ctx, func(authority.Tx) error { return nil }); !errors.Is(err, ErrStopped) || stopped != 1 {
+			t.Fatalf("%s: a store holding a start the journal does not serves: %v (told %d times)", name, err, stopped)
+		}
 	}
 }

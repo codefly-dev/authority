@@ -49,35 +49,63 @@ func (a answer) VerifiedGroups(context.Context, string, string) (authority.Verif
 // the member in the transaction it is handed, and its own record of the
 // version applied is undone with that transaction.
 type directory struct {
-	mu       sync.Mutex
-	versions map[string]uint64
-	fail     error
-	sets     int
+	mu        sync.Mutex
+	versions  map[string]uint64
+	applied   map[string]authority.AppliedGroups
+	baselines map[string]uint64
+	fail      error
+	sets      int
 }
 
-func (d *directory) Version(_ context.Context, _ authority.Tx, _, person string) (uint64, error) {
+func (d *directory) Applied(_ context.Context, _ authority.Tx, _, person string) (authority.AppliedGroups, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.versions[person], nil
+	return d.applied[person], nil
 }
 
-func (d *directory) SetTeams(_ context.Context, tx authority.Tx, organization, person string, teams []string, version uint64) error {
+func (d *directory) SetTeams(_ context.Context, tx authority.Tx, organization, person string, teams []string, applied authority.AppliedGroups) error {
 	if d.fail != nil {
 		return d.fail
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	before := d.versions[person]
+	before, version := d.applied[person], d.versions[person]
 	w := tx.(memstore.MemberWriter)
 	w.OnRollback(func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		d.versions[person] = before
+		d.applied[person], d.versions[person] = before, version
 		d.sets--
 	})
-	d.versions[person] = version
+	if d.applied == nil {
+		d.applied = map[string]authority.AppliedGroups{}
+	}
+	d.applied[person], d.versions[person] = applied, applied.Version
 	d.sets++
 	w.PutMember(domain.Person{ID: person, Organization: organization, Teams: teams})
+	return nil
+}
+
+func (d *directory) Baseline(_ context.Context, _ authority.Tx, organization string) (uint64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.baselines[organization], nil
+}
+
+func (d *directory) Rebaseline(_ context.Context, tx authority.Tx, organization string, baseline uint64) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	was, applied, versions := d.baselines[organization], d.applied, d.versions
+	tx.(memstore.MemberWriter).OnRollback(func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.baselines[organization], d.applied, d.versions = was, applied, versions
+	})
+	if d.baselines == nil {
+		d.baselines = map[string]uint64{}
+	}
+	// One organization's people in this fixture: every answer applied is forgotten.
+	d.baselines[organization], d.applied, d.versions = baseline, map[string]authority.AppliedGroups{}, map[string]uint64{}
 	return nil
 }
 
@@ -226,11 +254,26 @@ func TestApplyingVerifiedGroupsFailsClosedAndLeavesTheDirectorysOwnTeamsAlone(t 
 		t.Fatalf("leaving the group: %+v %v", change, err)
 	}
 
-	missing := sync
-	missing.Teams = func(string) authority.GroupTeams { return authority.GroupTeams{"idp-readers": "no-such-team"} }
-	_, err = h.svc.ApplyVerifiedGroups(h.ctx, missing, acme, "tal")
-	code(t, err, domain.NotFound)
-	refused(t, err, `feeds team "no-such-team"`)
+	// A group that feeds a team the directory does not hold feeds nothing,
+	// is named, and stops nothing else: the member still leaves the team the
+	// other group took, where refusing the whole pass would have kept them
+	// in it for as long as the stale mapping stood.
+	dangling := sync
+	dangling.Teams = func(string) authority.GroupTeams {
+		return authority.GroupTeams{"idp-readers": "team", "idp-unmapped": "no-such-team"}
+	}
+	talHeld := h.must(h.through("tal", "a", "store"))
+	p.set("tal", "idp-unmapped")
+	change, err = h.svc.ApplyVerifiedGroups(h.ctx, dangling, acme, "tal")
+	if err != nil {
+		t.Fatalf("one dangling mapping blocked the whole pass: %v", err)
+	}
+	if len(change.Dangling) != 1 || !strings.Contains(change.Dangling[0], "no-such-team") || strings.Join(change.Left, ",") != "team" || h.teamsOf("tal") != "" {
+		t.Fatalf("with a dangling mapping beside a removal: %+v, teams %q", change, h.teamsOf("tal"))
+	}
+	if h.check(talHeld) == nil {
+		t.Fatal("the member removed from the group keeps the team's capability because another mapping dangles")
+	}
 
 	_, err = h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "zoe")
 	code(t, err, domain.NotFound)
@@ -278,8 +321,8 @@ func TestAGroupChangeMovesTheMembershipAndEndsTheCapabilitiesTogetherOrNotAtAll(
 			if err := h.check(held); err != nil {
 				t.Fatalf("nothing changed, yet the capability is refused: %v", err)
 			}
-			if v, _ := d.Version(h.ctx, nil, acme, "tam"); v != 0 {
-				t.Fatalf("the directory records version %d of a change that did not happen", v)
+			if v, _ := d.Applied(h.ctx, nil, acme, "tam"); v.Version != 0 {
+				t.Fatalf("the directory records version %d of a change that did not happen", v.Version)
 			}
 
 			d.fail, journalFails = nil, nil
@@ -342,5 +385,150 @@ func TestAnOlderAnswerOfTheProviderNeverUndoesANewerOne(t *testing.T) {
 		if got := h.teamsOf("tam"); got != "" {
 			t.Fatalf("round %d: after a race between an older and the newest answer the member is in %q", round, got)
 		}
+	}
+}
+
+// One version names one answer. The same answer at the version applied is a
+// no-op; another answer at that version is refused and changes nothing, where
+// it used to be applied and put a removed member back.
+func TestAnAnswerAtTheVersionAppliedThatSaysSomethingElseIsRefused(t *testing.T) {
+	t.Parallel()
+	h, _, d, wiring := fed(t)
+	apply := func(a answer) (authority.GroupChange, error) {
+		g := wiring
+		g.Source = a
+		return h.svc.ApplyVerifiedGroups(h.ctx, g, acme, "tam")
+	}
+	out := answer(authority.VerifiedGroups{Version: 5})
+	in := answer(authority.VerifiedGroups{Groups: []string{"idp-readers"}, Version: 5})
+	if _, err := apply(out); err != nil {
+		t.Fatal(err)
+	}
+	sets := d.sets
+	if _, err := apply(out); err != nil || d.sets != sets {
+		t.Fatalf("the same answer at the version applied: %v, written %d times more", err, d.sets-sets)
+	}
+	_, err := apply(in)
+	if !errors.Is(err, authority.ErrConflictingGroups) {
+		t.Fatalf("another answer at the version applied: %v", err)
+	}
+	code(t, err, domain.Precondition)
+	if got := h.teamsOf("tam"); got != "" {
+		t.Fatalf("an answer at the version applied put the member back in %q", got)
+	}
+	if _, err := h.root("tam", "a"); err == nil {
+		t.Fatal("the role the applied answer took is issued again")
+	}
+	// The order of the groups is not the answer's content.
+	both := answer(authority.VerifiedGroups{Groups: []string{"idp-readers", "idp-unmapped"}, Version: 6})
+	swapped := answer(authority.VerifiedGroups{Groups: []string{"idp-unmapped", "idp-readers"}, Version: 6})
+	if _, err := apply(both); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply(swapped); err != nil {
+		t.Fatalf("the same groups in another order at the version applied: %v", err)
+	}
+}
+
+// A provider whose counter started again answers with versions below the
+// ones applied, so every later removal would be refused as stale for ever.
+// The host is told by a re-baseline: an administrator's act, journaled, that
+// moves the organization to the provider's new run. From then on answers
+// under the new baseline apply from their first version, and one under the
+// old baseline, however high its version, changes nothing.
+func TestAProviderResetIsARebaselineAnAdministratorMakesAndTheJournalRecords(t *testing.T) {
+	t.Parallel()
+	h, _, d, wiring := fed(t)
+	var journaled []domain.Event
+	h.cfg.Journal = func(_ context.Context, _ authority.Tx, e domain.Event) error {
+		journaled = append(journaled, e)
+		return nil
+	}
+	svc, err := authority.New(h.store, h.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.svc = svc
+	apply := func(v authority.VerifiedGroups) error {
+		g := wiring
+		g.Source = answer(v)
+		_, err := h.svc.ApplyVerifiedGroups(h.ctx, g, acme, "tam")
+		return err
+	}
+	if err := apply(authority.VerifiedGroups{Groups: []string{"idp-readers"}, Version: 40}); err != nil {
+		t.Fatal(err)
+	}
+	// The provider was rebuilt: its counter is at 1 again, and it removes tam.
+	removal := authority.VerifiedGroups{Version: 1}
+	if err := apply(removal); !errors.Is(err, authority.ErrStaleGroups) {
+		t.Fatalf("an answer of a reset counter, before the host was told: %v", err)
+	}
+	removal.Baseline = 1
+	if err := apply(removal); !errors.Is(err, authority.ErrOtherBaseline) {
+		t.Fatalf("an answer under a baseline the host was not told of: %v", err)
+	}
+	if h.teamsOf("tam") != "team" {
+		t.Fatal("an answer under an unknown baseline changed a membership")
+	}
+
+	// Only an administrator of the organization re-baselines it, forward,
+	// stating why; a host that keeps no journal is refused.
+	for name, refusal := range map[string]error{
+		"a member who administers nothing":     h.svc.RebaselineGroups(h.ctx, h.person("maya"), wiring, acme, 1, "the directory was rebuilt"),
+		"another organization's administrator": h.svc.RebaselineGroups(h.ctx, h.person("zoe"), wiring, acme, 1, "the directory was rebuilt"),
+		"no reason":                            h.svc.RebaselineGroups(h.ctx, h.person("alex"), wiring, acme, 1, ""),
+		"a baseline that does not move":        h.svc.RebaselineGroups(h.ctx, h.person("alex"), wiring, acme, 0, "the directory was rebuilt"),
+		"an operator who names nobody":         h.svc.RebaselineGroupsAsHost(h.ctx, "", wiring, acme, 1, "the directory was rebuilt"),
+	} {
+		if refusal == nil {
+			t.Fatalf("%s re-baselined the organization", name)
+		}
+	}
+	unjournaled := h.cfg
+	unjournaled.Journal = nil
+	silent, err := authority.New(h.store, unjournaled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := silent.RebaselineGroups(h.ctx, h.person("alex"), wiring, acme, 1, "the directory was rebuilt"); err == nil {
+		t.Fatal("a host that journals nothing re-baselined an organization")
+	}
+	if len(journaled) != 0 && slices.ContainsFunc(journaled, func(e domain.Event) bool { return e.Kind == authority.GroupsRebaselined }) {
+		t.Fatal("a refused re-baseline was journaled")
+	}
+	if b, _ := d.Baseline(h.ctx, nil, acme); b != 0 {
+		t.Fatalf("a refused re-baseline moved the baseline to %d", b)
+	}
+
+	if err := h.svc.RebaselineGroups(h.ctx, h.person("alex"), wiring, acme, 1, "the directory was rebuilt"); err != nil {
+		t.Fatal(err)
+	}
+	var recorded *domain.Event
+	for n := range journaled {
+		if journaled[n].Kind == authority.GroupsRebaselined {
+			recorded = &journaled[n]
+		}
+	}
+	if recorded == nil || recorded.Organization != acme || recorded.Detail["from"] != "0" || recorded.Detail["to"] != "1" || recorded.Detail["by"] != "alex" || recorded.Detail["reason"] != "the directory was rebuilt" {
+		t.Fatalf("the re-baseline as journaled: %+v", recorded)
+	}
+	// It moved no membership by itself.
+	if h.teamsOf("tam") != "team" {
+		t.Fatal("the re-baseline moved a membership")
+	}
+	// The reset counter's answers apply now, from their first version.
+	if err := apply(removal); err != nil {
+		t.Fatalf("the first answer under the new baseline: %v", err)
+	}
+	if h.teamsOf("tam") != "" {
+		t.Fatal("the removal the reset provider made was not applied")
+	}
+	// An answer from before the reset, however high its version, is void.
+	late := authority.VerifiedGroups{Groups: []string{"idp-readers"}, Version: 99}
+	if err := apply(late); !errors.Is(err, authority.ErrOtherBaseline) {
+		t.Fatalf("an answer of the old baseline after the re-baseline: %v", err)
+	}
+	if h.teamsOf("tam") != "" {
+		t.Fatal("an answer of the old baseline put the member back")
 	}
 }

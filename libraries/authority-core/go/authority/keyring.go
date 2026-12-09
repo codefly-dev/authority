@@ -3,6 +3,8 @@ package authority
 import (
 	"context"
 	"crypto"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -85,6 +87,9 @@ type Keyring struct {
 	// answers; an error leaves the ring as it was.
 	OnPromote func(keyID string, signer crypto.Signer) error
 
+	// rotating makes one Rotate at a time: two timers firing together take
+	// one step between them, and the key service creates one version.
+	rotating sync.Mutex
 	mu       sync.RWMutex
 	current  ringKey
 	next     *ringKey
@@ -297,22 +302,30 @@ type KeyringRecord struct {
 	Retired []string             `json:"retired"`
 }
 
-// KeyRecord is one published key's state and when it entered it.
+// KeyRecord is one published key's state, when it entered it, and the
+// fingerprint of its public half: an id names one key for ever, so a start
+// that lists other key material under a recorded id is refused.
 type KeyRecord struct {
-	State KeyState  `json:"state"`
-	Since time.Time `json:"since"`
+	State       KeyState  `json:"state"`
+	Since       time.Time `json:"since"`
+	Fingerprint string    `json:"fingerprint,omitempty"`
+}
+
+func (r ringKey) fingerprint() string {
+	sum := sha256.Sum256(append([]byte(r.algorithm+"\x00"), r.public...))
+	return hex.EncodeToString(sum[:])
 }
 
 // Record is the ring's record now.
 func (k *Keyring) Record() KeyringRecord {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
-	out := KeyringRecord{Keys: map[string]KeyRecord{k.current.key.ID: {KeyCurrent, k.current.since}}}
+	out := KeyringRecord{Keys: map[string]KeyRecord{k.current.key.ID: {KeyCurrent, k.current.since, k.current.fingerprint()}}}
 	if k.next != nil {
-		out.Keys[k.next.key.ID] = KeyRecord{KeyNext, k.next.since}
+		out.Keys[k.next.key.ID] = KeyRecord{KeyNext, k.next.since, k.next.fingerprint()}
 	}
 	for _, p := range k.previous {
-		out.Keys[p.key.ID] = KeyRecord{KeyPrevious, p.since}
+		out.Keys[p.key.ID] = KeyRecord{KeyPrevious, p.since, p.fingerprint()}
 	}
 	for id := range k.retired {
 		out.Retired = append(out.Retired, id)
@@ -346,7 +359,9 @@ type KeyVersions struct {
 //     published at;
 //   - a previous key must be one the record holds as current or previous;
 //   - a key the record holds and the service no longer lists is retired, and
-//     no retired id is listed again, in any state.
+//     no retired id is listed again, in any state;
+//   - a key listed under an id the record holds is the key the record holds:
+//     other key material under a recorded id is refused, in any state.
 //
 // The ring it answers has clock, prepublication and retention set; the
 // caller keeps Record() durably once it has it, before serving.
@@ -367,6 +382,9 @@ func RestoreKeyring(record KeyringRecord, listed KeyVersions, clock func() time.
 		}
 		if seen[key.ID] {
 			return ringKey{}, fmt.Errorf("authority: key %s is listed twice", key.ID)
+		}
+		if was, known := record.Keys[key.ID]; known && was.Fingerprint != "" && was.Fingerprint != entry.fingerprint() {
+			return ringKey{}, fmt.Errorf("authority: key %s is listed as %s with other key material than this ring published under that id; a key id names one key for ever", key.ID, as)
 		}
 		seen[key.ID] = true
 		return entry, nil

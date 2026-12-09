@@ -49,6 +49,9 @@ type RotationEvent struct {
 //  3. When no key is next and the current one has signed for period, the
 //     key service creates a version and it is published as next.
 //
+// One call runs at a time: two that arrive together take one step between
+// them, and the key service creates one version, never an orphan.
+//
 // A step never skips the one before it: a key created by this call is
 // published and not promoted, however long the call is late, so every
 // verifier has Prepublication to read it. An error leaves the ring at the
@@ -62,6 +65,8 @@ func (k *Keyring) Rotate(ctx context.Context, service KeyService, period time.Du
 	if period <= 0 {
 		return nil, errors.New("authority: a rotation has a period: how long a key signs before the next one is published")
 	}
+	k.rotating.Lock()
+	defer k.rotating.Unlock()
 	var events []RotationEvent
 	for _, id := range k.Retire() {
 		events = append(events, RotationEvent{RotationRetired, id})

@@ -49,6 +49,24 @@ var ErrJournalHeld = errors.New("memstore: another process holds the journal")
 // while the hold is kept, so a writer that sees it stops.
 var ErrJournalMoved = errors.New("memstore: the journal moved under this store; another process writes to it")
 
+// Leased is a journal whose hold is confirmed over time (a session the
+// holder asks its server about on a heartbeat). Confirmed answers when the
+// hold was last confirmed and within how long of that the holder may serve.
+// A store on a leased journal serves nothing, reads included, while its hold
+// has not been confirmed within that bound (ErrUnconfirmed): a process that
+// lost its session, or was frozen, answers from memory for no longer than
+// the bound, which the journal keeps well under the time the process that
+// takes its place waits before it serves.
+type Leased interface {
+	Confirmed() (at time.Time, within time.Duration)
+}
+
+// ErrUnconfirmed is the answer of a store whose hold on its journal has not
+// been confirmed recently enough to serve. It is not final: the store serves
+// again once the hold is confirmed, and stops for good (ErrStopped) if it is
+// found lost instead.
+var ErrUnconfirmed = errors.New("memstore: the hold on the journal has not been confirmed recently enough to serve")
+
 // ErrStopped is every answer of a store that can no longer know its memory
 // is the committed state: its hold on the journal was lost, the journal
 // moved under it, or a commit's outcome could not be read back. It serves
@@ -108,6 +126,29 @@ func (w *Writer) Stopped() error {
 	return nil
 }
 
+// Serving is why the writer serves nothing now, or nil: it stopped for good,
+// or its hold on a leased journal has not been confirmed within its bound.
+// The bound is judged on the monotonic clock and on the wall clock, so a
+// process frozen or a machine suspended past it refuses either way.
+func (w *Writer) Serving() error {
+	if err := w.Stopped(); err != nil {
+		return err
+	}
+	leased, ok := w.journal.(Leased)
+	if !ok {
+		return nil
+	}
+	at, within := leased.Confirmed()
+	if within <= 0 {
+		return nil
+	}
+	now := time.Now()
+	if elapsed := max(now.Sub(at), now.Round(0).Sub(at.Round(0))); elapsed > within {
+		return fmt.Errorf("%w: last confirmed %s ago, and it serves for %s after a confirmation", ErrUnconfirmed, elapsed.Round(time.Millisecond), within)
+	}
+	return nil
+}
+
 // Release gives the journal up: what a process does when it ends.
 func (w *Writer) Release() { w.journal.Release() }
 
@@ -128,7 +169,13 @@ func (w *Writer) Commit(ctx context.Context, image []byte) error {
 	if bytes.Equal(image, w.image) {
 		return nil
 	}
-	err := w.journal.Commit(ctx, w.committed+1, image)
+	// The commit runs on a context of its own. The caller's may be cancelled
+	// at any moment (a client that hung up, a deadline), and a commit cut
+	// short there has an outcome nobody knows, on a session the driver may
+	// close: one caller walking away must never be what stops the store.
+	committing, done := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
+	err := w.journal.Commit(committing, w.committed+1, image)
+	done()
 	if err == nil {
 		w.committed, w.image, w.raw = w.committed+1, slices.Clone(image), slices.Clone(image)
 		return nil
@@ -156,6 +203,9 @@ func (w *Writer) Commit(ctx context.Context, image []byte) error {
 	w.stop(fmt.Errorf("a commit failed (%v) and the journal stands at %d, which is neither where this writer was (%d) nor where the commit would leave it: %w", err, sequence, w.committed, ErrJournalMoved), w.onStop)
 	return w.Stopped()
 }
+
+// commitTimeout bounds one commit, whatever the caller's context says.
+const commitTimeout = 10 * time.Second
 
 // reconcileTimeout bounds the read-back after a commit whose outcome is
 // unknown; past it the writer stops.
@@ -344,18 +394,51 @@ func (s *Store) Close() {
 	}
 }
 
-// stopped is why a journaled store serves nothing more, or nil.
+// stopped is why a journaled store serves nothing now, or nil.
 func (s *Store) stopped() error {
 	if s.writer == nil {
 		return nil
 	}
-	return s.writer.Stopped()
+	return s.writer.Serving()
+}
+
+// Seed runs seed, the host's whole start over this store (its fixture, its
+// composition, the marks that say so), and journals everything it wrote as
+// one commit when it returns: the journal holds the start entire or none of
+// it. A process that dies in the middle leaves the journal as it found it,
+// and the next one starts over on that, so no start is ever resumed from
+// half of another.
+//
+// It is for before the store serves: the transactions inside it are not
+// journaled one by one, so nothing they report is durable until Seed
+// answers nil. When seed fails, or the one commit is not taken, the store
+// holds in memory what the journal does not; it stops for good, and the
+// host starts again. A store with no journal runs seed and nothing more.
+func (s *Store) Seed(ctx context.Context, seed func() error) error {
+	s.mu.Lock()
+	if s.seeding {
+		s.mu.Unlock()
+		return errors.New("memstore: the store is being seeded already")
+	}
+	s.seeding = true
+	s.mu.Unlock()
+	err := seed()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seeding = false
+	if err == nil {
+		err = s.persist(ctx)
+	}
+	if err != nil && s.writer != nil && s.writer.Stopped() == nil {
+		s.writer.stop(fmt.Errorf("the start over the store was not journaled, and its memory holds what the journal does not: %w", err), s.writer.onStop)
+	}
+	return err
 }
 
 // persist journals the state a transaction leaves, before it stands. Called
 // with mu held; a store with no journal does nothing.
 func (s *Store) persist(ctx context.Context) error {
-	if s.writer == nil {
+	if s.writer == nil || s.seeding {
 		return nil
 	}
 	data, err := s.encode()
@@ -558,6 +641,35 @@ type MemoryJournal struct {
 	// nothing: a store that takes some commits and then none.
 	FailOn  func(commit int) error
 	commits int
+	// LeaseWithin, when set, makes the journal Leased: its holder serves for
+	// this long after a confirmation. Hold confirms; Confirm confirms again,
+	// as a heartbeat does; Unconfirm sets the last confirmation back, as time
+	// passing without one does.
+	LeaseWithin time.Duration
+	confirmed   time.Time
+}
+
+var _ Leased = (*MemoryJournal)(nil)
+
+// Confirmed answers the last confirmation and the lease's bound.
+func (j *MemoryJournal) Confirmed() (time.Time, time.Duration) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.confirmed, j.LeaseWithin
+}
+
+// Confirm confirms the hold now.
+func (j *MemoryJournal) Confirm() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.confirmed = time.Now()
+}
+
+// Unconfirm sets the last confirmation back by ago.
+func (j *MemoryJournal) Unconfirm(ago time.Duration) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.confirmed = time.Now().Add(-ago)
 }
 
 var _ Journal = (*MemoryJournal)(nil)
@@ -569,7 +681,7 @@ func (j *MemoryJournal) Hold(_ context.Context, lost func(error)) error {
 	if j.held {
 		return ErrJournalHeld
 	}
-	j.held, j.lost = true, lost
+	j.held, j.lost, j.confirmed = true, lost, time.Now()
 	return nil
 }
 
@@ -602,10 +714,14 @@ func (j *MemoryJournal) Load(context.Context) ([]byte, uint64, error) {
 	return slices.Clone(j.image), j.sequence, nil
 }
 
-// Commit replaces the image at the next sequence.
-func (j *MemoryJournal) Commit(_ context.Context, sequence uint64, image []byte) error {
+// Commit replaces the image at the next sequence. A context that is done
+// commits nothing, as a database driver given one does.
+func (j *MemoryJournal) Commit(ctx context.Context, sequence uint64, image []byte) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if j.Fail != nil {
 		return j.Fail
 	}
