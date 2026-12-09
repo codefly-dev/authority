@@ -125,6 +125,7 @@ func runProduction(t *testing.T, o *testkit.Outliving) {
 			// The kit seats Rémi as an administrator of the records page when
 			// it seeds an empty store (testkit.Seated).
 			SeededToken: "fixture-remi", SeededTarget: "records", SeededRole: "admin",
+			WorkloadCredential: func(module, service string) string { return host.kit.ServiceCredential(t, module, service) },
 			// A second process on the same journals, ledger and replay
 			// store, while the first serves.
 			SecondProcess: func(t *testing.T) error {

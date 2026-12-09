@@ -9,6 +9,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	solutionhost "github.com/codefly-dev/authority/libraries/solutionhost/go"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -24,6 +26,13 @@ const (
 	// one whose role is revoked, one that is uninstalled.
 	productionRevoked     = "conformance-production-revoked"
 	productionUninstalled = "conformance-production-uninstalled"
+	// Three modules of the suite's for what is delivered and withdrawn
+	// around a restart: one withdrawn before it, one whose later generation
+	// drops a service (productionProbe), one withdrawn after it.
+	productionWithdrawn = "conformance-production-withdrawn"
+	productionNarrowed  = "conformance-production-narrowed"
+	productionLate      = "conformance-production-late"
+	productionProbe     = "probe"
 )
 
 // ProductionCase is the fixture of the production host profile. The three
@@ -76,6 +85,10 @@ type RestartCase struct {
 	// revokes it and restarts: a host that seeds itself again at every start
 	// grants it back.
 	SeededToken, SeededTarget, SeededRole string
+	// WorkloadCredential is the workload credential of one service of a
+	// module the suite delivered, as the host's launcher issues it: the
+	// suite's productionNarrowed module runs a second service, "probe".
+	WorkloadCredential func(module, service string) string
 	// SecondProcess starts a second process of the host over the same
 	// durable state while the first one serves, and answers why it did not
 	// start. A host that lets it start has two processes deciding from one
@@ -127,15 +140,39 @@ func RunProduction(t *testing.T, f ProductionCase) {
 	p.connect(t)
 	p.c.deliverPageWithMethods(t, p.ctx, f.Host, productionModule, 1, []string{productionKind},
 		[]any{map[string]any{"method": "/conformance.Production/Read", "requires": []any{scopeAsk(productionKind, []string{"read"}, nil)}}}, f.Host.ViewerToken, "read")
-	t.Run("a key rotation overlaps: the next key is published before it signs, the previous one verifies while published, a withdrawn one verifies nothing", p.rotation)
-	t.Run("a restart keeps installations, the roles granted on them and the single-use capabilities already spent", p.restart)
-	t.Run("a restart brings back nothing that was removed: a revoked role stays revoked and an uninstalled installation stays uninstalled", p.restartRemoved)
-	t.Run("a session ended before a restart stays ended after it", p.restartEndedSession)
-	t.Run("a suspension placed before a restart stands after it, and one lifted before it stays lifted", p.restartSuspension)
-	t.Run("a delegation revoked before a restart stays revoked after it, and another stands", p.restartDelegation)
-	t.Run("a second process over the host's durable state is refused while the first serves", p.secondProcess)
-	t.Run("a person removed from an identity-provider group loses the team's roles on the next check", p.groups)
-	t.Run("a team holds what the identity provider last said across a restart", p.restartGroups)
+	// Every case runs or fails. One that skips itself would leave a claim of
+	// the profile standing on fewer cases than it names, and a passing run
+	// does not print which ran: a skip is a failure here, by the case's name.
+	var skipped []string
+	ran := func(each func(*testing.T)) func(*testing.T) { return noting(&skipped, each) }
+	defer func() {
+		for _, name := range skipped {
+			t.Errorf("the case %q was skipped: a case of the production profile runs or fails", name)
+		}
+	}()
+	t.Run("a key rotation overlaps: the next key is published before it signs, the previous one verifies while published, a withdrawn one verifies nothing", ran(p.rotation))
+	t.Run("a restart keeps installations, the roles granted on them and the single-use capabilities already spent", ran(p.restart))
+	t.Run("a restart brings back nothing that was removed: a revoked role stays revoked and an uninstalled installation stays uninstalled", ran(p.restartRemoved))
+	t.Run("a restart keeps what was delivered and withdrawn: a withdrawal stays terminal, a service a generation dropped stays refused, and a withdrawal is admitted after it", ran(p.restartDeliveries))
+	t.Run("a session ended before a restart stays ended after it", ran(p.restartEndedSession))
+	t.Run("a suspension placed before a restart stands after it, and one lifted before it stays lifted", ran(p.restartSuspension))
+	t.Run("a delegation revoked before a restart stays revoked after it, and another stands", ran(p.restartDelegation))
+	t.Run("a second process over the host's durable state is refused while the first serves", ran(p.secondProcess))
+	t.Run("a person removed from an identity-provider group loses the team's roles on the next check", ran(p.groups))
+	t.Run("a team holds what the identity provider last said across a restart", ran(p.restartGroups))
+}
+
+// noting is each as a subtest that adds its name to skipped when it skips
+// itself.
+func noting(skipped *[]string, each func(*testing.T)) func(*testing.T) {
+	return func(t *testing.T) {
+		defer func() {
+			if t.Skipped() {
+				*skipped = append(*skipped, t.Name())
+			}
+		}()
+		each(t)
+	}
 }
 
 type production struct {
@@ -659,6 +696,118 @@ func (p *production) restartGroups(t *testing.T) {
 	}
 	if err := p.check(str(held, "token")); err == nil {
 		t.Fatal("a capability issued before the removal was revived")
+	}
+}
+
+// manifest delivers one generation of one of the suite's modules as the CLI
+// does: core's manifest, signed by the fixture's release key and carried by
+// the module's delivery credential. services are the workloads it lists;
+// removed delivers a withdrawal, which lists none.
+func (p *production) manifest(alias string, generation uint64, removed bool, services ...string) error {
+	f := p.f.Host
+	m := &solutionhost.ModuleManifest{
+		Schema: solutionhost.SchemaModuleManifestV1, Binding: alias, Alias: alias, Kind: solutionhost.Kind("module"), Generation: generation, Removed: removed,
+		Host:    solutionhost.HostTarget{Coordinate: f.HostCoordinate, Domain: f.HostDomain},
+		Release: solutionhost.Release{Publisher: "conformance", Name: alias, Version: "0.1.0"},
+	}
+	if !removed {
+		for _, service := range services {
+			m.Workloads = append(m.Workloads, solutionhost.Workload{Service: service, Container: "app"})
+		}
+		m.Authority = &solutionhost.Authority{Principal: alias, ResourceKinds: []string{strings.ReplaceAll(alias, "conformance-", "conformance.")}}
+	}
+	carrier, err := solutionhost.SignedPayload(m)
+	if err != nil {
+		return err
+	}
+	envelope, err := f.SignManifest(carrier)
+	if err != nil {
+		return err
+	}
+	_, err = p.c.call(p.ctx, "host.composition.v1.CompositionService", "ApplyManifest", map[string]any{
+		"carrier": map[string]any{"document": carrier, "envelope": envelope}, "credential": f.DeliveryCredential(alias)})
+	return err
+}
+
+// restartDeliveries is what the host admitted of its modules, held across a
+// restart. A host that keeps its admissions in memory decides the first
+// delivery after a restart as if nothing had been delivered, which is more
+// permissive than before it:
+//   - a binding withdrawn before the restart is withdrawn after it: a later
+//     generation is refused, as a withdrawal is terminal, and its
+//     installation is not active;
+//   - a service a later generation dropped is no workload of the module
+//     after the restart either: its credential is refused, PermissionDenied,
+//     and the service the generation kept is not;
+//   - an earlier generation than the one applied is refused after it, as
+//     before it: a deploy rolled back to an older release is refused, never
+//     applied over a newer one;
+//   - a withdrawal that arrives first after the restart is admitted, and
+//     the module it withdraws is no longer installed.
+func (p *production) restartDeliveries(t *testing.T) {
+	r := p.f.Restart
+	if r == nil || r.WorkloadCredential == nil || p.f.Host.SignManifest == nil || p.f.Host.DeliveryCredential == nil {
+		t.Fatal("required production fixture missing: Restart.WorkloadCredential, Host.SignManifest and Host.DeliveryCredential; a host that is not delivered to around a restart proves nothing of what it keeps of a delivery")
+	}
+	workload := func(module, service string) codes.Code {
+		_, err := p.c.call(p.ctx, "host.installation.v1.InstallationService", "Current", map[string]any{"actor_credential": r.WorkloadCredential(module, service)})
+		return grpcCode(err)
+	}
+	must := func(what string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	must("deliver "+productionWithdrawn, p.manifest(productionWithdrawn, 1, false, productionWithdrawn))
+	must("withdraw "+productionWithdrawn, p.manifest(productionWithdrawn, 2, true))
+	revived := grpcCode(p.manifest(productionWithdrawn, 3, false, productionWithdrawn))
+	if revived == codes.OK {
+		t.Fatalf("a generation after a withdrawal is admitted before the restart: the case would prove nothing of it")
+	}
+	must("deliver "+productionNarrowed, p.manifest(productionNarrowed, 1, false, productionNarrowed, productionProbe))
+	if code := workload(productionNarrowed, productionProbe); code == codes.PermissionDenied {
+		t.Fatalf("the probe service generation 1 lists is refused %s: the case would prove nothing of dropping it", code)
+	}
+	must("deliver generation 2 of "+productionNarrowed, p.manifest(productionNarrowed, 2, false, productionNarrowed))
+	if code := workload(productionNarrowed, productionProbe); code != codes.PermissionDenied {
+		t.Fatalf("the service generation 2 dropped is answered %s before the restart", code)
+	}
+	kept := workload(productionNarrowed, productionNarrowed)
+	rolledBack := grpcCode(p.manifest(productionNarrowed, 1, false, productionNarrowed, productionProbe))
+	if rolledBack == codes.OK {
+		t.Fatal("an earlier generation than the one applied is admitted before the restart")
+	}
+	must("deliver "+productionLate, p.manifest(productionLate, 1, false, productionLate))
+
+	p.restarted(t)
+
+	if code := grpcCode(p.manifest(productionWithdrawn, 3, false, productionWithdrawn)); code != revived {
+		t.Errorf("a generation after a withdrawal was answered %s before the restart and %s after it: a withdrawal is terminal", revived, code)
+	}
+	if _, status := p.installed(t, productionWithdrawn); status == "STATUS_ACTIVE" {
+		t.Errorf("the module withdrawn before the restart is installed %s after it", status)
+	}
+	if code := workload(productionNarrowed, productionProbe); code != codes.PermissionDenied {
+		t.Errorf("the service a generation dropped before the restart is answered %s after it", code)
+	}
+	if code := workload(productionNarrowed, productionNarrowed); code != kept || code == codes.PermissionDenied {
+		t.Errorf("the service the generation kept was answered %s before the restart and %s after it", kept, code)
+	}
+	if code := grpcCode(p.manifest(productionNarrowed, 1, false, productionNarrowed, productionProbe)); code != rolledBack {
+		t.Errorf("an earlier generation than the one applied was answered %s before the restart and %s after it", rolledBack, code)
+	}
+	if code := workload(productionNarrowed, productionProbe); code != codes.PermissionDenied {
+		t.Errorf("after a refused roll-back the dropped service is answered %s", code)
+	}
+	if err := p.manifest(productionLate, 2, true); err != nil {
+		t.Errorf("the withdrawal of %s, arriving first after the restart: %v", productionLate, err)
+	}
+	if _, status := p.installed(t, productionLate); status == "STATUS_ACTIVE" {
+		t.Errorf("the module withdrawn after the restart is installed %s", status)
+	}
+	if code := grpcCode(p.manifest(productionLate, 3, false, productionLate)); code == codes.OK {
+		t.Error("a generation after the withdrawal admitted after the restart is admitted")
 	}
 }
 

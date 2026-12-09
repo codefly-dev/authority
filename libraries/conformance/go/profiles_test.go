@@ -295,3 +295,14 @@ func TestMainFailsAClaimTheRunDidNotProve(t *testing.T) {
 type runner func() int
 
 func (r runner) Run() int { return r() }
+
+// A case of the production profile that skips itself is seen: RunProduction
+// fails on it by name, because a passing run does not print which cases ran.
+func TestACaseThatSkipsItselfIsSeen(t *testing.T) {
+	var skipped []string
+	t.Run("a case that skips itself", noting(&skipped, func(t *testing.T) { t.Skip("no store to restart over") }))
+	t.Run("a case that runs", noting(&skipped, func(*testing.T) {}))
+	if len(skipped) != 1 || !strings.HasSuffix(skipped[0], "a_case_that_skips_itself") {
+		t.Fatalf("of a case that skipped itself and one that ran, noted as skipped: %v", skipped)
+	}
+}

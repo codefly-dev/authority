@@ -69,7 +69,7 @@ var registry = []profileSpec{
 	{Core, nil, "the authority and session interfaces"},
 	{Installations, []Profile{Core}, "the installation and composition interfaces, role views and casts, artifact approvals"},
 	{Access, []Profile{Core, Installations}, "the access interface"},
-	{Production, []Profile{Core, Installations}, "what a production host adds: key rotation with overlap; a restart that keeps what was granted and spent and brings back nothing removed, ended, suspended or revoked; one process serving the durable state; teams fed by identity-provider groups"},
+	{Production, []Profile{Core, Installations}, "what a production host adds: key rotation with overlap; a restart that keeps what was granted, spent and delivered and brings back nothing removed, ended, suspended, revoked or withdrawn; one process serving the durable state; teams fed by identity-provider groups"},
 	{Audit, []Profile{Core}, "the optional audit interface: a module's own audit events"},
 	{Notifications, []Profile{Core}, "the optional notification interface: a module asks its host to tell people"},
 }
