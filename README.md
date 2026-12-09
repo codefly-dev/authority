@@ -2261,7 +2261,8 @@ What the core holds (`authority.Service.IssueForSynthetic`,
 a person takes. `IssueResponse.synthetic` and `CheckResponse.synthetic` say it,
 for the mint and for every hop made on it; that answer is what a callee
 reads. It is not readable from `session_id`: only a root's session carries the
-prefix, a hop's own `session_id` is a fresh id, and the mark survives down a
+prefix (followed by the mint's id and, after `@`, the module that minted it),
+a hop's own `session_id` is a fresh id, and the mark survives down a
 chain only as the first actor's `delegation_id`. A module that authenticated
 the context itself uses the client library's reader, which follows the chain
 (`workcontext.Synthetic` in Go, `synthetic` in Python and TypeScript). The
@@ -2273,7 +2274,8 @@ the agent's tool bound below live in `Service.Verify`, the one verification
 parent all pass, so no path honours what `Check` refuses. The remaining
 callers verify what the same call just signed (the root an issuance derives a
 hop from, an intermediate hop of a chain being rebuilt, a delegation's or a
-client's fresh root: `verifyMinted`), and the installation setup credential
+client's fresh root: `verifyMinted`, which still reads a revoked delegation
+and a standing suspension), and the installation setup credential
 has a verifier of its own that admits no ordinary capability.
 
 The local authority configures them in its fixture (`synthetic_identities:`
@@ -2374,6 +2376,53 @@ natural carrier is the delivered manifest (core's signed documents and the CLI
 that prepares the Runnable bindings a tool caller lists, `offers.Project`), so
 that an administrator's approval covers it and a mistyped target cannot exist;
 until then a host states it in its own configuration and is trusted for it.
+
+## Unattended work under the kill switches and declared dependencies (2026-12-09)
+
+Synthetic identities and agent bounds landed beside `Suspend`/`Resume` and
+declared service dependencies. What holds where they meet:
+
+**A suspension stops unattended work as it stops a person's**, at Issue, at
+the Check of what was already held and at a hop from it, and lifting restores
+it no wider than its owner is held to then (a declaration narrowed, or an
+identity withdrawn, while suspended stays so):
+
+- a suspended **organisation** stops its synthetic identities and its agents;
+- a suspended **agent** (or its installation) stops its own bounded work and
+  every hop it carries, a synthetic identity's included;
+- a **synthetic identity** is suspended as a person is, by its id;
+- the **workload that minted** is on no hop of what it minted, so the mint
+  records it: the root session of a minted capability is
+  `synthetic:<mint>@<minter module>`, every hop keeps it as its first actor's
+  `delegation_id`, and a suspension of that module as an agent (or of its
+  installation) refuses the mint, what it minted and every hop of it. Another
+  minter's capabilities for the same identity are untouched. A capability
+  whose root names no minter is refused; a host whose `NewID` answers an id
+  holding `@` mints nothing.
+
+The synthetic overlay on the store keeps the store's suspension record in
+reach (`syntheticSuspensionTx`): without it a host that serves both would
+read "nothing is suspended" for everyone.
+
+**A declared dependency is a hop like any other of its owner's.** Exercised
+on a synthetic identity's capability it keeps the identity as owner, is
+answered and journaled `synthetic`, and ends with the identity's
+configuration and with its minter's suspension. Exercised on a bounded
+agent's capability it is capped by the agent's tools at the audience the
+dependency reaches: a module's declaration is no way round the bound, so an
+agent whose host holds a tool declaration triggers a dependency only when
+one of its tools declares those scopes at that audience, and the audience
+reads the bound again at Check. An agent with no declaration is bounded as
+before.
+
+The suite's case is in the `installations` profile and needs the name of the
+minting workload's module (`SyntheticCase.MinterModule`) and the operator
+hook (`Fixture.Suspension`); the dependency compositions are held by the
+shared core's tests (`unattended_composition_test.go`).
+
+**Left:** a minter removed from an identity's allowlist mints nothing more,
+and what it already minted lives out its window (fifteen minutes at most)
+unless the identity or the minter is suspended.
 
 ## Verify the authority
 

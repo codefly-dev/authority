@@ -558,6 +558,17 @@ journal of decisions through a `Recorded` hook, mapped onto
 (`MemberToken`): on a host whose sign-in does not work that way it fails as
 "not exercised" instead of passing because everybody is refused.
 
+One case holds the kill switches to both (profile `installations`,
+`unattended_suspension.go`): with the mint and a hop on it, and the bounded
+agent's capability and a hop made for it, held open, the operator
+(`Fixture.Suspension`) suspends the organisation, the synthetic identity as
+a person, the module whose workload mints (`SyntheticCase.MinterModule`, a
+new required field) and the bounded agent. Each line a suspension names is
+refused at Issue, at the Check of what it held and of its hop, and at a new
+hop, with a suspension's own reason; lifting restores it. It runs before the
+other two, which end with the identity withdrawn and the declaration
+narrowed.
+
 `audit` and `notifications` are profiles of one case each, resting on `core`:
 the optional host interfaces (`codefly.dev/audit`,
 `codefly.dev/notification`), which are not authority. A host that does not
