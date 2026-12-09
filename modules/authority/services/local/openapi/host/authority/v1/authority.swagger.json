@@ -142,7 +142,7 @@
       "properties": {
         "context": {
           "$ref": "#/definitions/v1WorkContextV1",
-          "description": "The verified capability."
+          "description": "The verified capability: the claims of the token the request presented,\nunchanged. A host answers the context it verified, field for field, and\nnever one it rebuilt: an enforcer (the hop, a module's in-process check)\ncompares this context with the presented token's and refuses, as no\nanswer at all, a reply that differs in any field."
         },
         "authorizationRevision": {
           "type": "string",
@@ -156,6 +156,15 @@
         "synthetic": {
           "type": "boolean",
           "description": "True when the capability descends from a synthetic identity's mint\n(IssueRequest.synthetic): the owner is an unattended test identity, no\nperson. This is how a callee learns it. The capability itself does not\nsay so in a claim a callee should read: it is person-shaped, a hop's own\nsession_id is fresh, and the mark the authority reads sits on the root\nonly. A module that must tell synthetic work from a person's reads this\nanswer and nothing else."
+        },
+        "freshnessSeconds": {
+          "type": "integer",
+          "format": "int64",
+          "description": "How long the enforcer that asked (the hop, or the module's in-process\ncheck) may reuse this admitted answer for the same token, audience and\nmethod before it must ask again: the freshness the method's delivery\ndeclares (MethodPolicyV1.freshness_seconds), or less when the host\nchooses to be asked sooner: a host holds it to its own ceiling and to\nwhat an administrator approved. Zero, the default, and always zero when\nno method was named, the check was advisory, or the capability is not\nidempotent (a single-use capability is never reused): ask on every call. The reuse\nnever outlives the capability's expiry, and a refusal is never reused.\nWhile the authority cannot be reached an enforcer serves a call only on\nan answer still inside this bound; otherwise it refuses."
+        },
+        "decisionId": {
+          "type": "string",
+          "description": "The id the host gave the decision it recorded for this check, when it\nnames its decisions. An enforcer that later serves a call on this answer\ninside freshness_seconds reports that call against this id, so the\nhost's record of a reused call names the check that admitted it. Empty:\nthe host names none."
         }
       },
       "description": "CheckResponse is the verified capability."

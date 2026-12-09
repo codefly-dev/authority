@@ -14,6 +14,7 @@ func TestRestrictedCapabilityPassesMethodWithoutWidening(t *testing.T) {
 	k := testkit.New(t)
 	m := testkit.Records(2)
 	method := "/records.Service/ListCollections"
+	m.Enforcement = "hop" // the local authority requires a profile of a module that serves methods
 	m.Methods = map[string]state.MethodPolicy{method: {Requires: []*basev1.WorkScopeV1{{ResourceKind: "records.collection", Actions: []string{"read"}}}}}
 	if _, err := k.State.ApplyManifest(m); err != nil {
 		t.Fatal(err)

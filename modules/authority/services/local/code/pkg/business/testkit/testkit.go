@@ -16,6 +16,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"gopkg.in/yaml.v3"
 
+	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	conformance "github.com/codefly-dev/authority/libraries/conformance/go"
 
@@ -38,6 +41,47 @@ type Kit struct {
 	Issuer   *issuer.Issuer
 	Launcher *native.Issuer // the run's launcher, as the CLI is one
 	Now      time.Time
+
+	decisions *decisions
+}
+
+// decisions keeps every decision the kit's core made, as a host's journal
+// would (authority.Config.Decisions), for a test that reads what was recorded.
+type decisions struct {
+	mu   sync.Mutex
+	made []authority.Decision
+}
+
+func (d *decisions) record(_ context.Context, made authority.Decision) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.made = append(d.made, made)
+	return nil
+}
+
+// ConformanceDecisions is Decisions as the conformance suite reads them
+// (conformance.Fixture.Decisions).
+func (k *Kit) ConformanceDecisions() []conformance.DecisionRecord {
+	var out []conformance.DecisionRecord
+	for _, d := range k.Decisions() {
+		out = append(out, conformance.DecisionRecord{ID: d.ID, Kind: string(d.Kind), Outcome: string(d.Outcome), Code: d.Code, Reason: d.Reason,
+			Audience: d.Audience, Method: d.Method, Owner: d.Owner, Advisory: d.Advisory})
+	}
+	return out
+}
+
+// InProcessModules are the suite's modules a conformance host lists as
+// permitted the in-process enforcement profile: the ones its freshness and
+// profile cases deliver under it. conformance-unlisted is deliberately not
+// one.
+var InProcessModules = []string{"conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles"}
+
+// Decisions is every decision the kit's authority has made so far, admitted
+// checks included, oldest first.
+func (k *Kit) Decisions() []authority.Decision {
+	k.decisions.mu.Lock()
+	defer k.decisions.mu.Unlock()
+	return slices.Clone(k.decisions.made)
 }
 
 // Audience is the name the launcher issues credentials to: this host.
@@ -443,7 +487,8 @@ func bareWithSigner(t *testing.T, clock func() time.Time, signing crypto.Signer)
 	// robin and assistant are declared for the artifact tests, which compose
 	// them themselves.
 	for _, module := range []string{"model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault",
-		"conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended"} {
+		"conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended",
+		"conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
 		launcher.Declare(Workload(module))
 	}
 	launcher.Declare(HopWorkload())
@@ -454,6 +499,8 @@ func bareWithSigner(t *testing.T, clock func() time.Time, signing crypto.Signer)
 	cfg.Advisory = true
 	// And the local profile: the one host that may observe agent bounds.
 	cfg.LocalProfile = true
+	made := &decisions{}
+	cfg.Decisions = made.record
 	st, err := state.New(launcher.Anchor(), Audience, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -462,7 +509,7 @@ func bareWithSigner(t *testing.T, clock func() time.Time, signing crypto.Signer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Kit{State: st, Launcher: launcher, Now: clock(), Issuer: is}
+	return &Kit{State: st, Launcher: launcher, Now: clock(), Issuer: is, decisions: made}
 }
 
 // New composes the suite's modules, loads the fixture, applies the test

@@ -308,7 +308,10 @@ func CanonicalPath(decoded, escaped string) error {
 		bad = bad || strings.Contains(lower, escape)
 	}
 	if bad {
-		return fmt.Errorf("hop routes: non-canonical request path is refused; use a canonical path without dot segments, repeated or encoded separators")
+		// The text both enforcement profiles answer: the in-process check holds
+		// a request to the same rule with the same words (enforce.CanonicalPath,
+		// held equal to this one by TestBothProfilesReadAPathTheSameWay).
+		return errors.New("non-canonical request path is refused; use a canonical path without dot segments, repeated or encoded separators")
 	}
 	return nil
 }

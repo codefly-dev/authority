@@ -3,9 +3,9 @@ module github.com/codefly-dev/authority/libraries/conformance/go
 go 1.27.4
 
 require (
-	github.com/codefly-dev/authority/libraries/authority-client/go v0.4.0
+	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.0
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884
-	github.com/codefly-dev/authority/libraries/solutionhost/go v0.0.0-20261129221315-a99d7c853884
+	github.com/codefly-dev/authority/libraries/solutionhost/go v0.0.0-20261209223401-7d5e322fb126
 	github.com/codefly-dev/core v0.19.42
 	github.com/google/uuid v1.6.0
 	google.golang.org/grpc v1.85.0
@@ -58,3 +58,9 @@ require (
 )
 
 replace github.com/codefly-dev/authority/libraries/solutionhost/go => ../../solutionhost/go
+
+// The enforcement profiles and the declared freshness live in this checkout's
+// client (enforce, CheckResponse.freshness_seconds). The require above names
+// the tag that will carry them, which is pushed before this module's own:
+// docs/release-order.json, held by tools/packagegate.
+replace github.com/codefly-dev/authority/libraries/authority-client/go => ../../authority-client/go

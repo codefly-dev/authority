@@ -43,6 +43,9 @@ type Document struct {
 	// SharedKinds are the served kinds the module declares unowned
 	// (domain.Module.SharedKinds).
 	SharedKinds []string
+	// Enforcement is the enforcement profile the delivery declares
+	// (domain.Module.Enforcement): empty, or one of the two profiles.
+	Enforcement string
 }
 
 // Method is one method's declaration in the document.
@@ -55,6 +58,10 @@ type Method struct {
 	// it and no module keeps it: a delivery is held to it here (carried), and
 	// the hop reads it from the module's published contract.
 	Carries Scopes
+	// FreshnessSeconds is the method's declared freshness
+	// (authority.hop.v1.Policy.freshness_seconds): zero is a live Check on
+	// every call.
+	FreshnessSeconds uint32
 }
 
 // Role is one of a solution's or a module page's roles: its scopes, and those
@@ -168,6 +175,10 @@ func Module(manifest *solutionhost.ModuleManifest, doc *Document) (domain.Module
 	m.InstallationRole = doc.InstallationRole
 	m.EdgeDependencies = slices.Clone(doc.EdgeDependencies)
 	m.SharedKinds = slices.Clone(doc.SharedKinds)
+	if err := decide.ValidEnforcement(m.Name, doc.Enforcement); err != nil {
+		return m, err
+	}
+	m.Enforcement = doc.Enforcement
 	return m, nil
 }
 
@@ -202,7 +213,7 @@ func methods(in []Method) (map[string]domain.MethodPolicy, error) {
 		if _, twice := out[method.Method]; twice || method.Method == "" {
 			return nil, domain.Malformed("the authority's document lists method %q twice or unnamed", method.Method)
 		}
-		out[method.Method] = domain.MethodPolicy{Requires: method.Requires, AnyCheckedCaller: method.AnyCheckedCaller}
+		out[method.Method] = domain.MethodPolicy{Requires: method.Requires, AnyCheckedCaller: method.AnyCheckedCaller, FreshnessSeconds: method.FreshnessSeconds}
 	}
 	return out, nil
 }

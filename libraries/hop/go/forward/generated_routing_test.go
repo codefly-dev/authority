@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	authorityv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/authority/v1"
 	"github.com/codefly-dev/authority/libraries/hop/go"
@@ -38,7 +37,8 @@ func (c *routeChecker) Check(_ context.Context, req *authorityv1.CheckRequest, _
 	if req.Method == c.denied {
 		return nil, status.Error(codes.PermissionDenied, "declared route requires write")
 	}
-	return &authorityv1.CheckResponse{Context: &authorityv1.WorkContextV1{OwnerPrincipalId: "person", TenantId: "tenant", ExpiresAtUnix: time.Now().Add(time.Minute).Unix()}}, nil
+	// The context the call presented: an enforcer believes no other answer.
+	return &authorityv1.CheckResponse{Context: hoptest.Checked(req.GetToken())}, nil
 }
 
 func routeEndpoint(service, transport, address string, methods ...string) routing.RouteEndpoint {
@@ -69,12 +69,13 @@ func TestPublishedDestinationAndPolicyAreOneSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	checker := &routeChecker{denied: "POST /gauge.v1.Service/Call"}
+	presented := hoptest.New(t).Issue(t, "module")
 	decision := decide.Decider{Routes: routes, Authority: checker, Modules: map[string]bool{"module": true}, AudienceOf: func(string) (string, error) { return "module", nil }}
 	for range 2 {
 		refused := 0
 		face := forward.HTTP{Decide: decision.Decide, Upstreams: map[string]*url.URL{backend.URL: u}, Signer: hoptest.Signer(proof), Ready: published(t, hoptest.Signer(proof)), Refused: func(string, error) { refused++ }}
 		req := httptest.NewRequest(http.MethodPost, "/gauge.v1.Service/Call?original=yes", nil)
-		req.Header.Set(hop.WorkContextKey, "context")
+		req.Header.Set(hop.WorkContextKey, presented)
 		rec := httptest.NewRecorder()
 		face.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden || reached.Load() != 0 || refused != 1 {
@@ -88,7 +89,7 @@ func TestPublishedDestinationAndPolicyAreOneSelection(t *testing.T) {
 	checker.denied = "/gauge.v1.Service/Call"
 	face := forward.HTTP{Decide: decision.Decide, Upstreams: map[string]*url.URL{backend.URL: u}, Signer: hoptest.Signer(proof), Ready: published(t, hoptest.Signer(proof))}
 	req := httptest.NewRequest(http.MethodPost, "/gauge.v1.Service/Call", nil)
-	req.Header.Set(hop.WorkContextKey, "context")
+	req.Header.Set(hop.WorkContextKey, presented)
 	rec := httptest.NewRecorder()
 	face.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent || reached.Load() != 1 {
@@ -104,7 +105,7 @@ func TestPublishedDestinationAndPolicyAreOneSelection(t *testing.T) {
 	// No wildcard or old module-wide destination can receive an unknown route.
 	face.Upstreams["module"] = u
 	unknown := httptest.NewRequest(http.MethodPost, "/other.Service/Call", nil)
-	unknown.Header.Set(hop.WorkContextKey, "context")
+	unknown.Header.Set(hop.WorkContextKey, presented)
 	calls := len(checker.calls)
 	rec = httptest.NewRecorder()
 	face.ServeHTTP(rec, unknown)
@@ -134,11 +135,13 @@ func TestGeneratedGRPCRoutesKeepSiblingAndAudienceSeparate(t *testing.T) {
 	third := routedBackend(t, func(s *grpc.Server) { healthv1.RegisterHealthServer(s, healthServer) })
 	routes.Endpoints = append(routes.Endpoints, routeEndpoint("health", "grpc", "third", "/grpc.health.v1.Health/Check", "/grpc.health.v1.Health/Watch"))
 	checker := &routeChecker{}
-	decision := decide.Decider{Routes: routes, Authority: checker, Modules: map[string]bool{"module": true, "other": true}, AudienceOf: func(token string) (string, error) { return token, nil }}
+	decision := decide.Decider{Routes: routes, Authority: checker, Modules: map[string]bool{"module": true, "other": true}}
+	issuer := hoptest.New(t)
+	tokens := map[string]string{"module": issuer.Issue(t, "module"), "other": issuer.Issue(t, "other")}
 	p := &forward.Proxy{Decide: decision.Decide, Signer: hoptest.Signer(proof), Ready: published(t, hoptest.Signer(proof)), Upstreams: map[string]*grpc.ClientConn{"first": first, "second": second, "third": third, "module": second}}
 	conn := serve(t, p.ServerOptions(), func(*grpc.Server) {})
 	for _, audience := range []string{"module", "other"} {
-		ctx := metadata.AppendToOutgoingContext(t.Context(), hop.WorkContextKey, audience)
+		ctx := metadata.AppendToOutgoingContext(t.Context(), hop.WorkContextKey, tokens[audience])
 		if _, err := version(ctx, conn); err != nil {
 			t.Fatal(err)
 		}
@@ -146,7 +149,7 @@ func TestGeneratedGRPCRoutesKeepSiblingAndAudienceSeparate(t *testing.T) {
 	if a.reached != 1 || b.reached != 1 {
 		t.Fatalf("wrong audience: %d %d", a.reached, b.reached)
 	}
-	ctx := metadata.AppendToOutgoingContext(t.Context(), hop.WorkContextKey, "module")
+	ctx := metadata.AppendToOutgoingContext(t.Context(), hop.WorkContextKey, tokens["module"])
 	got, err := healthv1.NewHealthClient(conn).Check(ctx, &healthv1.HealthCheckRequest{})
 	if err != nil || got.GetStatus() != healthv1.HealthCheckResponse_SERVING {
 		t.Fatalf("second service: %v %v", got, err)

@@ -12,6 +12,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"slices"
 	"sync"
 	"time"
@@ -113,7 +114,13 @@ func newIssuer(st *state.State, issuer, keyID, algorithm string, public []byte) 
 func Config(issuer, keyID string, key crypto.Signer, now func() time.Time) authority.Config {
 	replay := workcontext.NewMemoryReplayStore()
 	replay.Now = now
-	return authority.Config{Issuer: issuer, KeyID: keyID, Signer: key, Clock: now, MaxTTL: MaxTTL, Replay: replay}
+	// The local authority is the reference host: it requires an enforcement
+	// profile of every module that serves methods. Which profile protects a
+	// module is the composition's statement (fixture-composition, enforcement),
+	// which state.New wires in: the in-process profile only for a module the
+	// composition states so. A declared freshness is held to the core's
+	// default ceiling (authority.DefaultMaxFreshness).
+	return authority.Config{Issuer: issuer, KeyID: keyID, Signer: key, Clock: now, MaxTTL: MaxTTL, Replay: replay, RequireEnforcement: true}
 }
 
 // Keys is what a verifier pins: the Work Context key, and apart from it the
@@ -160,7 +167,11 @@ func (i *Issuer) checked(ctx context.Context, token, audience, method string, ad
 	if audience == "" {
 		return nil, fmt.Errorf("%w: a check names the audience the caller is", ErrRefused)
 	}
-	verified, revision, denied, err := i.svc.CheckMethod(ctx, token, audience, method, advisory)
+	// The decision this check records is named here and returned to the
+	// enforcer that asked: a call it later serves on the same answer is
+	// recorded against it.
+	decision := uuid.NewString()
+	verified, revision, denied, err := i.svc.CheckMethod(authority.WithDecisionID(ctx, decision), token, audience, method, advisory)
 	if err != nil {
 		return nil, err
 	}
@@ -174,8 +185,20 @@ func (i *Issuer) checked(ctx context.Context, token, audience, method string, ad
 	if err != nil {
 		return nil, err
 	}
-	// Synthetic is answered, never left for a callee to infer from a claim.
-	return &authorityv1.CheckResponse{Context: wc, AuthorizationRevision: revision, Refusal: refusal, Synthetic: authority.IsSynthetic(verified.Context())}, nil
+	// The enforcer that asked may reuse an admitted answer only as long as
+	// the core says (ReusableFor): the method's declared freshness, held to
+	// what was approved and to this host's ceiling, and nothing for a
+	// capability that is not idempotent, a check that named no method, or
+	// advice that reports a refusal.
+	var freshness uint32
+	if denied == nil {
+		if freshness, err = i.svc.ReusableFor(ctx, verified.Context(), audience, method); err != nil {
+			return nil, err
+		}
+	}
+	return &authorityv1.CheckResponse{Context: wc, AuthorizationRevision: revision, Refusal: refusal, FreshnessSeconds: freshness, DecisionId: decision,
+		// Synthetic is answered, never left for a callee to infer from a claim.
+		Synthetic: authority.IsSynthetic(verified.Context())}, nil
 }
 
 // Issue signs a capability for one owner shape, through the core.

@@ -16,7 +16,7 @@ func TestSignedMethodRequirementRejectsResourceIDsBeforeAdmission(t *testing.T) 
 	p, k := verifying(t)
 	required := scope("conformance.page", "read")
 	required.ResourceIds = []string{"one"}
-	doc := &compositionv1.AuthorityManifestV1{Methods: []*compositionv1.MethodPolicyV1{{Method: "/probe.Service/Read", Requires: []*authorityv1.WorkScopeV1{required}}}}
+	doc := &compositionv1.AuthorityManifestV1{Enforcement: "hop", Methods: []*compositionv1.MethodPolicyV1{{Method: "/probe.Service/Read", Requires: []*authorityv1.WorkScopeV1{required}}}}
 	ctx := context.Background()
 	_, err := p.ApplyManifest(ctx, carrier(t, k, "conformance-probe", solutionhost.KindModule, 2, []string{"conformance.page"}, doc))
 	if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "resource ids") {

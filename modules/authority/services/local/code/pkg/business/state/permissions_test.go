@@ -18,7 +18,7 @@ import (
 func TestThePermissionReportCoversAMethodByInstallationRolesAlone(t *testing.T) {
 	k := testkit.New(t)
 	m := state.Manifest{Name: "ledger", Principal: "ledger", Kind: "module", Generation: 1,
-		Methods: map[string]state.MethodPolicy{
+		Enforcement: "hop", Methods: map[string]state.MethodPolicy{
 			"/ledger/Write":   {Requires: []*basev1.WorkScopeV1{testkit.Scope("ledger.entry", "write")}},
 			"/ledger/Version": {AnyCheckedCaller: true},
 		}}
@@ -26,6 +26,7 @@ func TestThePermissionReportCoversAMethodByInstallationRolesAlone(t *testing.T) 
 		t.Fatal(err)
 	}
 	page := testkit.Records(2)
+	page.Enforcement = "hop" // the local authority requires a profile of a module that serves methods
 	page.Methods = map[string]state.MethodPolicy{"/records/Write": {Requires: []*basev1.WorkScopeV1{testkit.Scope("records.records", "write")}}}
 	if _, err := k.State.ApplyManifest(page); err != nil {
 		t.Fatal(err)
@@ -56,7 +57,7 @@ func TestThePermissionReportNamesAWildcardCeiling(t *testing.T) {
 	k := testkit.New(t)
 	m := state.Manifest{Name: "unresolved", Principal: "unresolved", Kind: "module", Generation: 1,
 		ResourceKinds: []*basev1.WorkScopeV1{testkit.Scope("unresolved.entry", "*")},
-		Methods:       map[string]state.MethodPolicy{"/unresolved/Read": {Requires: []*basev1.WorkScopeV1{testkit.Scope("unresolved.entry", "read")}}}}
+		Enforcement:   "hop", Methods: map[string]state.MethodPolicy{"/unresolved/Read": {Requires: []*basev1.WorkScopeV1{testkit.Scope("unresolved.entry", "read")}}}}
 	if _, err := k.State.ApplyManifest(m); err != nil {
 		t.Fatal(err)
 	}

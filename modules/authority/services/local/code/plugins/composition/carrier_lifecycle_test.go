@@ -457,14 +457,14 @@ func TestSignedCarrierRejectedPolicyDoesNotConsumeTheGeneration(t *testing.T) {
 	if _, err := p.ApplyManifest(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	bad := carrier(t, k, "conformance-probe", solutionhost.KindModule, 2, []string{"conformance.page"}, &compositionv1.AuthorityManifestV1{Methods: []*compositionv1.MethodPolicyV1{{Method: "/probe.Service/Read", AnyCheckedCaller: true, Requires: []*authorityv1.WorkScopeV1{scope("conformance.page", "read")}}}})
+	bad := carrier(t, k, "conformance-probe", solutionhost.KindModule, 2, []string{"conformance.page"}, &compositionv1.AuthorityManifestV1{Enforcement: "hop", Methods: []*compositionv1.MethodPolicyV1{{Method: "/probe.Service/Read", AnyCheckedCaller: true, Requires: []*authorityv1.WorkScopeV1{scope("conformance.page", "read")}}}})
 	if _, err := p.ApplyManifest(ctx, bad); err == nil {
 		t.Fatal("ambiguous policy admitted")
 	}
 	if _, err := p.ApplyManifest(ctx, first); err != nil {
 		t.Fatalf("rejected candidate replaced current carrier: %v", err)
 	}
-	good := carrier(t, k, "conformance-probe", solutionhost.KindModule, 2, []string{"conformance.page"}, &compositionv1.AuthorityManifestV1{Methods: []*compositionv1.MethodPolicyV1{{Method: "/probe.Service/Read", Requires: []*authorityv1.WorkScopeV1{scope("conformance.page", "read")}}}})
+	good := carrier(t, k, "conformance-probe", solutionhost.KindModule, 2, []string{"conformance.page"}, &compositionv1.AuthorityManifestV1{Enforcement: "hop", Methods: []*compositionv1.MethodPolicyV1{{Method: "/probe.Service/Read", Requires: []*authorityv1.WorkScopeV1{scope("conformance.page", "read")}}}})
 	if _, err := p.ApplyManifest(ctx, good); err != nil {
 		t.Fatalf("rejected policy consumed generation: %v", err)
 	}

@@ -198,3 +198,23 @@ func Published(label string) *authorityv1.PublicKey {
 // It declares no Shared(), so hop.NewVerifier refuses it outside a local run
 // rather than leaving that to this comment.
 func Replay() core.ReplayStore { return core.NewMemoryReplayStore() }
+
+// Checked is the Work Context token carries, as an authority's Check answers
+// it for a call that presented token: the context the call presented, in the
+// contract's type. An enforcer believes no other answer. nil when token does
+// not decode.
+func Checked(token string) *authorityv1.WorkContextV1 {
+	decoded, err := core.Decode(token)
+	if err != nil {
+		return nil
+	}
+	wire, err := proto.Marshal(decoded.Context())
+	if err != nil {
+		return nil
+	}
+	out := &authorityv1.WorkContextV1{}
+	if err := proto.Unmarshal(wire, out); err != nil {
+		return nil
+	}
+	return out
+}

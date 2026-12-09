@@ -201,6 +201,12 @@ type FixtureInstallation = fixturecomposition.Installation
 
 // State is the host; every method is safe for concurrent use.
 type State struct {
+	// profiles is the enforcement profile the composition states for each
+	// module (fixture-composition, enforcement), under its own lock: the core
+	// asks PermitsInProcess while a delivery holds mu.
+	profilesMu sync.RWMutex
+	profiles   map[string]string
+
 	mu         sync.RWMutex
 	store      *memstore.Store
 	svc        *authority.Service
@@ -270,6 +276,9 @@ func New(anchor native.Anchor, audience string, cfg authority.Config) (*State, e
 		}
 		return nil
 	}
+	// The in-process profile is composed only for a module the composition
+	// states so (StateEnforcement): the name on a delivery is never enough.
+	cfg.PermitsInProcess = func(module string) bool { return state.statedProfile(module) == domain.EnforcementInProcess }
 	// An uninstall forgets the installation's access grants in its own
 	// transaction: the store carries both, and a reinstall revives none.
 	cfg.Journal = access.Journal(cfg.Journal)
@@ -813,7 +822,7 @@ func (s *State) ApplyManifest(m Manifest) ([]string, error) {
 // anywhere in it and joins what its methods require to what it serves.
 // Caller holds mu.
 func (s *State) applyManifestLocked(m Manifest) ([]string, []FixtureInstallation, error) {
-	ids, err := s.svc.ApplyModule(context.Background(), m)
+	ids, err := s.svc.ApplyModule(context.Background(), s.enforced(m))
 	if err != nil {
 		return nil, nil, classify(err)
 	}
@@ -999,4 +1008,35 @@ func (s *State) AdmitMethod(audience, method string, held []*basev1.WorkScopeV1)
 		return err
 	}
 	return classify(decide.AdmitMethod(m, method, held))
+}
+
+// StateEnforcement records the enforcement profile a composition states for
+// module: the hop its composition puts in front of it, or the in-process
+// check of its own SDK. A module stated before is stated again: the last
+// composition read is the one that stands.
+func (s *State) StateEnforcement(module, profile string) {
+	s.profilesMu.Lock()
+	defer s.profilesMu.Unlock()
+	if s.profiles == nil {
+		s.profiles = map[string]string{}
+	}
+	s.profiles[module] = profile
+}
+
+func (s *State) statedProfile(module string) string {
+	s.profilesMu.RLock()
+	defer s.profilesMu.RUnlock()
+	return s.profiles[module]
+}
+
+// enforced is m with the enforcement profile it is composed under: the one
+// its delivery names, or, for a delivery that names none, the one the
+// composition states for the module. A delivery cannot be read as protected
+// by what nobody stated: with neither, the profile stays empty and the core
+// refuses a module that serves methods (authority.Config.RequireEnforcement).
+func (s *State) enforced(m Manifest) Manifest {
+	if m.Enforcement == "" {
+		m.Enforcement = s.statedProfile(m.Name)
+	}
+	return m
 }

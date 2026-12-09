@@ -40,7 +40,28 @@ const (
 	DecisionCheck DecisionKind = "check"
 	// Which resources a checked capability covers (ListResources).
 	DecisionListResources DecisionKind = "resources.list"
+	// A call an enforcer served on an answer it was already given, inside the
+	// method's declared freshness, without asking again. The core never
+	// writes it: no Check was made. The enforcer's host does, from what the
+	// enforcer reports (enforce.Reuse; forward.Config.Reused for the hop),
+	// with Original naming the check that admitted the window.
+	DecisionCheckReused DecisionKind = "check.reused"
 )
+
+type decisionIDKey struct{}
+
+// WithDecisionID names the decision the next CheckMethod on ctx records
+// (Decision.ID). A host makes the id, hands it here, and returns it to the
+// enforcer that asked, so a call later served on the same answer is recorded
+// against it.
+func WithDecisionID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, decisionIDKey{}, id)
+}
+
+func decisionID(ctx context.Context) string {
+	id, _ := ctx.Value(decisionIDKey{}).(string)
+	return id
+}
 
 // Outcome is how a decision ended.
 type Outcome string
@@ -75,8 +96,17 @@ const (
 // what the ask named and what the authority had resolved by then, so a
 // refused ask still says where and who.
 type Decision struct {
-	Kind    DecisionKind
-	Outcome Outcome
+	// ID names a check's decision when the host gave it one (WithDecisionID):
+	// what the host returns to the enforcer that asked
+	// (CheckResponse.decision_id), and what an enforcer's record of a call
+	// served again on that answer cites (DecisionCheckReused, Original).
+	// Empty: the host names none.
+	ID string
+	// Original is, on a DecisionCheckReused row a host writes for its
+	// enforcer, the ID of the check whose answer served the call.
+	Original string
+	Kind     DecisionKind
+	Outcome  Outcome
 	// Advisory marks a check that decided a method without enforcing it
 	// (CheckMethod's advisory): Outcome is the method's, and the caller was
 	// answered the verified capability with the refusal beside it.

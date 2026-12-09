@@ -150,6 +150,13 @@ type Module struct {
 	// Methods are what each method the module serves requires of a call, from
 	// its delivered authority document; nil when it declared none.
 	Methods map[string]MethodPolicy
+	// Enforcement is the enforcement profile the delivery declares:
+	// EnforcementHop, EnforcementInProcess, or empty when it declares none
+	// (every delivery before the field existed). It changes no decision of
+	// the authority: both profiles ask the same Check. A composition is held
+	// to it by decide.Unenforced. Omitted when empty, so a declaration that
+	// names none keeps the digest it had.
+	Enforcement string `json:",omitempty"`
 	// Source is the digest of the signed documents the declaration was read
 	// from (delivered.Source): where it came from, not what it declares, so
 	// no declaration or offer digest covers it. A generation the core holds
@@ -186,7 +193,24 @@ type ServiceDependency struct {
 type MethodPolicy struct {
 	Requires         []*basev1.WorkScopeV1
 	AnyCheckedCaller bool
+	// FreshnessSeconds is the method's declared freshness: how long an
+	// enforcer may reuse an admitted Check answer for it. Zero, the default,
+	// is a live Check on every call. Omitted when zero, so a declaration
+	// that names none keeps the digest it had (authority.OfferDigest), and
+	// one that names any is covered by the consent that approves it.
+	FreshnessSeconds uint32 `json:",omitempty"`
 }
+
+// The enforcement profiles a delivery may declare (Module.Enforcement): what
+// stands between a caller and the module's handlers and asks Check.
+const (
+	// EnforcementHop: the hop in front of the module, whose signed admission
+	// the module verifies.
+	EnforcementHop = "hop"
+	// EnforcementInProcess: the check in the module's own SDK, which calls
+	// Check itself (libraries/authority-client/go/enforce).
+	EnforcementInProcess = "in-process"
+)
 
 // Tombstone is what stays of a withdrawn module: its principal, which it
 // keeps for life and no other module or installation may take, and the

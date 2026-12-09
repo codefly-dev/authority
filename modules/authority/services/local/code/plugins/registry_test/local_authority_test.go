@@ -48,6 +48,10 @@ func TestTheLocalAuthorityPassesTheSuiteEveryImplementationMustPass(t *testing.T
 
 func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.ClientConnInterface, []byte, conformance.Fixture) {
 	k := testkit.ConformanceWithClock(t, clock.Now)
+	// What the composition would state: the suite's in-process modules.
+	for _, module := range testkit.InProcessModules {
+		k.State.StateEnforcement(module, domain.EnforcementInProcess)
+	}
 	testkit.SolutionTools(t, k)
 	// The staleness probe revokes the viewer's own role, so her access to the
 	// wiki must be hers alone: the composition's team grants become the same
@@ -181,6 +185,10 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 	}
 	return conn, descriptors, conformance.Fixture{
 		Synthetic: syntheticCase, AgentBounds: agentBoundsCase, Audit: auditCase, Notifications: notificationCase,
+		// The local authority requires a profile of every module serving
+		// methods and holds a declared freshness to the core's default ceiling.
+		Enforcement: &conformance.EnforcementCase{Decisions: k.ConformanceDecisions,
+			MaxFreshnessSeconds: uint32(core.DefaultMaxFreshness.Seconds()), RequiresEnforcement: true},
 		InstallationResources: &conformance.InstallationResourcesCase{
 			Owner: "fixture-alex", User: "fixture-maya", Generation: 2,
 			A:     conformance.OwnedInstallation{Solution: "conformance-owner-a", Credential: k.Credential(t, "conformance-owner-a"), Installation: owned["conformance-owner-a"]},

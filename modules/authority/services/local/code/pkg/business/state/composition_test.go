@@ -27,7 +27,7 @@ func fixtureOnly(t *testing.T) *testkit.Kit {
 		t.Fatal(err)
 	}
 	ledger := state.Manifest{Name: "ledger", Principal: "ledger", Kind: "module", Generation: 1,
-		Methods: map[string]state.MethodPolicy{
+		Enforcement: "hop", Methods: map[string]state.MethodPolicy{
 			"/ledger/Read":    {Requires: []*basev1.WorkScopeV1{testkit.Scope("ledger.entry", "read")}},
 			"/ledger/Write":   {Requires: []*basev1.WorkScopeV1{testkit.Scope("ledger.entry", "write")}},
 			"/ledger/Approve": {Requires: []*basev1.WorkScopeV1{testkit.Scope("ledger.entry", "approve")}},

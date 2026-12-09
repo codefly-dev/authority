@@ -22,7 +22,7 @@ func reads(kind string) state.MethodPolicy {
 func TestAnHTTPRequestIsAdmittedUnderTheRouteItsPathMatches(t *testing.T) {
 	k := testkit.New(t)
 	m := state.Manifest{Name: "gauge", Principal: "gauge", Kind: "module", Generation: 1, Bindings: map[string]state.Binding{},
-		Methods: map[string]state.MethodPolicy{
+		Enforcement: "hop", Methods: map[string]state.MethodPolicy{
 			"GET /v1/gauge/profiles":                   reads("gauge.profiles"),
 			"GET /v1/gauge/profiles/{ref}":             reads("gauge.profiles"),
 			"POST /v1/gauge/matches/{match_id}:settle": {Requires: []*basev1.WorkScopeV1{{ResourceKind: "gauge.profiles", Actions: []string{"write"}}}},
@@ -69,7 +69,7 @@ func TestADeliveryReplacesTheFixturesStandIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	delivered := state.Manifest{Name: "gauge", Principal: "gauge", Kind: "module", Generation: 1, Bindings: map[string]state.Binding{},
-		Methods: map[string]state.MethodPolicy{"GET /v1/gauge/profiles": reads("gauge.profiles")}}
+		Enforcement: "hop", Methods: map[string]state.MethodPolicy{"GET /v1/gauge/profiles": reads("gauge.profiles")}}
 	if _, err := k.State.ApplyManifest(delivered); err != nil {
 		t.Fatalf("the module's own delivery did not replace the stand-in: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestADeliveryReplacesTheFixturesStandIn(t *testing.T) {
 
 func TestConcreteInventorySelectionPreservesManifestPolicy(t *testing.T) {
 	k := testkit.New(t)
-	m := state.Manifest{Name: "gauge", Principal: "gauge", Kind: "module", Generation: 1, Methods: map[string]state.MethodPolicy{
+	m := state.Manifest{Name: "gauge", Principal: "gauge", Kind: "module", Generation: 1, Enforcement: "hop", Methods: map[string]state.MethodPolicy{
 		"GET /things/{id}":            {AnyCheckedCaller: true},
 		"GET /things/export":          {Requires: []*basev1.WorkScopeV1{{ResourceKind: "gauge.items", Actions: []string{"write"}}}},
 		"GET /things/{name}":          {AnyCheckedCaller: true},

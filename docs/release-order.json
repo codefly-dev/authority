@@ -1,0 +1,56 @@
+{
+  "why": "Every Go module of this repository that another builds from the checkout (a replace to its directory), in the order their versions come to exist. A replace is read by this repository's builds and by nobody else's: a consumer outside it resolves a module's require alone, and a require left on a version older than the tree the module is built against hands it a library without what the module uses. So each such require names next: the version that carries the tree as it stands. Where next is released, the tree is the one that version carries, and tree records its digest (packagegate.TreeDigest): for a module that is not tagged, released is the pseudo-version of a commit on main, and a change to the module's tree fails the build until a version to come is named. Where next is after released, it is a tag pushed after merge, each only once every one listed above it exists; when it is pushed, set released to it. tools/packagegate holds every go.mod of the repository to this file (TestEveryModuleNamesTheReleaseThatCarriesWhatItBuildsAgainst) and, where the history is at hand, each recorded tree to its commit (TestARecordedTreeIsTheOneItsCommitCarries).",
+  "libraries": [
+    {
+      "module": "github.com/codefly-dev/authority/libraries/resources/go",
+      "directory": "libraries/resources/go",
+      "released": "v0.0.0-20261209223401-7d5e322fb126",
+      "next": "v0.0.0-20261209223401-7d5e322fb126",
+      "tree": "sha256:6a37524ef1333e6f98b63d375c7f91179a73c53e57e0be51420917fad849bdf0"
+    },
+    {
+      "module": "github.com/codefly-dev/authority/libraries/delivery/go",
+      "directory": "libraries/delivery/go",
+      "released": "v0.0.0-20261209223401-7d5e322fb126",
+      "next": "v0.0.0-20261209223401-7d5e322fb126",
+      "tree": "sha256:3299e9054827a922a290bcb2f594001d8275ac873afed1e6de60394da5cec95a"
+    },
+    {
+      "module": "github.com/codefly-dev/authority/libraries/solutionhost/go",
+      "directory": "libraries/solutionhost/go",
+      "released": "v0.0.0-20261209223401-7d5e322fb126",
+      "next": "v0.0.0-20261209223401-7d5e322fb126",
+      "tree": "sha256:bd474489de12ea342f23e4a6fd3418129bd4b73865c1c8aa4360c4860668e3b2"
+    },
+    {
+      "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
+      "directory": "libraries/authority-client/go",
+      "released": "v0.4.0",
+      "next": "v0.5.0"
+    },
+    {
+      "module": "github.com/codefly-dev/authority/libraries/hop/go",
+      "directory": "libraries/hop/go",
+      "released": "v0.4.0",
+      "next": "v0.5.0"
+    },
+    {
+      "module": "github.com/codefly-dev/authority/libraries/fixture-composition/go",
+      "directory": "libraries/fixture-composition/go",
+      "released": "v0.0.0-20261129221315-a99d7c853884",
+      "next": "v0.1.0"
+    },
+    {
+      "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
+      "directory": "libraries/authority-core/go",
+      "released": "v0.3.0",
+      "next": "v0.4.0"
+    },
+    {
+      "module": "github.com/codefly-dev/authority/libraries/conformance/go",
+      "directory": "libraries/conformance/go",
+      "released": "v0.0.0-20261129221315-a99d7c853884",
+      "next": "v0.1.0"
+    }
+  ]
+}

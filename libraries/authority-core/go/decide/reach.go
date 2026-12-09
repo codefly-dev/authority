@@ -431,6 +431,10 @@ type policyLine struct {
 	Operation        string      `json:"operation"`
 	AnyCheckedCaller bool        `json:"any_checked_caller,omitempty"`
 	Requires         []scopeLine `json:"requires,omitempty"`
+	// FreshnessSeconds is the freshness the consent approved for the
+	// operation; omitted when zero, so a reach recorded before it existed
+	// reads as it was written and approves none.
+	FreshnessSeconds uint32 `json:"freshness_seconds,omitempty"`
 }
 
 type scopeLine struct {
@@ -465,7 +469,7 @@ func EncodeReach(reach map[string][]domain.ReachRow) (text, digest string, err e
 				line.Scopes = append(line.Scopes, scopeText(sc))
 			}
 			for _, op := range slices.Sorted(maps.Keys(r.Policies)) {
-				p := policyLine{Operation: op, AnyCheckedCaller: r.Policies[op].AnyCheckedCaller}
+				p := policyLine{Operation: op, AnyCheckedCaller: r.Policies[op].AnyCheckedCaller, FreshnessSeconds: r.Policies[op].FreshnessSeconds}
 				for _, sc := range scope.Normalize(r.Policies[op].Requires) {
 					p.Requires = append(p.Requires, scopeText(sc))
 				}
@@ -506,7 +510,7 @@ func DecodeReach(text string) (map[string][]domain.ReachRow, error) {
 				if row.Policies == nil {
 					row.Policies = map[string]domain.MethodPolicy{}
 				}
-				policy := domain.MethodPolicy{AnyCheckedCaller: p.AnyCheckedCaller}
+				policy := domain.MethodPolicy{AnyCheckedCaller: p.AnyCheckedCaller, FreshnessSeconds: p.FreshnessSeconds}
 				for _, s := range p.Requires {
 					policy.Requires = append(policy.Requires, s.scope())
 				}
@@ -588,6 +592,12 @@ func ReachWidensWithin(approved, next map[string][]domain.ReachRow, declared dom
 					out = append(out, fmt.Sprintf("operation %s at %s opened to any checked caller", op, row.Module))
 				case !p.AnyCheckedCaller && !scope.Attenuates(before.Requires, p.Requires):
 					out = append(out, fmt.Sprintf("operation %s at %s requires less", op, row.Module))
+				}
+				// A longer freshness is a longer time a revocation takes to
+				// be seen: asked of the administrator like any other widening,
+				// and the approved one is served until then (reusableFor).
+				if _, ok := was.Policies[op]; ok && p.FreshnessSeconds > before.FreshnessSeconds {
+					out = append(out, FreshnessWidens("operation "+op+" at "+row.Module, before.FreshnessSeconds, p.FreshnessSeconds))
 				}
 			}
 		}

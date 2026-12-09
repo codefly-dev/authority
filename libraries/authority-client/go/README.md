@@ -43,6 +43,61 @@ From this directory, run `GOWORK=off go test -race ./...` and `go vet ./...`.
 The tests re-sign the bodies of `../testdata/claims.json` with a test key of
 their own (Core refuses its public fixture key outside its kit).
 
+## The in-process enforcement profile
+
+`enforce` is the check a module runs in front of its own handlers when no hop
+stands in front of it (its delivery names `enforcement: in-process`). It asks
+the authority's `Check` for every call and runs the handler only on an
+admitted answer:
+
+```go
+authority := authorityv1.NewAuthorityServiceClient(conn)
+check, err := enforce.New(checker.Of(authority), enforce.Keys(checker.Trust(authority)), principal,
+	enforce.Serving(methods...)) // every method the module's delivery declares
+server := grpc.NewServer(check.ServerOptions(unary, stream)...)
+// register services, then, before serving:
+if err := check.Probe(server); err != nil { return err }
+```
+
+`check.Handler(next)` does the same for HTTP routes (`ProbeHTTP` is its
+probe), and `inprocess.Handler(check, mux)` (in `libraries/hop/go/inprocess`)
+for a Connect listener: it checks every request before a handler is chosen,
+so an unknown procedure and a procedure asked for with a GET are refused as
+the hop refuses them (`inprocess.Fronts` is its probe). The interceptor
+`inprocess.Connect(check)` asks nothing itself: mounted on a handler, it
+refuses every call that `inprocess.Handler` did not check as the procedure
+the handler serves, so a listener that forgot the `Handler`, or strips a
+prefix after it, fails at its first request. Build the server from
+`ServerOptions`: a method reached around the check is checked by nobody, and
+`Probe` fails a server the check does not front. The check authenticates
+every Work Context against the authority's published keys itself, since no
+Verifier stands behind it. A handler reads who the call is for with
+`hop.FromContext`, as it does behind the hop, or the authority's answer with
+`enforce.FromContext`. With `Serving`, a call to anything else is refused
+`NotFound` before the authority is asked, as the hop refuses a call no
+published route admits; a gRPC method no handler is registered for is checked
+like any other, never answered `Unimplemented` to a caller nobody checked.
+
+The health service is checked like any other method, as the hop treats it. A
+module whose runtime probes its listener directly passes
+`enforce.UncheckedHealth()`: the unary `/grpc.health.v1.Health/Check` alone
+then passes without a Work Context, and `Watch` never does.
+
+`enforce.Answers` is the part the hop shares: the refusals both profiles
+answer, the reuse of an admitted answer for the freshness the authority
+returned with it (`CheckResponse.freshness_seconds`; zero asks every call),
+and the one rule for an authority that cannot be reached (refuse, unless an
+answer already verified is still inside that freshness). It believes an
+answer only when it names the Work Context the call presented, addressed to
+the module, with an expiry ahead; keeps nothing for a single-use capability;
+never reuses a refusal; never extends a kept answer; counts its age on the
+wall clock and on the monotonic clock; and answers a check that failed
+(`Internal`, `Unknown`, ...) `Unavailable`, or `PermissionDenied` for a
+failure that repeats (`Unimplemented`, `OutOfRange`, `AlreadyExists`), never
+as the authority's refusal.
+`enforce` names no generated binding, so a host that links its own can run it
+in process; `enforce/checker` adapts the generated client.
+
 Handwritten code lives outside `gen/`, the directory Codefly replaces. The root
 module scaffold is preserved by `codefly generate client`.
 

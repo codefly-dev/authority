@@ -83,6 +83,7 @@ func signedIn(t *testing.T, k *testkit.Kit, token string) context.Context {
 func TestReviewOfferShowsEachRolesOperationsAndTools(t *testing.T) {
 	k := testkit.New(t)
 	solution := testkit.Proposals(1)
+	solution.Enforcement = "hop" // the local authority requires a profile of a module that serves methods
 	solution.Methods = map[string]state.MethodPolicy{
 		readItems:  {Requires: []*basev1.WorkScopeV1{testkit.Scope("proposals.item", "read")}},
 		writeItems: {Requires: []*basev1.WorkScopeV1{testkit.Scope("proposals.item", "write")}},

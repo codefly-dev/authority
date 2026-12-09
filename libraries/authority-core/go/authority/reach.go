@@ -403,7 +403,16 @@ type reachOwner struct {
 // approved therefore grants nobody, person or agent, the wider reach until
 // the upgrade is approved.
 func (s *Service) approvedReach(tx Tx, owner reachOwner, module string) (held Scopes, admits func(operation string, effective Scopes) bool, bounded bool, err error) {
+	held, admits, _, bounded, err = s.approvedCells(tx, owner, module)
+	return held, admits, bounded, err
+}
+
+// approvedCells is approvedReach with the cells it decided on: what each
+// consented installation on the path approved at module, for a question the
+// policies themselves answer (the freshness a consent approved, reusableFor).
+func (s *Service) approvedCells(tx Tx, owner reachOwner, module string) (held Scopes, admits func(operation string, effective Scopes) bool, approved func() []reachCell, bounded bool, err error) {
 	var cells []reachCell
+	approved = func() []reachCell { return cells }
 	admits = func(operation string, effective Scopes) bool {
 		for _, c := range cells {
 			if !c.admits(module, operation, effective) {
@@ -465,12 +474,13 @@ func (s *Service) approvedReach(tx Tx, owner reachOwner, module string) (held Sc
 	if owner.agent != "" {
 		inst, err := tx.InstallationByPrincipal(owner.agent)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
-			return nil, nil, false, err // an outage is no answer: "no installation" is NotFound alone
+			return nil, nil, nil, false, err // an outage is no answer: "no installation" is NotFound alone
 		}
 		if err != nil || inst.AgentRole == "" || inst.AgentRole == domain.NoInstallationRole {
-			return nil, nil, false, nil // issuance refuses an agent with no installation or no standing authority
+			return nil, nil, nil, false, nil // issuance refuses an agent with no installation or no standing authority
 		}
-		return held, admits, bounded, bound(inst, []string{inst.AgentRole})
+		err = bound(inst, []string{inst.AgentRole})
+		return held, admits, approved, bounded, err
 	}
 	p := owner.person
 	seen := map[string]bool{}
@@ -484,27 +494,27 @@ func (s *Service) approvedReach(tx Tx, owner reachOwner, module string) (held Sc
 		// bound the call by would admit what no consent approved.
 		m, err := tx.Module(principal)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		if err != nil || !decide.RoleGated(m) {
 			continue
 		}
 		inst, err := installationOf(tx, p.Organization, m.Name)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		if err != nil {
 			continue
 		}
 		grants, err := tx.RoleGrants(inst.ID)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		if err := bound(inst, decide.HeldRoles(*p, inst, grants)); err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 	}
-	return held, admits, bounded, nil
+	return held, admits, approved, bounded, nil
 }
 
 // adoptLegacyReach records, once, the reach of every active consent recorded

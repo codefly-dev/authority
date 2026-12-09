@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/codefly-dev/authority/libraries/authority-client/go/enforce"
+	"github.com/codefly-dev/authority/libraries/authority-client/go/enforce/checker"
 	authorityv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/authority/v1"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/host"
 	callstamp "github.com/codefly-dev/authority/libraries/authority-client/go/stamp"
@@ -73,6 +75,14 @@ type Config struct {
 	// answered, so a slow sink slows refusals and nothing else. nil is the
 	// log line alone, as before; the log line is written either way.
 	Refused Sink
+	// Reused, when set, receives every call the hop served on an answer the
+	// authority had already given, inside the method's declared freshness,
+	// without asking again: the authority recorded no decision for that
+	// call, so the host records it from here, against the decision that
+	// admitted the window (enforce.Reuse.DecisionID). It is called
+	// synchronously, before the call is forwarded. The log line is written
+	// either way.
+	Reused func(ctx context.Context, r enforce.Reuse)
 }
 
 // Front is the host's half of standing in front of modules: the gRPC face,
@@ -197,7 +207,15 @@ func New(ctx context.Context, c Config) (*Front, error) {
 	// registers it, proving itself with its workload credential and the key's
 	// own proof: the seed stays here.
 	publication := hop.Registration{Authority: c.Authority, Signer: c.Signer, Credential: c.Credential, Report: registrationReport(w)}.Start(ctx)
-	decision := decide.Decider{Routes: routes, Authority: c.Authority, Modules: modules}.Decide
+	// One set of kept answers for both faces: an admitted answer is reused only
+	// for the freshness its method declares, which the authority returns with
+	// it, and a method that declares none is asked about on every call.
+	decision := decide.Decider{Routes: routes, Authority: c.Authority, Modules: modules, Answers: &enforce.Answers{Authority: checker.Of(c.Authority), Reused: func(ctx context.Context, r enforce.Reuse) {
+		w.Info("served on an answer already given", wool.Field("module", r.Audience), wool.Field("method", r.Method), wool.Field("decision", r.DecisionID))
+		if c.Reused != nil {
+			c.Reused(ctx, r)
+		}
+	}}}.Decide
 	p := &Proxy{Decide: decision, Upstreams: upstreams, Signer: c.Signer, Refused: logged, Sink: c.Refused, Ready: publication.Ready}
 	configured = true
 	var closeOnce sync.Once

@@ -18,7 +18,7 @@ import (
 // role selector, each method's policy and each scope that governs its
 // sources. next widens when it adds a role, a binding, an edge dependency, a
 // method or a governing scope (its holders then manage the installation's
-// sources); reaches further with a role, at every audience or at the one a
+// sources); lengthens a method's declared freshness; reaches further with a role, at every audience or at the one a
 // grant is addressed to, or with a binding; readdresses a binding;
 // asks standing authority the approved declaration did not (any selector
 // change but to "none"); or lets a method be called with less than the
@@ -114,8 +114,20 @@ func Widens(approved, next domain.Module) []string {
 		case !policy.AnyCheckedCaller && !scope.Attenuates(was.Requires, policy.Requires):
 			out = append(out, "method "+method+" requires less")
 		}
+		// A longer freshness lengthens the time a revocation takes to be
+		// seen at the method: it is asked, and the approved freshness is
+		// served until an administrator approves (authority.ReusableFor).
+		if ok && policy.FreshnessSeconds > was.FreshnessSeconds {
+			out = append(out, FreshnessWidens("method "+method, was.FreshnessSeconds, policy.FreshnessSeconds))
+		}
 	}
 	return out
+}
+
+// FreshnessWidens is the line a review shows for a method whose declared
+// freshness grew beyond the one approved.
+func FreshnessWidens(what string, approved, next uint32) string {
+	return fmt.Sprintf("%s may be served on an answer up to %ds old, longer than the %ds approved", what, next, approved)
 }
 
 // UpgradeAvailable reports whether inst, an installation of m, stands on a

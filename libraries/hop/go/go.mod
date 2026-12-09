@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	connectrpc.com/connect v1.21.1
-	github.com/codefly-dev/authority/libraries/authority-client/go v0.4.0
+	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.0
 	github.com/codefly-dev/core v0.19.42
 	github.com/jackc/pgx/v5 v5.11.0
 	golang.org/x/net v0.63.0
@@ -78,3 +78,9 @@ require (
 	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+// The enforcement profiles and the declared freshness live in this checkout's
+// client (enforce, CheckResponse.freshness_seconds). The require above names
+// the tag that will carry them, which is pushed before this module's own:
+// docs/release-order.json, held by tools/packagegate.
+replace github.com/codefly-dev/authority/libraries/authority-client/go => ../../authority-client/go

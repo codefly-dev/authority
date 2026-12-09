@@ -133,7 +133,31 @@ type Config struct {
 	// on a laptop, never a deployed one. It admits the one rollout mode a
 	// deployed host is refused (Service.ObserveAgentBounds) and nothing else.
 	LocalProfile bool
+	// RequireEnforcement refuses a new generation of a module that serves
+	// methods and declares neither enforcement profile (decide.Unenforced):
+	// the hop in front of it, or the in-process check in its SDK. false, the
+	// default: a delivery that declares none composes as it did before the
+	// profile existed. A host turns it on once the deliveries it is handed
+	// carry the profile.
+	RequireEnforcement bool
+	// PermitsInProcess says whether this host permits the module of that
+	// name to declare the in-process enforcement profile. A delivery naming
+	// the profile from any other module is refused: the profile trusts the
+	// module's own process to run the check, so a host says which modules
+	// it extends that trust to, and the name on a delivery is never enough.
+	// nil: none.
+	PermitsInProcess func(module string) bool
+	// MaxFreshness is the longest an enforcer may reuse an admitted Check
+	// answer on this host, whatever a method declares: the longest a
+	// revocation may take to be seen. Zero is DefaultMaxFreshness; negative
+	// is none, every call asked. A declared freshness above it is answered
+	// as it (ReusableFor), never refused.
+	MaxFreshness time.Duration
 }
+
+// DefaultMaxFreshness is the ceiling a host that sets none holds every
+// declared freshness to.
+const DefaultMaxFreshness = 60 * time.Second
 
 var (
 	installationNamespace = uuid.MustParse("6f1c2b0e-3a52-5d7c-9a1e-0c0de0a07b1a")

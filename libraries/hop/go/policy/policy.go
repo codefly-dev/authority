@@ -54,11 +54,17 @@ type Method struct {
 	// Carries is what a call may exercise beyond what it requires. No
 	// decision reads it; a derived ceiling includes it.
 	Carries []Permission
+	// FreshnessSeconds is the method's declared freshness: how long an
+	// enforcer may reuse the authority's admitted Check answer for it. Zero,
+	// the default, is a live Check on every call. No decision here reads it:
+	// a delivery carries it to the authority, which returns it with each
+	// admitted check.
+	FreshnessSeconds uint32
 }
 
 // FromProto reads a declaration; nil is a method that declares nothing.
 func FromProto(p *hopv1.Policy) Method {
-	return Method{AnyCheckedCaller: p.GetAnyCheckedCaller(), Requires: each(p.GetRequires()), Carries: each(p.GetCarries())}
+	return Method{AnyCheckedCaller: p.GetAnyCheckedCaller(), Requires: each(p.GetRequires()), Carries: each(p.GetCarries()), FreshnessSeconds: p.GetFreshnessSeconds()}
 }
 
 func each(requirements []*hopv1.Requirement) []Permission {

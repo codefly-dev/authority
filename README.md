@@ -847,10 +847,239 @@ Not yet:
   the authority refuses a method that module does not serve. This repository's
   `playground/configurations/local/hop.env` lists the console. Composing hops is the
   composition's job.
+  **Partly closed 2026-12-08.** A module no hop can stand in front of is now
+  protected by the in-process profile, and a delivery names which of the two
+  protects its module; a host that sets `authority.Config.RequireEnforcement`
+  refuses a module that serves methods and names neither
+  ([enforcement profiles](#enforcement-profiles-declared-freshness-and-an-unreachable-authority-2026-12-08)).
+  Still open, and not this repository's: the CLI writes the profile into the
+  delivery it signs, and a composition puts a hop in front of each module
+  that names `hop`. Until the CLI does, a run's composition states each
+  module's profile itself, which is what lets the local authority require one.
 - **The interface, not the provider.** The SDK resolves an endpoint by its
   provider, so the hop names the local authority. An accessor by interface is
   an SDK change.
 - **The cell face.** The same decision, called by the mesh's authorization step.
+
+### Enforcement profiles, declared freshness and an unreachable authority (2026-12-08)
+
+Three additions, none of which changes what `Check` decides. They are the
+mechanism; the rule a module's owner reads for an unreachable authority is
+stated with the contract's invariants.
+
+**Two enforcement profiles.** A module is protected by one of two things, and
+its delivery says which (`AuthorityManifestV1.enforcement`):
+
+| Profile | What asks `Check` | What the module trusts |
+|---|---|---|
+| `hop` | The hop in front of the module (`libraries/hop/go/forward`) | The hop's signed admission, verified per call (`hop.Verifier`) |
+| `in-process` | The module's own SDK, in front of its handlers (`libraries/authority-client/go/enforce`: `Enforcer`, a gRPC server built from `ServerOptions`, an HTTP `Handler`; `inprocess.Handler` in `libraries/hop/go/inprocess` for a Connect listener) | Its own interceptor chain: a method reached around the check is checked by nobody, which the startup probe (`Enforcer.Probe`, `ProbeHTTP`) is there to find |
+
+Both ask the same `Check` with the same token, audience and method, through
+one piece of code (`enforce.Answers`), so the authority writes the same
+decision record for both and a caller reads the same refusal, by code and
+reason. The one difference a refusal may carry is the noun naming who refused
+(`the hop`, `the in-process check`). The in-process check also authenticates
+the Work Context itself against the authority's published keys on every call,
+a reused answer included, and refuses an answer naming another context than
+the one presented: nothing else in the module's process proves the answer. A
+handler reads who the call is for with `hop.FromContext` under either profile,
+`Claims` included; under `in-process` the identity carries no `Admitted`,
+which is the hop's signed admission.
+
+The two are held to one behaviour by running both for real
+(`libraries/hop/go/forward`: `TestTheInProcessCheckDecidesWhatTheHopDecides`):
+the hop as a host builds it (`forward.New`, both faces, the module's Verifier
+behind it) and the in-process check as a module builds it, in front of the
+same module and one authority. Every call is sent to both, over gRPC, a gRPC
+stream, HTTP, Connect and a Connect stream, and must be answered alike: code,
+HTTP status, reason, `Retry-After`, the handler reached or not, the identity
+it reads, and the asks sent to the authority. That includes:
+
+- a route the module does not serve: both refuse `NotFound`. A gRPC method no
+  handler is registered for is checked like any other under `in-process`,
+  never answered `Unimplemented` to a caller nobody checked, and a Connect
+  listener is served through `inprocess.Handler`, which checks every request
+  before a handler is chosen. The interceptor (`inprocess.Connect`) asks
+  nothing itself: it runs a handler only when `Handler` checked the call, and
+  checked it as the procedure the handler serves, so a listener mounted
+  without `Handler`, or one whose mux strips a prefix after the check, refuses
+  every call (`Internal`) instead of serving what nobody checked;
+- a Connect procedure asked for with a GET: a hop publishes a Connect
+  procedure as its POST alone, and both refuse the GET;
+- a path whose reading could change at a later router: both refuse
+  `InvalidArgument` before the authority is asked;
+- the health service, a method like any other to both: the hop forwards
+  nothing its routes do not publish. A module whose runtime probes its
+  listener directly says so (`enforce.UncheckedHealth`), and then the unary
+  `/grpc.health.v1.Health/Check` alone passes unasked, by the module's own
+  choice; `Watch` never does.
+
+A module that names what it serves (`enforce.Serving`) refuses the rest
+unasked, as the hop refuses a call no published route admits; one that does
+not asks the authority, which refuses an unserved method.
+
+A delivery naming any other profile is refused by name
+(`decide.ValidEnforcement`). The in-process profile trusts the module's own
+process, so a host composes it only for a module it lists
+(`authority.Config.PermitsInProcess`): the name on a delivery is never enough.
+That is the host's standing statement, held at every read of a delivery: a
+re-read that changes the held generation is a redelivery and cannot name the
+profile for an unlisted module, and a module the host lists no longer is
+refused, by name, the next time its delivery is read
+(`Service.UnpermittedInProcess` names such modules for a host whose store
+outlives its configuration).
+A delivery naming none composes as before, unless the host requires one:
+`authority.Config.RequireEnforcement` refuses a new generation of a module
+that serves methods and names neither (`decide.Unenforced`;
+`decide.UnenforcedIn` lists them for a composition gate), and a re-read that
+would drop the profile of a held one. It is off by default in the shared
+core. The local authority requires one: a composition states the
+profile of each module it serves methods from (`enforcement:` in the fixture
+composition document), a delivery that names none takes the stated one, and a
+module stated nowhere is refused at delivery.
+
+**Declared freshness per method.** `authority.hop.v1.Policy.freshness_seconds`
+on a method, delivered as `MethodPolicyV1.freshness_seconds`, returned by the
+authority with each admitted check as `CheckResponse.freshness_seconds`:
+
+- `0`, the default: the enforcer asks `Check` on every call.
+- `N`: an admitted answer serves later calls of the same Work Context to the
+  same method at the same module for at most `N` seconds, counted from when
+  the check was asked, and never past the Work Context's expiry. No call it
+  serves extends it. A refusal is never reused, and neither is advice that
+  reports a refusal.
+
+What the authority answers is the declared freshness, cut by what only ever
+shortens it (`authority.Service.ReusableFor`):
+
+- **The host's ceiling.** `authority.Config.MaxFreshness`, 60 seconds unless
+  the host sets another (`DefaultMaxFreshness`); negative reuses nothing. It
+  is the host's alone: a delivery that declares more is answered the ceiling,
+  so no module decides how long a revocation may take to be seen.
+- **What an administrator approved.** A redelivery that lengthens a method's
+  freshness is a widening like any other (`decide.Widens`,
+  `decide.ReachWidensWithin`): the review shows it, the installation offers an
+  upgrade, and the approved value is what is answered until an administrator
+  approves the new one. A consented solution's approved reach holds the
+  freshness it approved for each operation, and bounds it the same way.
+- **Single use.** A capability that is not idempotent is answered `0`, and the
+  enforcer keeps nothing for one whatever it is answered: the check that
+  admits a single-use capability consumes it, and an answer served again would
+  admit it twice.
+- **A declared dependency.** A capability whose last hop exercised a declared
+  service dependency is answered `0`: its declaration and approval are read at
+  each check and held in no reach a freshness was approved in.
+
+Consent bounds a freshness only where a consent stands. The module's own
+work, and a call in an organization that holds no installation of the
+audience, came through no approval: for those the declared freshness is
+bounded by the host's ceiling alone.
+
+`CheckResponse.context` is the presented token's claims, unchanged: a host
+answers the context it verified and never one it rebuilt field by field.
+An enforcer believes an answer only when it names a verified Work Context,
+addressed to the module that asked, with an expiry still ahead, and that
+context is the one the call presented, field for field, read from the token
+itself. Anything else (an empty reply, a context for another module or
+another owner, one with no expiry) is no answer: the call is refused
+`Unavailable` and nothing is kept, under both profiles. A kept answer's age is
+counted on the wall clock and on the runtime's monotonic clock, and the older
+reading wins: neither a machine that slept nor a wall clock set back stretches
+the bound.
+
+So a revoked principal, a suspended subject (`Suspend`) and a capability
+issued under a revoked delegation (`RevokeDelegation`) are refused on the next
+call with `0`, and within `N` seconds of the last admitted check, never later,
+with `N`. Unattended work composes the same way
+(`TestAKeptAnswerForUnattendedWorkDoesNotOutliveWhatStopsIt` in the shared
+core): a synthetic identity's capability, and an agent's held to what its
+tools declare, stop being served within the bound once the identity, the
+workload that minted for it or the agent is suspended, the minter is
+uninstalled or withdrawn, the identity leaves the host's configuration, or the
+agent's declaration narrows. A refusal by the authority ends every answer kept for that Work
+Context, at every method. The enforcer holds no table of its own: it reuses an
+answer for exactly what the authority returned with it. A declared freshness
+and an enforcement profile are part of the module's declaration, so the digest
+a consent approves covers them (`authority.OfferDigest`); a declaration that
+names neither keeps the digest it had.
+
+A served call inside the bound makes no `Check`, so the authority records no
+decision for it. The check that admitted the window names its decision
+(`CheckResponse.decision_id`), and the enforcer reports each call it served on
+the kept answer against it (`enforce.Answers.Reused`, `enforce.OnReuse`,
+`forward.Config.Reused`), for its host to record.
+
+**When the authority cannot be reached.** An enforcer refuses the call
+(`Unavailable`), unless an answer it already verified for that exact call is
+still inside the method's declared freshness, in which case it serves it.
+There is no other fallback: with `0` an unreachable authority admits nothing,
+and a Work Context the authority never checked is refused whatever its method
+declares. An authority that does not answer inside the enforcer's own deadline
+(`enforce.CheckTimeout`) is one that cannot be reached. A check that fails
+(`Internal`, `Unknown`, `Aborted` and the like) is not a check that refused:
+the call is still not admitted, and it is answered `Unavailable` as a check
+that reached no verdict, never as the authority's refusal, which a caller
+reads as final and a host records as the authority's. A failure that repeats
+(`Unimplemented`, `OutOfRange`, `AlreadyExists`: the authority does not serve
+the check as asked) is answered `PermissionDenied` instead, still as the
+enforcer's own: answered as retryable, it would be retried for ever.
+
+The conformance suite proves the host's half with the shipped in-process check
+on a clock each case moves (`libraries/conformance/go/freshness.go`, cases
+named `freshness:` and `enforcement profiles:`, all registered under the
+Installations profile): the freshness `Check` names, held to the host's
+ceiling; a longer freshness answered only once approved; a revoked principal,
+a suspended person and a revoked delegation's capability refused within the
+declared freshness, never later, and on the next call with `0`; a declared
+dependency's capability asked about on every call, and refused on the next
+once its approval is withdrawn; an
+unreachable authority, with `0`, inside `N` and after `N`; one decision
+record for one ask; and the profile a delivery may name. A host supplies
+`Fixture.Enforcement` (the decisions it recorded, its ceiling, whether it
+requires a profile); omitting it fails each case by name.
+
+Left, outside this repository:
+
+- **The CLI** copies a method's `freshness_seconds` from its published
+  contract into the delivery, and writes `enforcement` (`hop` for a module
+  the composition's hop fronts, `in-process` for a module whose contract
+  says so). Until then no delivery it signs carries either, every method is
+  checked live, and only a host whose composition states the profiles (the
+  local authority) can require one.
+- **Accounts** returns `freshness_seconds` and `decision_id` from its `Check`
+  (`Service.ReusableFor` in the shared core answers the first), sets its
+  ceiling and the modules it permits the in-process profile, keeps the new
+  fields in its store (`storetest` fails a store that drops them), declares
+  the `conformance-fresh-*` delivery workloads and supplies
+  `Fixture.Enforcement`.
+- **Python and TypeScript** carry the new fields in their generated
+  bindings; the in-process enforcer exists in Go alone.
+
+**Release order.** A module here that builds another from this checkout (a
+`replace` to its directory) is built against that module's tree, and a
+consumer outside this repository reads its `require` and never its `replace`.
+So each such `require` names the version that carries what the checkout
+builds against, for every module of the repository, tagged or not, and
+[`docs/release-order.json`](docs/release-order.json) lists them in the order
+their versions come to exist:
+
+- a module nobody changed since a commit on main (`resources`, `delivery`,
+  `solutionhost`) is required at that commit's pseudo-version, and the file
+  records the digest of its tree: a change to the module fails the build until
+  a version to come is named;
+- a module this change moves is required at the tag to come, pushed after
+  merge and each only once those above it exist:
+  `libraries/authority-client/go/v0.5.0`, `libraries/hop/go/v0.5.0`,
+  `libraries/fixture-composition/go/v0.1.0`,
+  `libraries/authority-core/go/v0.4.0`, `libraries/conformance/go/v0.1.0`.
+
+`tools/packagegate` holds every `go.mod` to the file
+(`TestEveryModuleNamesTheReleaseThatCarriesWhatItBuildsAgainst`): a module
+built from the checkout that the file does not list, a `require` that names
+another version than the one that carries the tree, and a tree that moved
+behind its pin each fail the build. Where the history is at hand it also reads
+each recorded tree from its commit (`TestARecordedTreeIsTheOneItsCommitCarries`).
 
 ## The artifact interface: a person's consent to what a module runs (2026-10-24)
 
@@ -2650,9 +2879,8 @@ The refusing half holds today at the hop:
 (`libraries/hop/go/forward`) answers the caller unavailable at the hop's own
 deadline, forwards nothing and keeps nothing to answer the next call with.
 
-The freshness half is not in this change. The per-method declaration, its
-enforcement and its conformance case (the `freshness` case: a revoked
-principal is refused within the declared freshness, never later) are
-delivered by the sibling pull request for the proposal's A2. Until it lands,
-every method's freshness is 0 and the rule above reduces to "refuse". The
-catalogue carries the rule as INV-33 and INV-34, the second partly held.
+The freshness half is the per-method declaration, its enforcement and its
+conformance cases (the `freshness:` cases), described under
+[enforcement profiles](#enforcement-profiles-declared-freshness-and-an-unreachable-authority-2026-12-08).
+A method that declares none has freshness 0, and the rule above reduces to
+"refuse". The catalogue carries the rule as INV-33 and INV-34.
