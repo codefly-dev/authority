@@ -70,6 +70,7 @@ const (
 	caseFreshnessDown       = "freshness: when the authority cannot be reached a call is refused, or served only inside its method's declared freshness"
 	caseFreshnessSuspended  = "freshness: a suspended person is refused within the declared freshness of their last admitted check, never later, and on the next call when none is declared; lifting restores"
 	caseFreshnessDelegation = "freshness: a revoked delegation's capability is refused within the declared freshness of its last admitted check, never later, and on the next call when none is declared"
+	caseFreshnessDependency = "freshness: a declared dependency's capability is asked about on every call whatever its method declares, so one whose approval is withdrawn is refused on the next call"
 	caseProfilesRecord      = "enforcement profiles: the authority records one decision for one ask, the same whether the in-process check asked it or it was asked directly as the hop asks, and names each"
 	caseProfilesDelivery    = "enforcement profiles: a delivery names the hop or the in-process check, the in-process check only where the host lists the module, and any other name is refused"
 )
@@ -300,6 +301,107 @@ func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 				t.Fatalf("%s: want PermissionDenied naming the revocation, got %v", what, err)
 			}
 		})
+	})
+
+	c.run(t, f, caseFreshnessDependency, func(t *testing.T, c *client, f Fixture) {
+		enforcementCase(t, f)
+		if f.SignManifest == nil || f.SignAuthority == nil || f.DeliveryCredential == nil || f.AdminToken == "" || f.UnentitledToken == "" ||
+			f.Lifecycle == nil || f.Lifecycle.Revoke == nil {
+			t.Fatal("required conformance fixture missing: signed delivery, an administrator, a member holding no role (UnentitledToken) and the host's revocation of an installation (Lifecycle.Revoke)")
+		}
+		// The declared-dependency composition (service_dependency.go), its
+		// vault serving the freshness methods: a desk declares that serving
+		// Summarize consumes read on its own blobs at the vault, and a
+		// holder of the solution's role calls Summarize through the solution.
+		const (
+			solution  = "conformance-fresh-dep"
+			desk      = "conformance-fresh-dep-desk"
+			vault     = "conformance-fresh-dep-vault"
+			note      = desk + ".note"
+			blob      = vault + ".blob"
+			page      = solution + ".page"
+			summarize = "/conformance.fresh.Desk/Summarize"
+		)
+		reads := func(kind string) []any { return []any{scopeAsk(kind, []string{"read"}, nil)} }
+		served := map[string]any{"owner_aware": true, "enforcement": enforce.InProcess, "scope_ceilings": reads(blob), "methods": []any{
+			map[string]any{"method": freshMethod, "requires": reads(blob), "freshness_seconds": uint32(declaredFreshness)},
+			map[string]any{"method": liveMethod, "requires": reads(blob)}}}
+		if _, err := installed(ctx, f, vault, "module")(c.deliver(ctx, f, vault, "module", 1, []string{blob}, served, 0)); err != nil {
+			t.Fatalf("deliver %s: %v", vault, err)
+		}
+		toVault := solutionhost.AuthorityBinding{ID: "vault", Audience: vault, Operations: map[string][]string{"invoke": {blob + ":read"}}}
+		declaring := map[string]any{"owner_aware": true, "enforcement": enforce.Hop, "scope_ceilings": reads(note),
+			"methods": []any{map[string]any{"method": summarize, "requires": reads(note)}}}
+		if _, err := installed(ctx, f, desk, "module")(c.deliverDeclaring(ctx, f, nil, desk, "module", 1, []string{note}, declaring, 0,
+			[]solutionhost.ServiceDependency{{Method: summarize, Binding: "vault", Scopes: []string{blob + ":read"}}}, toVault)); err != nil {
+			t.Fatalf("deliver %s declaring its dependency: %v", desk, err)
+		}
+		role := func(name string) map[string]any {
+			return map[string]any{"name": name, "scopes": []any{scopeAsk(page, []string{"read"}, nil), scopeAsk(note, []string{"read"}, nil)}}
+		}
+		toDesk := solutionhost.AuthorityBinding{ID: "desk", Audience: desk, Operations: map[string][]string{"invoke": {note + ":read"}}}
+		if _, err := c.deliver(ctx, f, solution, "solution", 1, []string{page}, map[string]any{"owner_aware": true, "scope_ceilings": reads(page),
+			"roles": []any{role("admin"), role("user")}}, 0, toDesk); err != nil {
+			t.Fatalf("deliver %s: %v", solution, err)
+		}
+		admin := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.AdminToken})
+		holder := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.UnentitledToken})
+		// The administrator approves the solution, its dependency included.
+		installation := str(c.must(t, as(ctx, admin), "host.installation.v1.InstallationService", "Install", map[string]any{"organization_id": f.Organization, "target": solution,
+			"owner_person_id": str(admin, "person_id"), "approval": c.reviewInstallation(t, as(ctx, admin), f.Organization, solution)}), "id")
+		c.must(t, as(ctx, admin), "host.installation.v1.InstallationService", "GrantRole", map[string]any{
+			"organization_id": f.Organization, "installation_id": installation, "role": "user", "person_id": str(holder, "person_id")})
+		// consumed is the desk's hop to the vault exercising its dependency,
+		// on the holder's call to Summarize through the solution.
+		consumed := func() string {
+			t.Helper()
+			root := c.must(t, as(ctx, holder), authorityService, "Issue", map[string]any{"person": map[string]any{}, "audience": solution, "operation_binding_id": "desk"})
+			atDesk := c.must(t, ctx, authorityService, "Issue", map[string]any{"parent_token": str(root, "token"),
+				"actor": map[string]any{"credential": f.DeliveryCredential(solution)}, "operation_binding_id": "desk", "audience": desk})
+			return str(c.must(t, ctx, authorityService, "Issue", map[string]any{"parent_token": str(atDesk, "token"), "actor": map[string]any{"credential": f.DeliveryCredential(desk)},
+				"operation_binding_id": "vault", "audience": vault, "operation": dependencyOperation + summarize}), "token")
+		}
+		kept, live := consumed(), consumed()
+		// No freshness is answered for it, at the method that declares one
+		// as at the one that declares none: its approval is read live.
+		for _, method := range []string{freshMethod, liveMethod} {
+			checked := c.must(t, ctx, authorityService, "Check", map[string]any{"token": kept, "audience": vault, "method": method})
+			if got := field(checked, "freshness_seconds").Uint(); got != 0 {
+				t.Fatalf("Check of a dependency hop at %s answers freshness %d, want 0: nothing approved a longer time for its approval's withdrawal to be seen", method, got)
+			}
+		}
+		w := c.window(t, ctx, f, vault)
+		w.admitted(t, kept, live)
+		// So the enforcer keeps nothing for it: every call asks.
+		asked := w.authority.asked.Load()
+		for range 2 {
+			if err := w.admit(ctx, kept, freshMethod); err != nil {
+				t.Fatalf("the approved dependency was refused: %v", err)
+			}
+		}
+		if w.authority.asked.Load() != asked+2 {
+			t.Fatalf("the enforcer served a dependency hop without asking: %d checks for 2 calls", w.authority.asked.Load()-asked)
+		}
+
+		// The approval is withdrawn: the host revokes the installation whose
+		// consent approved the dependency.
+		if err := f.Lifecycle.Revoke(ctx, installation); err != nil {
+			t.Fatalf("the host revokes the installation that approved the dependency: %v", err)
+		}
+		asked = w.authority.asked.Load()
+		for token, method := range map[string]string{kept: freshMethod, live: liveMethod} {
+			err := w.admit(ctx, token, method)
+			if code := status.Code(err); code != codes.PermissionDenied && code != codes.FailedPrecondition {
+				t.Fatalf("the next call to %s after the approval was withdrawn: want the authority's own refusal, got %v", method, err)
+			}
+			if !strings.Contains(status.Convert(err).Message(), "the authority refused the call to "+vault) {
+				t.Fatalf("the refusal at %s is not the authority's: %v", method, err)
+			}
+			t.Logf("refusal: %v", err)
+		}
+		if w.authority.asked.Load() != asked+2 {
+			t.Fatal("a dependency whose approval was withdrawn was refused without asking the authority")
+		}
 	})
 
 	c.run(t, f, caseProfilesRecord, func(t *testing.T, c *client, f Fixture) {

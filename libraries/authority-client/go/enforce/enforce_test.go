@@ -25,15 +25,12 @@ import (
 
 // scripted is an authority whose Check answers as the test last said: the
 // freshness it returns, whether it refuses, whether it can be reached. It
-// answers the context a real token carries, and for the plain strings the
-// Answers tests use, one addressed to the audience asked that expires when
-// the test says (ten minutes after start by default).
+// answers the context the presented Work Context carries, as an authority
+// does, unless the test replaces the answer.
 type scripted struct {
 	mu        sync.Mutex
 	asked     int
 	freshness uint32
-	expires   int64
-	replay    string
 	decision  string
 	refuse    error
 	refuseAt  string // refuse only at this method, when set
@@ -54,17 +51,62 @@ func (s *scripted) Check(_ context.Context, token, audience, method string) (*Ch
 	if s.answer != nil {
 		return s.answer(audience), nil
 	}
-	if decoded, err := core.Decode(token); err == nil {
-		return &Checked{Context: decoded.Context(), FreshnessSeconds: s.freshness, DecisionID: s.decision}, nil
+	decoded, err := core.Decode(token)
+	if err != nil {
+		return nil, status.Error(codes.Unauthenticated, "work context: "+err.Error())
 	}
-	expires, replay := s.expires, s.replay
-	if expires == 0 {
-		expires = start.Add(10 * time.Minute).Unix()
+	return &Checked{Context: decoded.Context(), FreshnessSeconds: s.freshness, DecisionID: s.decision}, nil
+}
+
+// minted are the Work Contexts the Answers tests present: real ones, signed
+// at start on the tests' clock, because an answer is believed only when it
+// names the Work Context the call presented. One name is one Work Context.
+var minted = struct {
+	sync.Mutex
+	signer *core.Authority
+	tokens map[[4]string]string
+}{tokens: map[[4]string]string{}}
+
+// wcFor is the Work Context of that name addressed to audience, under replay,
+// expiring ttl after start.
+func wcFor(name, audience, replay string, ttl time.Duration) string {
+	minted.Lock()
+	defer minted.Unlock()
+	key := [4]string{name, audience, replay, ttl.String()}
+	if token, ok := minted.tokens[key]; ok {
+		return token
 	}
-	if replay == "" {
-		replay = core.ReplayIdempotent
+	if minted.signer == nil {
+		_, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			panic(err)
+		}
+		minted.signer = &core.Authority{Issuer: issuerName, KeyID: "answers-test", Key: private, Revisions: core.FixtureRevisions(), Seals: core.FixtureSeals(),
+			Now: func() time.Time { return start }}
 	}
-	return &Checked{Context: &basev1.WorkContextV1{Audience: audience, OwnerPrincipalId: "maya", ExpiresAtUnix: expires, ReplayPolicy: replay}, FreshnessSeconds: s.freshness, DecisionID: s.decision}, nil
+	token, _, err := minted.signer.Start(context.Background(), core.StartInput{
+		TenantID: core.FixtureTenant, OwnerPrincipalID: core.FixturePrincipal, OwnerPrincipalKind: "human",
+		OrganizationID: core.FixtureOrganization, TaskID: core.FixtureTask, Audience: audience,
+		ReplayPolicy: replay, InstallationID: core.FixtureInstallation, TTL: ttl,
+	})
+	if err != nil {
+		panic(err)
+	}
+	minted.tokens[key] = token
+	return token
+}
+
+// wc is the idempotent Work Context of that name addressed to the module,
+// expiring ten minutes after start.
+func wc(name string) string { return wcFor(name, module, core.ReplayIdempotent, 10*time.Minute) }
+
+// presented is the Work Context a token carries.
+func presented(token string) *basev1.WorkContextV1 {
+	decoded, err := core.Decode(token)
+	if err != nil {
+		panic(err)
+	}
+	return proto.Clone(decoded.Context()).(*basev1.WorkContextV1)
 }
 
 func (s *scripted) set(edit func(*scripted)) {
@@ -112,7 +154,7 @@ func TestWithNoDeclaredFreshnessEveryCallAsksTheAuthority(t *testing.T) {
 	authority := &scripted{}
 	a, _ := answers(authority)
 	for range 3 {
-		answer, err := a.Check(context.Background(), "token", module, method)
+		answer, err := a.Check(context.Background(), wc("token"), module, method)
 		if err != nil || answer.Reused {
 			t.Fatalf("a method declaring no freshness is asked about on every call: reused=%v err=%v", answer.Reused, err)
 		}
@@ -125,17 +167,17 @@ func TestWithNoDeclaredFreshnessEveryCallAsksTheAuthority(t *testing.T) {
 func TestAnAdmittedAnswerIsReusedForItsDeclaredFreshnessAndNoLonger(t *testing.T) {
 	authority := &scripted{freshness: 30}
 	a, c := answers(authority)
-	first, err := a.Check(context.Background(), "token", module, method)
+	first, err := a.Check(context.Background(), wc("token"), module, method)
 	if err != nil || first.Reused {
 		t.Fatalf("the first call asks: %v", err)
 	}
 	c.advance(29 * time.Second)
-	again, err := a.Check(context.Background(), "token", module, method)
+	again, err := a.Check(context.Background(), wc("token"), module, method)
 	if err != nil || !again.Reused || again.Checked != first.Checked || authority.count() != 1 {
 		t.Fatalf("inside 30s the admitted answer serves the call without asking: reused=%v asked=%d err=%v", again.Reused, authority.count(), err)
 	}
 	c.advance(time.Second) // exactly 30s after the check was asked: no longer fresh
-	last, err := a.Check(context.Background(), "token", module, method)
+	last, err := a.Check(context.Background(), wc("token"), module, method)
 	if err != nil || last.Reused || authority.count() != 2 {
 		t.Fatalf("at 30s the answer is no longer reused: reused=%v asked=%d err=%v", last.Reused, authority.count(), err)
 	}
@@ -144,13 +186,13 @@ func TestAnAdmittedAnswerIsReusedForItsDeclaredFreshnessAndNoLonger(t *testing.T
 func TestAnAnswerIsReusedOnlyForTheSameWorkContextAudienceAndMethod(t *testing.T) {
 	authority := &scripted{freshness: 30}
 	a, _ := answers(authority)
-	if _, err := a.Check(context.Background(), "token", module, method); err != nil {
+	if _, err := a.Check(context.Background(), wc("token"), module, method); err != nil {
 		t.Fatal(err)
 	}
 	for name, ask := range map[string][3]string{
-		"another Work Context": {"other-token", module, method},
-		"another audience":     {"token", "records", method},
-		"another method":       {"token", module, "/documents.v1.Service/Delete"},
+		"another Work Context": {wc("other-token"), module, method},
+		"another audience":     {wcFor("token", "records", core.ReplayIdempotent, 10*time.Minute), "records", method},
+		"another method":       {wc("token"), module, "/documents.v1.Service/Delete"},
 	} {
 		before := authority.count()
 		answer, err := a.Check(context.Background(), ask[0], ask[1], ask[2])
@@ -161,17 +203,18 @@ func TestAnAnswerIsReusedOnlyForTheSameWorkContextAudienceAndMethod(t *testing.T
 }
 
 func TestAReusedAnswerNeverOutlivesTheWorkContext(t *testing.T) {
-	authority := &scripted{freshness: 300, expires: start.Add(10 * time.Second).Unix()}
+	authority := &scripted{freshness: 300}
+	brief := wcFor("token", module, core.ReplayIdempotent, 10*time.Second)
 	a, c := answers(authority)
-	if _, err := a.Check(context.Background(), "token", module, method); err != nil {
+	if _, err := a.Check(context.Background(), brief, module, method); err != nil {
 		t.Fatal(err)
 	}
 	c.advance(9 * time.Second)
-	if answer, _ := a.Check(context.Background(), "token", module, method); !answer.Reused {
+	if answer, _ := a.Check(context.Background(), brief, module, method); !answer.Reused {
 		t.Fatal("before the Work Context expires its answer is still fresh")
 	}
 	c.advance(time.Second)
-	if answer, _ := a.Check(context.Background(), "token", module, method); answer.Reused || authority.count() != 2 {
+	if answer, _ := a.Check(context.Background(), brief, module, method); answer.Reused || authority.count() != 2 {
 		t.Fatal("an answer was reused at the Work Context's expiry: declared freshness never extends a capability")
 	}
 }
@@ -179,12 +222,12 @@ func TestAReusedAnswerNeverOutlivesTheWorkContext(t *testing.T) {
 func TestARevokedPrincipalIsRefusedWithinTheDeclaredFreshnessNeverLater(t *testing.T) {
 	authority := &scripted{freshness: 30}
 	a, c := answers(authority)
-	if _, err := a.Check(context.Background(), "token", module, method); err != nil {
+	if _, err := a.Check(context.Background(), wc("token"), module, method); err != nil {
 		t.Fatal(err)
 	}
 	authority.set(func(s *scripted) { s.refuse = status.Error(codes.PermissionDenied, "the capability was revoked") })
 	c.advance(30 * time.Second)
-	answer, err := a.Check(context.Background(), "token", module, method)
+	answer, err := a.Check(context.Background(), wc("token"), module, method)
 	if status.Code(err) != codes.PermissionDenied || !answer.Answered || answer.Checked != nil {
 		t.Fatalf("30s after the last admitted check a revoked principal is refused: %v", err)
 	}
@@ -193,7 +236,7 @@ func TestARevokedPrincipalIsRefusedWithinTheDeclaredFreshnessNeverLater(t *testi
 	}
 	// The refusal is not reused either way: restored, the next call asks and is admitted.
 	authority.set(func(s *scripted) { s.refuse = nil })
-	if answer, err := a.Check(context.Background(), "token", module, method); err != nil || answer.Reused {
+	if answer, err := a.Check(context.Background(), wc("token"), module, method); err != nil || answer.Reused {
 		t.Fatalf("a refusal was kept: %v", err)
 	}
 }
@@ -201,11 +244,11 @@ func TestARevokedPrincipalIsRefusedWithinTheDeclaredFreshnessNeverLater(t *testi
 func TestWithFreshnessZeroARevokedPrincipalIsRefusedOnTheNextCall(t *testing.T) {
 	authority := &scripted{}
 	a, _ := answers(authority)
-	if _, err := a.Check(context.Background(), "token", module, method); err != nil {
+	if _, err := a.Check(context.Background(), wc("token"), module, method); err != nil {
 		t.Fatal(err)
 	}
 	authority.set(func(s *scripted) { s.refuse = status.Error(codes.PermissionDenied, "the capability was revoked") })
-	if _, err := a.Check(context.Background(), "token", module, method); status.Code(err) != codes.PermissionDenied {
+	if _, err := a.Check(context.Background(), wc("token"), module, method); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("the next call of a revoked principal was not refused: %v", err)
 	}
 }
@@ -217,11 +260,11 @@ func TestWhenTheAuthorityCannotBeReached(t *testing.T) {
 	t.Run("with freshness 0 the call is refused", func(t *testing.T) {
 		authority := &scripted{}
 		a, _ := answers(authority)
-		if _, err := a.Check(context.Background(), "token", module, method); err != nil {
+		if _, err := a.Check(context.Background(), wc("token"), module, method); err != nil {
 			t.Fatal(err)
 		}
 		authority.set(func(s *scripted) { s.down = true })
-		answer, err := a.Check(context.Background(), "token", module, method)
+		answer, err := a.Check(context.Background(), wc("token"), module, method)
 		if status.Code(err) != codes.Unavailable || answer.Answered || answer.Checked != nil {
 			t.Fatalf("an unreachable authority admitted a call whose method declares no freshness: %v", err)
 		}
@@ -232,29 +275,29 @@ func TestWhenTheAuthorityCannotBeReached(t *testing.T) {
 	t.Run("inside the declared freshness the admitted answer serves the call, and after it the call is refused", func(t *testing.T) {
 		authority := &scripted{freshness: 30}
 		a, c := answers(authority)
-		if _, err := a.Check(context.Background(), "token", module, method); err != nil {
+		if _, err := a.Check(context.Background(), wc("token"), module, method); err != nil {
 			t.Fatal(err)
 		}
 		authority.set(func(s *scripted) { s.down = true })
 		c.advance(29 * time.Second)
-		if answer, err := a.Check(context.Background(), "token", module, method); err != nil || !answer.Reused {
+		if answer, err := a.Check(context.Background(), wc("token"), module, method); err != nil || !answer.Reused {
 			t.Fatalf("inside the declared freshness the call is served on the admitted answer: %v", err)
 		}
 		c.advance(time.Second)
-		if _, err := a.Check(context.Background(), "token", module, method); status.Code(err) != codes.Unavailable {
+		if _, err := a.Check(context.Background(), wc("token"), module, method); status.Code(err) != codes.Unavailable {
 			t.Fatalf("past the declared freshness an unreachable authority admits nothing: %v", err)
 		}
 	})
 	t.Run("a call never admitted is refused whatever its method declares", func(t *testing.T) {
 		authority := &scripted{freshness: 30, down: true}
 		a, _ := answers(authority)
-		if _, err := a.Check(context.Background(), "token", module, method); status.Code(err) != codes.Unavailable {
+		if _, err := a.Check(context.Background(), wc("token"), module, method); status.Code(err) != codes.Unavailable {
 			t.Fatalf("an unreachable authority admitted a call it never checked: %v", err)
 		}
 	})
 	t.Run("an authority that does not answer in time is one that cannot be reached", func(t *testing.T) {
 		a := &Answers{Authority: stalled{}, Timeout: 10 * time.Millisecond}
-		if _, err := a.Check(context.Background(), "token", module, method); status.Code(err) != codes.Unavailable {
+		if _, err := a.Check(context.Background(), wc("token"), module, method); status.Code(err) != codes.Unavailable {
 			t.Fatalf("a stalled authority admitted a call: %v", err)
 		}
 	})
@@ -269,7 +312,7 @@ func (stalled) Check(ctx context.Context, _, _, _ string) (*Checked, error) {
 
 func TestAnAdvisoryRefusalIsNeverAdmittedNorKept(t *testing.T) {
 	a := &Answers{Authority: advising{}}
-	answer, err := a.Check(context.Background(), "token", module, method)
+	answer, err := a.Check(context.Background(), wc("token"), module, method)
 	if status.Code(err) != codes.PermissionDenied || !answer.Answered {
 		t.Fatalf("an answer carrying a refusal admitted the call: %v", err)
 	}
@@ -280,8 +323,8 @@ func TestAnAdvisoryRefusalIsNeverAdmittedNorKept(t *testing.T) {
 
 type advising struct{}
 
-func (advising) Check(_ context.Context, _, audience, _ string) (*Checked, error) {
-	return &Checked{Context: &basev1.WorkContextV1{Audience: audience, ExpiresAtUnix: time.Now().Add(time.Hour).Unix(), ReplayPolicy: core.ReplayIdempotent}, Refusal: "requires documents:write", FreshnessSeconds: 30}, nil
+func (advising) Check(_ context.Context, token, _, _ string) (*Checked, error) {
+	return &Checked{Context: presented(token), Refusal: "requires documents:write", FreshnessSeconds: 30}, nil
 }
 
 func TestTheKeptAnswersAreBounded(t *testing.T) {
@@ -289,7 +332,7 @@ func TestTheKeptAnswersAreBounded(t *testing.T) {
 	a, _ := answers(authority)
 	a.limit = 4
 	for _, token := range []string{"a", "b", "c", "d", "e", "f"} {
-		if _, err := a.Check(context.Background(), token, module, method); err != nil {
+		if _, err := a.Check(context.Background(), wc(token), module, method); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -301,11 +344,11 @@ func TestTheKeptAnswersAreBounded(t *testing.T) {
 func TestAClockSetBackReusesNothing(t *testing.T) {
 	authority := &scripted{freshness: 30}
 	a, c := answers(authority)
-	if _, err := a.Check(context.Background(), "token", module, method); err != nil {
+	if _, err := a.Check(context.Background(), wc("token"), module, method); err != nil {
 		t.Fatal(err)
 	}
 	c.advance(-time.Hour)
-	if answer, _ := a.Check(context.Background(), "token", module, method); answer.Reused {
+	if answer, _ := a.Check(context.Background(), wc("token"), module, method); answer.Reused {
 		t.Fatal("an answer was reused at an instant before it was asked")
 	}
 }
@@ -314,28 +357,19 @@ func TestAClockSetBackReusesNothing(t *testing.T) {
 // freshness came with its answer, nothing is kept for it, so its next call
 // asks the authority again, which refuses a capability already consumed.
 func TestASingleUseCapabilityIsNeverServedFromAKeptAnswer(t *testing.T) {
-	authority := &scripted{freshness: 30, replay: core.ReplaySingleUse}
+	authority := &scripted{freshness: 30}
+	once := wcFor("token", module, core.ReplaySingleUse, 10*time.Minute)
 	a, _ := answers(authority)
-	if _, err := a.Check(context.Background(), "token", module, method); err != nil {
+	if _, err := a.Check(context.Background(), once, module, method); err != nil {
 		t.Fatal(err)
 	}
 	if len(a.kept) != 0 {
 		t.Fatal("an answer for a single-use capability was kept for reuse")
 	}
 	authority.set(func(s *scripted) { s.refuse = status.Error(codes.Unauthenticated, "already consumed") })
-	answer, err := a.Check(context.Background(), "token", module, method)
+	answer, err := a.Check(context.Background(), once, module, method)
 	if status.Code(err) != codes.Unauthenticated || answer.Reused || authority.count() != 2 {
 		t.Fatalf("the second call of a single-use capability was not asked about and refused: reused=%v asked=%d err=%v", answer.Reused, authority.count(), err)
-	}
-	// A capability naming no replay policy at all is not idempotent either.
-	bare := &scripted{freshness: 30, answer: func(audience string) *Checked {
-		return &Checked{Context: &basev1.WorkContextV1{Audience: audience, ExpiresAtUnix: start.Add(time.Hour).Unix()}, FreshnessSeconds: 30}
-	}}
-	a, _ = answers(bare)
-	for range 2 {
-		if answer, err := a.Check(context.Background(), "token", module, method); err != nil || answer.Reused {
-			t.Fatalf("an answer naming no replay policy was reused: %v", err)
-		}
 	}
 }
 
@@ -353,7 +387,7 @@ func TestAnAnswerThatBoundsNothingIsRefusedAndNeverKept(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			authority := &scripted{answer: func(string) *Checked { return checked }}
 			a, c := answers(authority)
-			answer, err := a.Check(context.Background(), "token", module, method)
+			answer, err := a.Check(context.Background(), wc("token"), module, method)
 			if status.Code(err) != codes.Unavailable || answer.Checked != nil || answer.Answered {
 				t.Fatalf("an answer that bounds nothing admitted the call: %v", err)
 			}
@@ -361,7 +395,7 @@ func TestAnAnswerThatBoundsNothingIsRefusedAndNeverKept(t *testing.T) {
 				t.Fatal("an answer that bounds nothing was kept")
 			}
 			c.advance(100 * 365 * 24 * time.Hour)
-			if answer, _ := a.Check(context.Background(), "token", module, method); answer.Reused {
+			if answer, _ := a.Check(context.Background(), wc("token"), module, method); answer.Reused {
 				t.Fatal("an answer that bounds nothing was reused, a hundred years on")
 			}
 		})
@@ -375,30 +409,30 @@ func TestARefusalEndsEveryAnswerKeptForTheWorkContext(t *testing.T) {
 	a, _ := answers(authority)
 	const other = "/documents.v1.Service/Delete"
 	for _, m := range []string{method, other} {
-		if _, err := a.Check(context.Background(), "token", module, m); err != nil {
+		if _, err := a.Check(context.Background(), wc("token"), module, m); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := a.Check(context.Background(), "bystander", module, method); err != nil {
+	if _, err := a.Check(context.Background(), wc("bystander"), module, method); err != nil {
 		t.Fatal(err)
 	}
 	// Refused at a third method, while both answers are still fresh.
 	authority.set(func(s *scripted) {
 		s.refuse, s.refuseAt = status.Error(codes.PermissionDenied, "the capability was revoked"), "/documents.v1.Service/List"
 	})
-	if _, err := a.Check(context.Background(), "token", module, "/documents.v1.Service/List"); status.Code(err) != codes.PermissionDenied {
+	if _, err := a.Check(context.Background(), wc("token"), module, "/documents.v1.Service/List"); status.Code(err) != codes.PermissionDenied {
 		t.Fatal(err)
 	}
 	before := authority.count()
 	for _, m := range []string{method, other} {
-		if answer, _ := a.Check(context.Background(), "token", module, m); answer.Reused {
+		if answer, _ := a.Check(context.Background(), wc("token"), module, m); answer.Reused {
 			t.Fatalf("the answer kept at %s outlived a refusal of the same Work Context", m)
 		}
 	}
 	if authority.count() != before+2 {
 		t.Fatal("a refused Work Context was served without asking")
 	}
-	if answer, _ := a.Check(context.Background(), "bystander", module, method); !answer.Reused {
+	if answer, _ := a.Check(context.Background(), wc("bystander"), module, method); !answer.Reused {
 		t.Fatal("a refusal of one Work Context ended another's answer")
 	}
 }
@@ -407,10 +441,8 @@ func TestARefusalEndsEveryAnswerKeptForTheWorkContext(t *testing.T) {
 // machine is suspended, which would stretch the bound by however long it
 // slept; no instant the answers keep carries one.
 func TestFreshnessIsCountedInWallTime(t *testing.T) {
-	a := &Answers{Authority: &scripted{freshness: 30, answer: func(audience string) *Checked {
-		return &Checked{Context: &basev1.WorkContextV1{Audience: audience, ExpiresAtUnix: time.Now().Add(time.Hour).Unix(), ReplayPolicy: core.ReplayIdempotent}, FreshnessSeconds: 30}
-	}}} // the real clock, whose readings are monotonic
-	if _, err := a.Check(context.Background(), "token", module, method); err != nil {
+	a := &Answers{Authority: &scripted{freshness: 30}} // the real clock, whose readings are monotonic
+	if _, err := a.Check(context.Background(), newIssuer(t).issue(t, module), module, method); err != nil {
 		t.Fatal(err)
 	}
 	if len(a.kept) != 1 {
@@ -423,6 +455,115 @@ func TestFreshnessIsCountedInWallTime(t *testing.T) {
 	}
 }
 
+// The wall clock can be set back, and an answer judged on it alone would
+// then look younger than it is: set back 20s in the middle of a 30s window,
+// it would serve for 50. The answer's age is also counted on the monotonic
+// clock, which no one sets, and the older reading wins.
+func TestAWallClockSetBackMidWindowDoesNotStretchTheBound(t *testing.T) {
+	authority := &scripted{freshness: 30}
+	a, c := answers(authority)
+	var running time.Duration // the monotonic clock: it only goes forward
+	a.elapsed = func() time.Duration { return running }
+	pass := func(d time.Duration) { running += d; c.advance(d) }
+	if _, err := a.Check(context.Background(), wc("token"), module, method); err != nil {
+		t.Fatal(err)
+	}
+	pass(25 * time.Second)
+	c.advance(-20 * time.Second) // the wall clock is set back: it reads 5s after the check
+	if answer, err := a.Check(context.Background(), wc("token"), module, method); err != nil || !answer.Reused {
+		t.Fatalf("25s after the check the answer is still inside its 30s: reused=%v err=%v", answer.Reused, err)
+	}
+	pass(5 * time.Second) // 30s have passed; the wall clock reads 10s
+	if answer, _ := a.Check(context.Background(), wc("token"), module, method); answer.Reused || authority.count() != 2 {
+		t.Fatalf("30s after the check an answer was reused because the wall clock was set back: reused=%v asked=%d", answer.Reused, authority.count())
+	}
+	// And a machine that slept: the monotonic clock stood still, the wall
+	// clock did not. The wall reading ends the window.
+	c.advance(30 * time.Second)
+	if answer, _ := a.Check(context.Background(), wc("token"), module, method); answer.Reused || authority.count() != 3 {
+		t.Fatalf("an answer outlived its 30s across a sleep the monotonic clock did not count: reused=%v asked=%d", answer.Reused, authority.count())
+	}
+}
+
+// An answer is believed only when it is about the Work Context the call
+// presented: the same owner, tenant, organization and capability, read from
+// the token itself. Anything else is an answer to another question, refused
+// under both profiles before it is kept, so no later call is served on it.
+func TestAnAnswerAboutAnotherWorkContextIsRefusedAndNeverKept(t *testing.T) {
+	for name, change := range map[string]func(*basev1.WorkContextV1){
+		"another owner":        func(wc *basev1.WorkContextV1) { wc.OwnerPrincipalId = "someone-else" },
+		"another tenant":       func(wc *basev1.WorkContextV1) { wc.TenantId = "another-tenant" },
+		"another organization": func(wc *basev1.WorkContextV1) { wc.OrganizationId = proto.String("another-organization") },
+		"another capability":   func(wc *basev1.WorkContextV1) { wc.SessionId += "-other" },
+		"a later expiry":       func(wc *basev1.WorkContextV1) { wc.ExpiresAtUnix += 3600 },
+		"more authority": func(wc *basev1.WorkContextV1) {
+			wc.AuthorityScopes = append(wc.AuthorityScopes, &basev1.WorkScopeV1{ResourceKind: "documents", Actions: []string{"delete"}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := presented(wc("token"))
+			change(other)
+			authority := &scripted{answer: func(string) *Checked { return &Checked{Context: other, FreshnessSeconds: 30} }}
+			a, _ := answers(authority)
+			for range 2 {
+				answer, err := a.Check(context.Background(), wc("token"), module, method)
+				if status.Code(err) != codes.Unavailable || answer.Checked != nil || answer.Reused || answer.Answered ||
+					!strings.Contains(status.Convert(err).Message(), "it names a Work Context that is not the one the call presented") {
+					t.Fatalf("an answer about another Work Context admitted the call: %+v %v", answer, err)
+				}
+			}
+			if len(a.kept) != 0 || authority.count() != 2 {
+				t.Fatalf("an answer about another Work Context was kept (%d kept, asked %d times for 2 calls)", len(a.kept), authority.count())
+			}
+		})
+	}
+	// A call whose token does not decode has nothing to compare an answer to.
+	a, _ := answers(&scripted{answer: func(audience string) *Checked {
+		return &Checked{Context: &basev1.WorkContextV1{Audience: audience, ExpiresAtUnix: start.Add(time.Hour).Unix(), ReplayPolicy: core.ReplayIdempotent}, FreshnessSeconds: 30}
+	}})
+	if answer, err := a.Check(context.Background(), "not-a-work-context", module, method); status.Code(err) != codes.Unavailable || answer.Checked != nil || len(a.kept) != 0 {
+		t.Fatalf("an answer was believed for a token that does not decode: %v", err)
+	}
+}
+
+// A Check that fails is not a Check that refused. Internal, Unknown, Aborted
+// and the like are the authority failing to decide: the call is still not
+// admitted, and it is answered as a check that reached no verdict, never as
+// the authority's refusal, which a caller reads as final and a host records
+// as the authority's. A kept answer of the same Work Context stands.
+func TestAFailedCheckIsNotReportedAsTheAuthoritysRefusal(t *testing.T) {
+	const other = "/documents.v1.Service/Delete"
+	for _, code := range []codes.Code{codes.Internal, codes.Unknown, codes.Aborted, codes.DataLoss, codes.Unimplemented, codes.OutOfRange, codes.AlreadyExists} {
+		t.Run(code.String(), func(t *testing.T) {
+			authority := &scripted{freshness: 30}
+			a, _ := answers(authority)
+			if _, err := a.Check(context.Background(), wc("token"), module, method); err != nil {
+				t.Fatal(err)
+			}
+			authority.set(func(s *scripted) { s.refuse = status.Error(code, "nil pointer in the policy store") })
+			answer, err := a.Check(context.Background(), wc("token"), module, other)
+			if status.Code(err) != codes.Unavailable || answer.Checked != nil || answer.Answered {
+				t.Fatalf("a check that failed %s: answered=%v, %v; want the call refused Unavailable as the enforcer's own", code, answer.Answered, err)
+			}
+			if message := status.Convert(err).Message(); strings.Contains(message, "the authority refused") || !strings.Contains(message, "got no decision from the authority") {
+				t.Fatalf("a failed check reads as the authority's refusal: %q", message)
+			}
+			// Nothing the authority admitted was withdrawn by its failure.
+			if kept, err := a.Check(context.Background(), wc("token"), module, method); err != nil || !kept.Reused {
+				t.Fatalf("a failed check ended an answer the authority had admitted: %v", err)
+			}
+		})
+	}
+	// What the authority does refuse with is still its refusal.
+	for _, code := range []codes.Code{codes.PermissionDenied, codes.Unauthenticated, codes.NotFound, codes.FailedPrecondition, codes.InvalidArgument, codes.ResourceExhausted} {
+		a, _ := answers(&scripted{refuse: status.Error(code, "no")})
+		answer, err := a.Check(context.Background(), wc("token"), module, method)
+		if status.Code(err) != code || !answer.Answered || !strings.Contains(status.Convert(err).Message(), "the authority refused the call to documents: no") {
+			t.Fatalf("a refusal with %s was not passed on as the authority's: answered=%v %v", code, answer.Answered, err)
+		}
+	}
+}
+
 // A call served on a kept answer is reported, naming the decision that
 // admitted the window: the authority recorded nothing for it.
 func TestAReusedCallIsReportedAgainstTheDecisionThatAdmittedIt(t *testing.T) {
@@ -430,18 +571,18 @@ func TestAReusedCallIsReportedAgainstTheDecisionThatAdmittedIt(t *testing.T) {
 	a, c := answers(authority)
 	var reported []Reuse
 	a.Reused = func(_ context.Context, r Reuse) { reported = append(reported, r) }
-	if _, err := a.Check(context.Background(), "token", module, method); err != nil || len(reported) != 0 {
+	if _, err := a.Check(context.Background(), wc("token"), module, method); err != nil || len(reported) != 0 {
 		t.Fatalf("a live check was reported as a reuse: %v", err)
 	}
 	c.advance(5 * time.Second)
-	if answer, err := a.Check(context.Background(), "token", module, method); err != nil || !answer.Reused {
+	if answer, err := a.Check(context.Background(), wc("token"), module, method); err != nil || !answer.Reused {
 		t.Fatal(err)
 	}
 	if len(reported) != 1 {
 		t.Fatalf("%d reuses were reported for one reused call", len(reported))
 	}
 	r := reported[0]
-	if r.DecisionID != "decision-7" || r.Audience != module || r.Method != method || r.Context.GetOwnerPrincipalId() != "maya" || !r.Asked.Equal(start) || !r.At.Equal(start.Add(5*time.Second)) {
+	if r.DecisionID != "decision-7" || r.Audience != module || r.Method != method || r.Context.GetOwnerPrincipalId() != core.FixturePrincipal || !r.Asked.Equal(start) || !r.At.Equal(start.Add(5*time.Second)) {
 		t.Fatalf("the reuse does not say what was served and on which decision: %+v", r)
 	}
 }
@@ -621,16 +762,56 @@ func TestAModuleThatNamesWhatItServesRefusesTheRestUnasked(t *testing.T) {
 	}
 }
 
-func TestHealthChecksPassUnasked(t *testing.T) {
+// The health service is checked like any other method, as the hop treats
+// it: the hop forwards nothing its routes do not publish. A module whose
+// runtime probes its listener directly says so (UncheckedHealth), and then
+// the unary health check alone passes unasked; Watch never does.
+func TestTheHealthServiceIsCheckedUnlessTheModuleLeavesItsCheckUnchecked(t *testing.T) {
+	const watch = "/grpc.health.v1.Health/Watch"
+	i := newIssuer(t)
+	unary := func(e *Enforcer, method string) (ran bool, err error) {
+		_, err = e.UnaryServerInterceptor()(context.Background(), nil, &grpc.UnaryServerInfo{FullMethod: method}, func(context.Context, any) (any, error) {
+			ran = true
+			return nil, nil
+		})
+		return ran, err
+	}
+	stream := func(e *Enforcer, method string) (ran bool, err error) {
+		err = e.StreamServerInterceptor()(nil, probeStream{context.Background()}, &grpc.StreamServerInfo{FullMethod: method, IsServerStream: true}, func(any, grpc.ServerStream) error {
+			ran = true
+			return nil
+		})
+		return ran, err
+	}
 	authority := &scripted{}
-	e := enforcer(t, authority, newIssuer(t))
-	called := false
-	_, err := e.UnaryServerInterceptor()(context.Background(), nil, &grpc.UnaryServerInfo{FullMethod: "/grpc.health.v1.Health/Check"}, func(context.Context, any) (any, error) {
-		called = true
-		return nil, nil
-	})
-	if err != nil || !called || authority.count() != 0 {
-		t.Fatalf("a health check did not pass unasked: %v", err)
+	checked := enforcer(t, authority, i)
+	if ran, err := unary(checked, HealthCheck); ran || status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("a health check carrying no Work Context ran its handler (%v) or was not refused as every other call is: %v", ran, err)
+	}
+	if ran, err := stream(checked, watch); ran || status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("a health watch carrying no Work Context ran its handler (%v): %v", ran, err)
+	}
+	// Told what it serves, the check refuses the health service as the hop
+	// refuses a method no route publishes.
+	_, _, err := enforcer(t, authority, i, Serving(method)).Admit(context.Background(), carrying(i.issue(t, module)), HealthCheck)
+	if status.Code(err) != codes.NotFound {
+		t.Fatalf("a health check at a module that does not serve it: %v", err)
+	}
+
+	probed := enforcer(t, authority, i, UncheckedHealth())
+	if ran, err := unary(probed, HealthCheck); !ran || err != nil {
+		t.Fatalf("the health check a module left unchecked did not pass: %v", err)
+	}
+	for _, other := range []string{watch, "/grpc.health.v1.Health/List", "/grpc.health.v1.Healthy/Check", method} {
+		if ran, err := unary(probed, other); ran || status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("%s passed unchecked beside the health check (%v): %v", other, ran, err)
+		}
+	}
+	if ran, err := stream(probed, watch); ran || status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("a health watch passed unchecked beside the health check (%v): %v", ran, err)
+	}
+	if authority.count() != 0 {
+		t.Fatal("the authority was asked about a call that carried no Work Context")
 	}
 }
 

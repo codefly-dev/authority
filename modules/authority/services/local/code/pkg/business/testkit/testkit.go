@@ -74,7 +74,7 @@ func (k *Kit) ConformanceDecisions() []conformance.DecisionRecord {
 // permitted the in-process enforcement profile: the ones its freshness and
 // profile cases deliver under it. conformance-unlisted is deliberately not
 // one.
-var InProcessModules = []string{"conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-listed", "conformance-profiles"}
+var InProcessModules = []string{"conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles"}
 
 // Decisions is every decision the kit's authority has made so far, admitted
 // checks included, oldest first.
@@ -488,7 +488,7 @@ func bareWithSigner(t *testing.T, clock func() time.Time, signing crypto.Signer)
 	// them themselves.
 	for _, module := range []string{"model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault",
 		"conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended",
-		"conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate"} {
+		"conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
 		launcher.Declare(Workload(module))
 	}
 	launcher.Declare(HopWorkload())

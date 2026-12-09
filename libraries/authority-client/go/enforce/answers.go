@@ -37,6 +37,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // The enforcement profiles, as a delivery names them
@@ -124,6 +125,9 @@ type Answers struct {
 	// Now is the clock freshness is judged on; nil is time.Now. Only its wall
 	// reading is used: a monotonic clock stops while a machine is suspended,
 	// and a revocation's bound is counted in the time everyone else lives in.
+	// A kept answer's age is also counted on the runtime's monotonic clock,
+	// which this does not replace: a wall clock set back mid-window cannot
+	// make an answer look younger than it is.
 	Now func() time.Time
 	// Reused, when set, is told every call served on a kept answer, on the
 	// call's context, before the call is admitted: the record of a call the
@@ -133,6 +137,21 @@ type Answers struct {
 	mu    sync.Mutex
 	kept  map[question]kept
 	limit int // 0 is MaxAnswers; tests lower it
+	// elapsed is the time since the process started, on a clock no one can
+	// set; nil is the runtime's monotonic clock. Tests replace it.
+	elapsed func() time.Duration
+}
+
+// started anchors the monotonic clock: time.Since(started) is read on the
+// runtime's monotonic reading, which a step of the wall clock does not move.
+var started = time.Now()
+
+// monotonic is the time since the process started, on a clock no one can set.
+func (a *Answers) monotonic() time.Duration {
+	if a.elapsed != nil {
+		return a.elapsed()
+	}
+	return time.Since(started)
 }
 
 // question is what one answer is for: the exact Work Context, the audience
@@ -149,6 +168,13 @@ type kept struct {
 	// expiry, whichever comes first. asked is when it was asked: an answer
 	// is never reused at an instant before it (a clock set back).
 	asked, until time.Time
+	// mark is the monotonic reading when it was asked. The answer's age is
+	// judged on both clocks and the older reading wins: the wall clock
+	// counts the time a suspended machine slept through, which the
+	// monotonic clock does not, and the monotonic clock counts the time a
+	// wall clock set back would hide, so neither a sleep nor a step back
+	// stretches the bound.
+	mark time.Duration
 }
 
 // Answer is the authority's answer to one call, as an enforcer acts on it.
@@ -193,8 +219,8 @@ func (a *Answers) now() time.Time {
 // the call is refused as if the authority had not been reached.
 func (a *Answers) Check(ctx context.Context, token, audience, method string) (Answer, error) {
 	q := question{token: sha256.Sum256([]byte(token)), audience: audience, method: method}
-	asked := a.now()
-	if reused := a.reuse(q, asked); reused != nil {
+	asked, mark := a.now(), a.monotonic()
+	if reused := a.reuse(q, asked, mark); reused != nil {
 		if a.Reused != nil {
 			a.Reused(ctx, Reuse{Audience: audience, Method: method, DecisionID: reused.answer.DecisionID, Context: reused.answer.Context, Asked: reused.asked, At: asked})
 		}
@@ -223,7 +249,7 @@ func (a *Answers) Check(ctx context.Context, token, audience, method string) (An
 		}
 		return Answer{Answered: answered}, refusal
 	}
-	if why := unusable(checked, audience, asked); why != "" {
+	if why := unusable(checked, token, audience, asked); why != "" {
 		a.forget(q.token)
 		return Answer{}, status.Errorf(codes.Unavailable, "the %s was given no usable answer by the authority for the call to %s: %s", a.speaker(), audience, why)
 	}
@@ -231,15 +257,21 @@ func (a *Answers) Check(ctx context.Context, token, audience, method string) (An
 		a.forget(q.token)
 		return Answer{Answered: true}, status.Error(codes.PermissionDenied, "the authority refused the method policy")
 	}
-	a.keep(q, checked, asked)
+	a.keep(q, checked, asked, mark)
 	return Answer{Checked: checked}, nil
 }
 
 // unusable says why an answer that carries no error is still not one to act
-// on, or "" when it is: it must name the Work Context it verified, addressed
-// to the module that asked, with an expiry that has not passed. An answer
-// naming none of these verified nothing an enforcer can bound.
-func unusable(checked *Checked, audience string, now time.Time) string {
+// on, or "" when it is. It must name the Work Context it verified, addressed
+// to the module that asked, with an expiry that has not passed; and that
+// Work Context must be the one the call presented, read from the token
+// itself: the same owner, tenant and organization, the same capability, field
+// for field. An answer about another context, whoever it is for, is an
+// answer to another question: it is refused under both profiles and never
+// kept, so no later call is served on it either. The token is read here
+// unverified (the authority's Check verified it, and behind the hop the
+// module's Verifier does again), which is all a comparison needs.
+func unusable(checked *Checked, token, audience string, now time.Time) string {
 	switch {
 	case checked == nil || checked.Context == nil:
 		return "it names no verified Work Context"
@@ -249,6 +281,13 @@ func unusable(checked *Checked, audience string, now time.Time) string {
 		return "the Work Context it names has no expiry"
 	case !now.Before(time.Unix(checked.Context.GetExpiresAtUnix(), 0)):
 		return "the Work Context it names has expired"
+	}
+	presented, err := core.Decode(token)
+	if err != nil {
+		return "the Work Context the call presented does not decode, so nothing shows the answer is about it"
+	}
+	if !proto.Equal(presented.Context(), checked.Context) {
+		return "it names a Work Context that is not the one the call presented"
 	}
 	return ""
 }
@@ -271,6 +310,14 @@ func (a *Answers) refusal(ctx context.Context, audience string, err error) (answ
 	if refusal.Code() == codes.Canceled {
 		return false, status.Errorf(codes.Unavailable, "the authority's check of the call to %s was cancelled before it answered: %s", audience, refusal.Message())
 	}
+	if !refuses(refusal.Code()) {
+		// A failure is not a decision: the authority did not refuse the
+		// call, it failed to decide it. The call is still not admitted, and
+		// is answered as a check that reached no verdict, never as a denial
+		// the caller would read as final or the host record as the
+		// authority's.
+		return false, status.Errorf(codes.Unavailable, "the %s got no decision from the authority for the call to %s: its check failed (%s): %s", a.speaker(), audience, refusal.Code(), refusal.Message())
+	}
 	reason := status.Newf(refusal.Code(), "the authority refused the call to %s: %s", audience, refusal.Message())
 	if refusal.Code() == codes.ResourceExhausted {
 		for _, detail := range refusal.Details() {
@@ -285,17 +332,31 @@ func (a *Answers) refusal(ctx context.Context, audience string, err error) (answ
 	return true, reason.Err()
 }
 
+// refuses reports whether code is one the authority refuses a call with: a
+// decision it made. Every other code on a failed Check (Internal, Unknown,
+// Aborted, DataLoss, Unimplemented and the rest) is the check failing.
+func refuses(code codes.Code) bool {
+	switch code {
+	case codes.PermissionDenied, codes.Unauthenticated, codes.NotFound, codes.FailedPrecondition, codes.InvalidArgument, codes.ResourceExhausted:
+		return true
+	}
+	return false
+}
+
 // reuse is the admitted answer kept for q that may still serve a call at
 // now, or nil. An entry asked at an instant after now (a clock set back) is
 // dropped, not waited for.
-func (a *Answers) reuse(q question, now time.Time) *kept {
+func (a *Answers) reuse(q question, now time.Time, mark time.Duration) *kept {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	k, ok := a.kept[q]
 	if !ok {
 		return nil
 	}
-	if now.Before(k.asked) || !now.Before(k.until) {
+	// The bound, counted on each clock from when the check was asked: past
+	// it on either, or at an instant before the check on either, the
+	// answer is dropped, not waited for.
+	if now.Before(k.asked) || !now.Before(k.until) || mark < k.mark || mark-k.mark >= k.until.Sub(k.asked) {
 		delete(a.kept, q)
 		return nil
 	}
@@ -309,7 +370,7 @@ func (a *Answers) reuse(q question, now time.Time) *kept {
 // idempotent, whatever freshness came with its answer: a single-use
 // capability is consumed by the check that admits it, and serving it again
 // from a kept answer would admit it twice.
-func (a *Answers) keep(q question, checked *Checked, asked time.Time) {
+func (a *Answers) keep(q question, checked *Checked, asked time.Time, mark time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	delete(a.kept, q)
@@ -348,7 +409,7 @@ func (a *Answers) keep(q question, checked *Checked, asked time.Time) {
 	if a.kept == nil {
 		a.kept = map[question]kept{}
 	}
-	a.kept[q] = kept{answer: checked, asked: asked, until: until}
+	a.kept[q] = kept{answer: checked, asked: asked, until: until, mark: mark}
 }
 
 // forget drops every answer kept for one Work Context, at every method and

@@ -64,7 +64,8 @@ func TestGRPCAndConnectReachOnePublishedConnectListener(t *testing.T) {
 	decider := decide.Decider{Routes: routes, Authority: checker, Modules: map[string]bool{"module": true}, AudienceOf: func(string) (string, error) { return "module", nil }}
 	p := &forward.Proxy{Decide: decider.Decide, Signer: hoptest.Signer(proof), Ready: published(t, hoptest.Signer(proof)), Upstreams: map[string]*grpc.ClientConn{backend.URL: upstream}}
 	conn := serve(t, p.ServerOptions(), func(*grpc.Server) {})
-	ctx := metadata.AppendToOutgoingContext(t.Context(), hop.WorkContextKey, "context")
+	presented := hoptest.New(t).Issue(t, "module")
+	ctx := metadata.AppendToOutgoingContext(t.Context(), hop.WorkContextKey, presented)
 	got, err := version(ctx, conn)
 	if err != nil || got != "one-listener" {
 		t.Fatalf("grpc: %v %v", got, err)
@@ -74,7 +75,7 @@ func TestGRPCAndConnectReachOnePublishedConnectListener(t *testing.T) {
 	defer face.Close()
 	client := connect.NewClient[emptypb.Empty, wrapperspb.StringValue](&http.Client{Transport: host.HTTPTransport()}, face.URL+versionProcedure)
 	req := connect.NewRequest(&emptypb.Empty{})
-	req.Header().Set(hop.WorkContextKey, "context")
+	req.Header().Set(hop.WorkContextKey, presented)
 	answer, err := client.CallUnary(t.Context(), req)
 	if err != nil || answer.Msg.GetValue() != "one-listener" {
 		t.Fatalf("connect: %v %v", answer, err)
@@ -123,7 +124,8 @@ func TestDualPublishedServiceSendsGRPCToItsConnectListener(t *testing.T) {
 	decider := decide.Decider{Routes: routes, Authority: &routeChecker{}, Modules: map[string]bool{"module": true}, AudienceOf: func(string) (string, error) { return "module", nil }}
 	p := &forward.Proxy{Decide: decider.Decide, Signer: hoptest.Signer(proof), Ready: published(t, hoptest.Signer(proof)), Upstreams: map[string]*grpc.ClientConn{connectURL: connectConn, grpcURL: grpcConn}}
 	conn := serve(t, p.ServerOptions(), func(*grpc.Server) {})
-	ctx := metadata.AppendToOutgoingContext(t.Context(), hop.WorkContextKey, "context")
+	presented := hoptest.New(t).Issue(t, "module")
+	ctx := metadata.AppendToOutgoingContext(t.Context(), hop.WorkContextKey, presented)
 	if _, err := version(ctx, conn); err != nil {
 		t.Fatal(err)
 	}

@@ -302,7 +302,7 @@ func (s *Service) Admit(ctx context.Context, m domain.Module) error {
 		if err != nil {
 			return err
 		}
-		if err := s.enforcement(m, a, false); err != nil {
+		if err := s.enforcement(m, a); err != nil {
 			return err
 		}
 		return s.pageRoles(m, a, false)
@@ -399,7 +399,7 @@ func (s *Service) applyModule(ctx context.Context, m domain.Module, reread bool)
 		if err != nil {
 			return err
 		}
-		if err := s.enforcement(m, a, reread); err != nil {
+		if err := s.enforcement(m, a); err != nil {
 			return err
 		}
 		if err := s.pageRoles(m, a, reread); err != nil {

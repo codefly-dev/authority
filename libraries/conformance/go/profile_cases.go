@@ -90,6 +90,8 @@ var hostCases = map[string]Profile{
 	// the same bound.
 	caseFreshnessSuspended:  Installations,
 	caseFreshnessDelegation: Installations,
+	// And so is a declared dependency (#134) whose approval is withdrawn.
+	caseFreshnessDependency: Installations,
 	caseProfilesRecord:      Installations,
 	caseProfilesDelivery:    Installations,
 

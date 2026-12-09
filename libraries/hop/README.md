@@ -265,7 +265,9 @@ reuses an answer for what the authority returned with it
 (`CheckResponse.freshness_seconds`, `enforce.Answers`), which the host's
 ceiling bounds (60 seconds unless the host sets another) and which is zero for
 a single-use capability; the hop keeps nothing for one either, nothing for an
-answer that names no verified Work Context, and never a refusal. No call a
+answer that names no verified Work Context or another than the one the call
+presented, and never a refusal. A check that fails (`Internal`, `Unknown`, ...)
+is answered `Unavailable` (503), not as the authority's refusal. No call a
 kept answer serves extends it, so a revocation, a suspension and a revoked
 delegation are seen within the declared seconds of the last admitted check.
 Each call served this way is reported to the host (`forward.Config.Reused`)

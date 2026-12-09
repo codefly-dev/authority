@@ -59,8 +59,9 @@ func (e *Enforcer) unserved(_ any, stream grpc.ServerStream) error {
 // and nothing else. The enforcer records each method the probe reached it
 // on and refuses it there, so no handler runs; a method it did not reach is
 // one a real call would reach unchecked (an interceptor placed in front of
-// the check that answers by itself), and is named in the error. Health
-// checks pass unchecked by design and are not probed.
+// the check that answers by itself), and is named in the error. The health
+// service is probed like any other; only the health check a module chose to
+// leave unchecked (UncheckedHealth) is not.
 //
 // What it cannot see: gRPC offers no way to read the interceptors a server
 // was built with, so a module that calls ServerOptions and builds its
@@ -80,7 +81,7 @@ func (e *Enforcer) Probe(server *grpc.Server) error {
 	for service, info := range server.GetServiceInfo() {
 		for _, method := range info.Methods {
 			full := "/" + service + "/" + method.Name
-			if unchecked(full) {
+			if e.unchecked(full) {
 				continue
 			}
 			served = append(served, full)

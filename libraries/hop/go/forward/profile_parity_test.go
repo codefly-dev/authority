@@ -1,17 +1,24 @@
 package forward_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/enforce"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/enforce/checker"
 	authorityv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/authority/v1"
@@ -25,6 +32,8 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/health"
+	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -46,7 +55,17 @@ import (
 const (
 	parityRoute    = "GET /v1/documents/{id}"
 	unservedMethod = "/" + moduleService + "/Purge"
+	// A gRPC server stream, and the module's Connect listener: one unary
+	// procedure and one server stream.
+	parityWatch         = "/module.v1.WatchService/Watch"
+	parityConnect       = "/module.v1.ConnectService/Version"
+	parityConnectWatch  = "/module.v1.ConnectService/Watch"
+	unservedConnect     = "/module.v1.ConnectService/Purge"
+	parityHealthService = "/grpc.health.v1.Health/"
 )
+
+// served is every method the module serves, as its delivery declares them.
+var served = []string{versionProcedure, parityRoute, parityWatch, parityConnect, parityConnectWatch}
 
 // parityAuthority is the authority both profiles ask. It decides as an
 // authority does: a Work Context that does not decode or is addressed
@@ -82,11 +101,11 @@ func (a *parityAuthority) Check(_ context.Context, in *authorityv1.CheckRequest,
 	if decoded.Context().GetAudience() != in.GetAudience() {
 		return nil, status.Error(codes.PermissionDenied, "work context: addressed to another audience")
 	}
-	served := in.GetMethod() == versionProcedure
+	declared := slices.Contains(served, in.GetMethod())
 	if verb, path, ok := strings.Cut(in.GetMethod(), " "); ok {
-		served = verb == http.MethodGet && routing.RouteMatches("/v1/documents/{id}", path)
+		declared = verb == http.MethodGet && routing.RouteMatches("/v1/documents/{id}", path)
 	}
-	if !served {
+	if !declared {
 		return nil, status.Errorf(codes.NotFound, "%s serves no method %s", in.GetAudience(), in.GetMethod())
 	}
 	if a.refuse != nil {
@@ -131,9 +150,12 @@ func (a *parityAuthority) asks() string {
 // profile is one enforcement profile in front of the module: where a gRPC
 // call and an HTTP request are sent, and how often the module's handlers ran.
 type profile struct {
-	name    string
-	grpc    grpc.ClientConnInterface
-	http    http.Handler
+	name string
+	grpc grpc.ClientConnInterface
+	http http.Handler
+	// connect is the face a Connect call is sent to: the hop's one HTTP
+	// face, or the module's own Connect listener.
+	connect http.Handler
 	reached func() int
 }
 
@@ -168,6 +190,40 @@ func (m *reachedModule) count() int {
 	return m.reached
 }
 
+// registerWatch serves the module's gRPC server stream on s: one message
+// saying who the stream is for, then the end.
+func registerWatch(s grpc.ServiceRegistrar, m *reachedModule) {
+	s.RegisterService(&grpc.ServiceDesc{ServiceName: "module.v1.WatchService", HandlerType: (*any)(nil),
+		Streams: []grpc.StreamDesc{{StreamName: "Watch", ServerStreams: true, Handler: func(_ any, stream grpc.ServerStream) error {
+			if err := stream.RecvMsg(new(emptypb.Empty)); err != nil {
+				return err
+			}
+			out, _ := m.Version(stream.Context())
+			return stream.SendMsg(wrapperspb.String(out))
+		}}}}, nil)
+}
+
+// connectListener is the module's Connect mux: Version and Watch, each
+// answering who identify reads the call is for.
+func connectListener(m *reachedModule, identify func(ctx context.Context, header http.Header, procedure string) (hop.Identity, error)) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle(parityConnect, connect.NewUnaryHandler(parityConnect, func(ctx context.Context, req *connect.Request[emptypb.Empty]) (*connect.Response[wrapperspb.StringValue], error) {
+		id, err := identify(ctx, req.Header(), parityConnect)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeUnauthenticated, err)
+		}
+		return connect.NewResponse(wrapperspb.String(m.answer(id))), nil
+	}))
+	mux.Handle(parityConnectWatch, connect.NewServerStreamHandler(parityConnectWatch, func(ctx context.Context, req *connect.Request[emptypb.Empty], stream *connect.ServerStream[wrapperspb.StringValue]) error {
+		id, err := identify(ctx, req.Header(), parityConnectWatch)
+		if err != nil {
+			return connect.NewError(connect.CodeUnauthenticated, err)
+		}
+		return stream.Send(wrapperspb.String(m.answer(id)))
+	}))
+	return mux
+}
+
 // world is the module behind each profile, both asking one authority.
 // serving says whether the in-process check was told what the module serves
 // (enforce.Serving): the two must agree either way.
@@ -185,10 +241,22 @@ func world(t *testing.T, serving bool) (*parityAuthority, profile, profile) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	moduleServer := grpc.NewServer(grpc.UnaryInterceptor(verifier.UnaryServerInterceptor()))
+	moduleServer := grpc.NewServer(grpc.UnaryInterceptor(verifier.UnaryServerInterceptor()), grpc.StreamInterceptor(verifier.StreamServerInterceptor()))
 	registerModule(moduleServer, behind)
+	registerWatch(moduleServer, behind)
+	// The module serves gRPC health too, as most do. No route publishes it.
+	healthv1.RegisterHealthServer(moduleServer, health.NewServer())
 	go func() { _ = moduleServer.Serve(listener) }()
 	t.Cleanup(moduleServer.Stop)
+	// Its Connect listener verifies the hop's admission the same way.
+	moduleConnect := httptest.NewServer(connectListener(behind, func(ctx context.Context, header http.Header, procedure string) (hop.Identity, error) {
+		md := metadata.MD{}
+		for key, values := range header {
+			md[strings.ToLower(key)] = values
+		}
+		return verifier.Verify(ctx, md, procedure)
+	}))
+	t.Cleanup(moduleConnect.Close)
 	moduleHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		md := metadata.MD{}
 		for key, values := range r.Header {
@@ -206,13 +274,15 @@ func world(t *testing.T, serving bool) (*parityAuthority, profile, profile) {
 		Signer: hoptest.Signer(proof), Authority: a, Credential: credential, Modules: []string{"module"},
 		Routes: rawRoutes(t,
 			routeEndpoint("api", "grpc", "http://"+listener.Addr().String(), versionProcedure),
-			routeEndpoint("web", "http", moduleHTTP.URL, parityRoute)),
+			routeEndpoint("watch", "grpc", "http://"+listener.Addr().String(), parityWatch),
+			routeEndpoint("web", "http", moduleHTTP.URL, parityRoute),
+			routeEndpoint("rpc", "connect", moduleConnect.URL, parityConnect, parityConnectWatch)),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(front.Close)
-	theHop := profile{name: "hop", grpc: serve(t, front.ServerOptions, func(*grpc.Server) {}), http: front.Handler, reached: behind.count}
+	theHop := profile{name: "hop", grpc: serve(t, front.ServerOptions, func(*grpc.Server) {}), http: front.Handler, connect: front.Handler, reached: behind.count}
 
 	// In process: the module's own SDK asks, in front of its own handlers.
 	within := &reachedModule{}
@@ -222,14 +292,31 @@ func world(t *testing.T, serving bool) (*parityAuthority, profile, profile) {
 	}
 	var opts []enforce.Option
 	if serving {
-		opts = append(opts, enforce.Serving(versionProcedure, parityRoute))
+		opts = append(opts, enforce.Serving(served...))
 	}
 	check, err := enforce.New(checker.Of(a), inprocess.Authenticator(keys), "module", opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	inProcess := profile{name: "in-process", reached: within.count,
-		grpc: serve(t, check.ServerOptions(nil, nil), func(s *grpc.Server) { registerModule(s, within) }),
+	// The module's Connect listener, served through the check: the handler
+	// reads who the call is for from its context, as under the hop's
+	// Verifier.
+	connectFace := inprocess.Handler(check, connectListener(within, func(ctx context.Context, _ http.Header, _ string) (hop.Identity, error) {
+		id, ok := hop.FromContext(ctx)
+		if !ok {
+			return hop.Identity{}, errors.New("a Connect handler ran on a call nobody checked")
+		}
+		return id, nil
+	}))
+	if err := inprocess.Fronts(check, connectFace); err != nil {
+		t.Fatal(err)
+	}
+	inProcess := profile{name: "in-process", reached: within.count, connect: connectFace,
+		grpc: serve(t, check.ServerOptions(nil, nil), func(s *grpc.Server) {
+			registerModule(s, within)
+			registerWatch(s, within)
+			healthv1.RegisterHealthServer(s, health.NewServer())
+		}),
 		http: check.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			out, _ := within.Version(r.Context())
 			_, _ = w.Write([]byte(out))
@@ -258,15 +345,106 @@ func spoken(reason string) string {
 // call is one call a test sends to both profiles. tokens are the Work
 // Contexts it carries.
 type call struct {
-	method string // a gRPC procedure, or "<VERB> <path>" as the request line carries it
+	// method is a gRPC procedure, or "<VERB> <path>" as the request line
+	// carries it, or one of these followed by a procedure: "stream:" (a
+	// gRPC server stream), "connect:" (a Connect unary call),
+	// "connect-stream:" (a Connect server stream), "connect-get:" (a Connect
+	// call sent as a GET).
+	method string
 	tokens []string
+}
+
+// sendConnect sends a Connect call to p's Connect face.
+func (c call) sendConnect(t *testing.T, p profile, kind, procedure string) answered {
+	t.Helper()
+	var request *http.Request
+	switch kind {
+	case "connect":
+		request = httptest.NewRequest(http.MethodPost, procedure, strings.NewReader("{}"))
+		request.Header.Set("Content-Type", "application/json")
+	case "connect-stream":
+		// One enveloped message: flags, a four-byte length, the message.
+		request = httptest.NewRequest(http.MethodPost, procedure, bytes.NewReader(append([]byte{0, 0, 0, 0, 2}, "{}"...)))
+		request.Header.Set("Content-Type", "application/connect+json")
+	case "connect-get":
+		request = httptest.NewRequest(http.MethodGet, procedure+"?connect=v1&encoding=json&message=%7B%7D", nil)
+	}
+	request.Header.Set("Connect-Protocol-Version", "1")
+	for _, token := range c.tokens {
+		request.Header.Add(hop.WorkContextKey, token)
+	}
+	recorder := httptest.NewRecorder()
+	p.connect.ServeHTTP(recorder, request)
+	// The whole body, in Connect's framing: an answer, a stream's messages
+	// or an error with its code and reason. A stream's body is its
+	// messages, each behind a flag and a length: they are read out, so that
+	// naming who refused in the hop's noun does not leave a length that
+	// counts the other.
+	body := recorder.Body.Bytes()
+	if strings.HasPrefix(recorder.Header().Get("Content-Type"), "application/connect+") {
+		var messages []string
+		for len(body) >= 5 {
+			size := int(binary.BigEndian.Uint32(body[1:5]))
+			if len(body) < 5+size {
+				t.Fatalf("the %s answered %s with a stream cut short: %q", p.name, procedure, recorder.Body.Bytes())
+			}
+			messages = append(messages, fmt.Sprintf("[%d]%s", body[0], body[5:5+size]))
+			body = body[5+size:]
+		}
+		body = []byte(strings.Join(messages, ""))
+	}
+	return answered{Code: http.StatusText(recorder.Code), Reason: spoken(string(body))}
+}
+
+// sendStream opens a gRPC server stream on p and reads it to its end.
+func (c call) sendStream(t *testing.T, p profile, procedure string) answered {
+	t.Helper()
+	// A stream that should have been refused and was opened instead (a
+	// health watch, say) would never end: the wait is bounded, so that it
+	// fails here as an answer that differs.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, token := range c.tokens {
+		ctx = metadata.AppendToOutgoingContext(ctx, hop.WorkContextKey, token)
+	}
+	read := func() (string, error) {
+		stream, err := p.grpc.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true}, procedure)
+		if err != nil {
+			return "", err
+		}
+		if err := stream.SendMsg(&emptypb.Empty{}); err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+		if err := stream.CloseSend(); err != nil {
+			return "", err
+		}
+		first := new(wrapperspb.StringValue)
+		if err := stream.RecvMsg(first); err != nil {
+			return "", err
+		}
+		if err := stream.RecvMsg(new(wrapperspb.StringValue)); !errors.Is(err, io.EOF) {
+			return "", fmt.Errorf("the stream did not end after its one message: %w", err)
+		}
+		return first.GetValue(), nil
+	}
+	out, err := read()
+	if err != nil {
+		return answered{Code: status.Code(err).String(), Reason: spoken(status.Convert(err).Message())}
+	}
+	return answered{Code: "OK", Reason: out}
 }
 
 func (c call) send(t *testing.T, p profile) answered {
 	t.Helper()
 	before := p.reached()
 	out := answered{}
-	if strings.HasPrefix(c.method, "/") {
+	if kind, procedure, ok := strings.Cut(c.method, ":"); ok && strings.HasPrefix(procedure, "/") {
+		if kind == "stream" {
+			out = c.sendStream(t, p, procedure)
+		} else {
+			out = c.sendConnect(t, p, kind, procedure)
+		}
+	} else if strings.HasPrefix(c.method, "/") {
 		ctx := t.Context()
 		for _, token := range c.tokens {
 			ctx = metadata.AppendToOutgoingContext(ctx, hop.WorkContextKey, token)
@@ -418,6 +596,73 @@ func TestTheInProcessCheckDecidesWhatTheHopDecides(t *testing.T) {
 				return out
 			},
 			want: []expect{{code: "Bad Request", reason: "non-canonical request path", unasked: true}},
+		},
+		"a gRPC stream": {
+			calls: func(a *parityAuthority) []call {
+				return []call{{"stream:" + parityWatch, []string{a.Issue(t, "module", scope)}}, {"stream:" + parityWatch, nil},
+					{"stream:" + unservedMethod, []string{a.Issue(t, "module", scope)}}}
+			},
+			want: []expect{{code: "OK", reason: identity, reached: 1}, {code: "Unauthenticated", reason: "carries no Work Context"}, {code: "NotFound", ownWords: true}},
+		},
+		"a gRPC stream the authority refuses": {
+			before: func(a *parityAuthority) {
+				a.refuse = status.Error(codes.PermissionDenied, "work context: revoked: maya no longer holds the role")
+			},
+			calls: func(a *parityAuthority) []call {
+				return []call{{"stream:" + parityWatch, []string{a.Issue(t, "module", scope)}}}
+			},
+			want: []expect{{code: "PermissionDenied", reason: "the authority refused the call to module: work context: revoked"}},
+		},
+		"a Connect call and a Connect stream reach their handlers with one identity": {
+			calls: func(a *parityAuthority) []call {
+				token := a.Issue(t, "module", scope)
+				return []call{{"connect:" + parityConnect, []string{token}}, {"connect-stream:" + parityConnectWatch, []string{token}}}
+			},
+			want: []expect{{code: "OK", reason: identity, reached: 1}, {code: "OK", reason: identity, reached: 1}},
+		},
+		"a Connect call carrying no Work Context, to a procedure the module serves or not": {
+			calls: func(*parityAuthority) []call {
+				return []call{{"connect:" + parityConnect, nil}, {"connect-stream:" + parityConnectWatch, nil}, {"connect:" + unservedConnect, nil}, {"connect-get:" + parityConnect, nil}}
+			},
+			want: []expect{{code: "Unauthorized", reason: "carries no Work Context", unasked: true}, {code: "OK", reason: "carries no Work Context", unasked: true},
+				{code: "Unauthorized", reason: "carries no Work Context", unasked: true}, {code: "Unauthorized", reason: "carries no Work Context", unasked: true}},
+		},
+		"a Connect call the authority refuses": {
+			before: func(a *parityAuthority) {
+				a.refuse = status.Error(codes.PermissionDenied, "work context: revoked: maya no longer holds the role")
+			},
+			calls: func(a *parityAuthority) []call {
+				token := a.Issue(t, "module", scope)
+				return []call{{"connect:" + parityConnect, []string{token}}, {"connect-stream:" + parityConnectWatch, []string{token}}}
+			},
+			want: []expect{{code: "Forbidden", reason: "the authority refused the call to module: work context: revoked"},
+				{code: "OK", reason: "the authority refused the call to module: work context: revoked"}},
+		},
+		"a Connect procedure the module does not serve": {
+			calls: func(a *parityAuthority) []call {
+				return []call{{"connect:" + unservedConnect, []string{a.Issue(t, "module", scope)}}}
+			},
+			want: []expect{{code: "Not Found", ownWords: true}},
+		},
+		// A hop publishes a Connect procedure as its POST alone: the same
+		// procedure asked for with a GET is a request no route admits,
+		// whatever the handler behind would have taken.
+		"a Connect procedure asked for with a GET": {
+			calls: func(a *parityAuthority) []call {
+				return []call{{"connect-get:" + parityConnect, []string{a.Issue(t, "module", scope)}}}
+			},
+			want: []expect{{code: "Not Found", ownWords: true}},
+		},
+		// The health service is a method like any other to both: the hop
+		// forwards nothing its routes do not publish.
+		"the health service, which neither publishes": {
+			calls: func(a *parityAuthority) []call {
+				token := a.Issue(t, "module", scope)
+				return []call{{parityHealthService + "Check", nil}, {"stream:" + parityHealthService + "Watch", nil},
+					{parityHealthService + "Check", []string{token}}, {"stream:" + parityHealthService + "Watch", []string{token}}}
+			},
+			want: []expect{{code: "Unauthenticated", reason: "carries no Work Context"}, {code: "Unauthenticated", reason: "carries no Work Context"},
+				{code: "NotFound", ownWords: true}, {code: "NotFound", ownWords: true}},
 		},
 		"a single-use capability presented twice, under a declared freshness": {
 			before: func(a *parityAuthority) { a.freshness = 30 },

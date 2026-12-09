@@ -873,7 +873,7 @@ its delivery says which (`AuthorityManifestV1.enforcement`):
 | Profile | What asks `Check` | What the module trusts |
 |---|---|---|
 | `hop` | The hop in front of the module (`libraries/hop/go/forward`) | The hop's signed admission, verified per call (`hop.Verifier`) |
-| `in-process` | The module's own SDK, in front of its handlers (`libraries/authority-client/go/enforce`: `Enforcer`, a gRPC server built from `ServerOptions`, an HTTP `Handler`; `inprocess.Connect` in `libraries/hop/go/inprocess` for Connect) | Its own interceptor chain: a method reached around the check is checked by nobody, which the startup probe (`Enforcer.Probe`, `ProbeHTTP`) is there to find |
+| `in-process` | The module's own SDK, in front of its handlers (`libraries/authority-client/go/enforce`: `Enforcer`, a gRPC server built from `ServerOptions`, an HTTP `Handler`; `inprocess.Handler` in `libraries/hop/go/inprocess` for a Connect listener) | Its own interceptor chain: a method reached around the check is checked by nobody, which the startup probe (`Enforcer.Probe`, `ProbeHTTP`) is there to find |
 
 Both ask the same `Check` with the same token, audience and method, through
 one piece of code (`enforce.Answers`), so the authority writes the same
@@ -891,26 +891,47 @@ The two are held to one behaviour by running both for real
 (`libraries/hop/go/forward`: `TestTheInProcessCheckDecidesWhatTheHopDecides`):
 the hop as a host builds it (`forward.New`, both faces, the module's Verifier
 behind it) and the in-process check as a module builds it, in front of the
-same module and one authority. Every call is sent to both and must be answered
-alike: code, HTTP status, reason, `Retry-After`, the handler reached or not,
-and the identity it reads. That includes a route the module does not serve
-(both refuse `NotFound`; a gRPC method no handler is registered for is checked
-like any other under `in-process`, never answered `Unimplemented` to a caller
-nobody checked) and a path whose reading could change at a later router (both
-refuse `InvalidArgument` before the authority is asked). A module that names
-what it serves (`enforce.Serving`) refuses the rest unasked, as the hop refuses
-a call no published route admits; one that does not asks the authority, which
-refuses an unserved method.
+same module and one authority. Every call is sent to both, over gRPC, a gRPC
+stream, HTTP, Connect and a Connect stream, and must be answered alike: code,
+HTTP status, reason, `Retry-After`, the handler reached or not, the identity
+it reads, and the asks sent to the authority. That includes:
+
+- a route the module does not serve: both refuse `NotFound`. A gRPC method no
+  handler is registered for is checked like any other under `in-process`,
+  never answered `Unimplemented` to a caller nobody checked, and a Connect
+  listener is served through `inprocess.Handler`, which checks every request
+  before a handler is chosen (the interceptor alone leaves an unknown
+  procedure to the mux);
+- a Connect procedure asked for with a GET: a hop publishes a Connect
+  procedure as its POST alone, and both refuse the GET;
+- a path whose reading could change at a later router: both refuse
+  `InvalidArgument` before the authority is asked;
+- the health service, a method like any other to both: the hop forwards
+  nothing its routes do not publish. A module whose runtime probes its
+  listener directly says so (`enforce.UncheckedHealth`), and then the unary
+  `/grpc.health.v1.Health/Check` alone passes unasked, by the module's own
+  choice; `Watch` never does.
+
+A module that names what it serves (`enforce.Serving`) refuses the rest
+unasked, as the hop refuses a call no published route admits; one that does
+not asks the authority, which refuses an unserved method.
 
 A delivery naming any other profile is refused by name
 (`decide.ValidEnforcement`). The in-process profile trusts the module's own
 process, so a host composes it only for a module it lists
 (`authority.Config.PermitsInProcess`): the name on a delivery is never enough.
+That is the host's standing statement, held at every read of a delivery: a
+re-read that changes the held generation is a redelivery and cannot name the
+profile for an unlisted module, and a module the host lists no longer is
+refused, by name, the next time its delivery is read
+(`Service.UnpermittedInProcess` names such modules for a host whose store
+outlives its configuration).
 A delivery naming none composes as before, unless the host requires one:
 `authority.Config.RequireEnforcement` refuses a new generation of a module
 that serves methods and names neither (`decide.Unenforced`;
-`decide.UnenforcedIn` lists them for a composition gate). It is off by default
-in the shared core. The local authority requires one: a composition states the
+`decide.UnenforcedIn` lists them for a composition gate), and a re-read that
+would drop the profile of a held one. It is off by default in the shared
+core. The local authority requires one: a composition states the
 profile of each module it serves methods from (`enforcement:` in the fixture
 composition document), a delivery that names none takes the stated one, and a
 module stated nowhere is refused at delivery.
@@ -943,16 +964,35 @@ shortens it (`authority.Service.ReusableFor`):
   enforcer keeps nothing for one whatever it is answered: the check that
   admits a single-use capability consumes it, and an answer served again would
   admit it twice.
+- **A declared dependency.** A capability whose last hop exercised a declared
+  service dependency is answered `0`: its declaration and approval are read at
+  each check and held in no reach a freshness was approved in.
+
+Consent bounds a freshness only where a consent stands. The module's own
+work, and a call in an organization that holds no installation of the
+audience, came through no approval: for those the declared freshness is
+bounded by the host's ceiling alone.
 
 An enforcer believes an answer only when it names a verified Work Context,
-addressed to the module that asked, with an expiry still ahead. Anything else
-(an empty reply, a context for another module, one with no expiry) is no
-answer: the call is refused `Unavailable` and nothing is kept.
+addressed to the module that asked, with an expiry still ahead, and that
+context is the one the call presented, field for field, read from the token
+itself. Anything else (an empty reply, a context for another module or
+another owner, one with no expiry) is no answer: the call is refused
+`Unavailable` and nothing is kept, under both profiles. A kept answer's age is
+counted on the wall clock and on the runtime's monotonic clock, and the older
+reading wins: neither a machine that slept nor a wall clock set back stretches
+the bound.
 
 So a revoked principal, a suspended subject (`Suspend`) and a capability
 issued under a revoked delegation (`RevokeDelegation`) are refused on the next
 call with `0`, and within `N` seconds of the last admitted check, never later,
-with `N`. A refusal by the authority ends every answer kept for that Work
+with `N`. Unattended work composes the same way
+(`TestAKeptAnswerForUnattendedWorkDoesNotOutliveWhatStopsIt` in the shared
+core): a synthetic identity's capability, and an agent's held to what its
+tools declare, stop being served within the bound once the identity, the
+workload that minted for it or the agent is suspended, the minter is
+uninstalled or withdrawn, the identity leaves the host's configuration, or the
+agent's declaration narrows. A refusal by the authority ends every answer kept for that Work
 Context, at every method. The enforcer holds no table of its own: it reuses an
 answer for exactly what the authority returned with it. A declared freshness
 and an enforcement profile are part of the module's declaration, so the digest
@@ -971,7 +1011,11 @@ still inside the method's declared freshness, in which case it serves it.
 There is no other fallback: with `0` an unreachable authority admits nothing,
 and a Work Context the authority never checked is refused whatever its method
 declares. An authority that does not answer inside the enforcer's own deadline
-(`enforce.CheckTimeout`) is one that cannot be reached.
+(`enforce.CheckTimeout`) is one that cannot be reached. A check that fails
+(`Internal`, `Unknown`, `Aborted` and the like) is not a check that refused:
+the call is still not admitted, and it is answered `Unavailable` as a check
+that reached no verdict, never as the authority's refusal, which a caller
+reads as final and a host records as the authority's.
 
 The conformance suite proves the host's half with the shipped in-process check
 on a clock each case moves (`libraries/conformance/go/freshness.go`, cases
@@ -979,7 +1023,9 @@ named `freshness:` and `enforcement profiles:`, all registered under the
 Installations profile): the freshness `Check` names, held to the host's
 ceiling; a longer freshness answered only once approved; a revoked principal,
 a suspended person and a revoked delegation's capability refused within the
-declared freshness, never later, and on the next call with `0`; an
+declared freshness, never later, and on the next call with `0`; a declared
+dependency's capability asked about on every call, and refused on the next
+once its approval is withdrawn; an
 unreachable authority, with `0`, inside `N` and after `N`; one decision
 record for one ask; and the profile a delivery may name. A host supplies
 `Fixture.Enforcement` (the decisions it recorded, its ceiling, whether it
@@ -1002,17 +1048,30 @@ Left, outside this repository:
 - **Python and TypeScript** carry the new fields in their generated
   bindings; the in-process enforcer exists in Go alone.
 
-**Release order.** The modules here that build `libraries/authority-client/go`
-and `libraries/hop/go` from this checkout import what the last tags do not
-carry (`enforce`, the hop's `inprocess`). A consumer outside this repository
-reads a module's `require` and never its `replace`, so each such module
-requires the tag to come, and the tags are pushed in the order
-[`docs/release-order.json`](docs/release-order.json) lists, each only after
-those above it exist: `libraries/authority-client/go/v0.5.0`, then
-`libraries/hop/go/v0.5.0`, then `libraries/authority-core/go/v0.4.0`.
-`tools/packagegate` fails the build on a module that builds a tagged library
-from the checkout and still requires its last tag
-(`TestEveryModuleNamesTheReleaseThatCarriesWhatItBuildsAgainst`).
+**Release order.** A module here that builds another from this checkout (a
+`replace` to its directory) is built against that module's tree, and a
+consumer outside this repository reads its `require` and never its `replace`.
+So each such `require` names the version that carries what the checkout
+builds against, for every module of the repository, tagged or not, and
+[`docs/release-order.json`](docs/release-order.json) lists them in the order
+their versions come to exist:
+
+- a module nobody changed since a commit on main (`resources`, `delivery`,
+  `solutionhost`) is required at that commit's pseudo-version, and the file
+  records the digest of its tree: a change to the module fails the build until
+  a version to come is named;
+- a module this change moves is required at the tag to come, pushed after
+  merge and each only once those above it exist:
+  `libraries/authority-client/go/v0.5.0`, `libraries/hop/go/v0.5.0`,
+  `libraries/fixture-composition/go/v0.1.0`,
+  `libraries/authority-core/go/v0.4.0`, `libraries/conformance/go/v0.1.0`.
+
+`tools/packagegate` holds every `go.mod` to the file
+(`TestEveryModuleNamesTheReleaseThatCarriesWhatItBuildsAgainst`): a module
+built from the checkout that the file does not list, a `require` that names
+another version than the one that carries the tree, and a tree that moved
+behind its pin each fail the build. Where the history is at hand it also reads
+each recorded tree from its commit (`TestARecordedTreeIsTheOneItsCommitCarries`).
 
 ## The artifact interface: a person's consent to what a module runs (2026-10-24)
 

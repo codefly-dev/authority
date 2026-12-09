@@ -32,7 +32,7 @@ func (s *stalling) Check(ctx context.Context, in *authorityv1.CheckRequest, _ ..
 		<-ctx.Done()
 		return nil, status.FromContextError(ctx.Err()).Err()
 	}
-	return &authorityv1.CheckResponse{Context: &authorityv1.WorkContextV1{OwnerPrincipalId: "maya", TenantId: "acme", Audience: in.GetAudience(), ExpiresAtUnix: time.Now().Add(time.Minute).Unix()}}, nil
+	return &authorityv1.CheckResponse{Context: hoptest.Checked(in.GetToken())}, nil
 }
 
 // Review item A7: an authority that does not answer inside the hop's own
@@ -53,9 +53,10 @@ func TestAnAuthorityThatDoesNotAnswerInTimeFailsTheCallClosed(t *testing.T) {
 			Routes:     &routing.Routing{Endpoints: []routing.RouteEndpoint{{Audience: "model", Transport: "http", Address: target.String(), Methods: []string{"GET /v1/model/profiles"}}}},
 		}.Decide,
 	}
+	token := hoptest.New(t).Issue(t, "model")
 	call := func() (*httptest.ResponseRecorder, time.Duration) {
 		req := httptest.NewRequest(http.MethodGet, "/v1/model/profiles", nil) // no deadline of the caller's
-		req.Header.Set(hop.WorkContextKey, "wc-model")
+		req.Header.Set(hop.WorkContextKey, token)
 		rec := httptest.NewRecorder()
 		started := time.Now()
 		h.ServeHTTP(rec, req)

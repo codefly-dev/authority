@@ -46,6 +46,8 @@ type Enforcer struct {
 	keys     Authenticator
 	audience string
 	serving  []string
+	// health lets HealthCheck through unasked (UncheckedHealth).
+	health bool
 
 	// probe is this enforcer's own secret: a call carrying it is the
 	// enforcer's startup probe (Probe), which it records and refuses.
@@ -140,11 +142,19 @@ func (e *Enforcer) serves(method string) bool {
 // an HTTP request ("<VERB> <path>"), as the module's delivery declares its
 // methods.
 func (e *Enforcer) Admit(ctx context.Context, md metadata.MD, method string) (*workcontext.Claims, *Checked, error) {
-	token, err := CallToken(md, method, InProcessSpeaker)
+	return e.admit(ctx, md, method, method)
+}
+
+// admit is Admit for a call that arrived as one thing and is asked about as
+// another: a Connect call arrives as "POST <procedure>" and the authority is
+// asked about the procedure. arrived is what a refusal made before the
+// authority is asked names, as the hop names the request it was sent.
+func (e *Enforcer) admit(ctx context.Context, md metadata.MD, arrived, method string) (*workcontext.Claims, *Checked, error) {
+	token, err := CallToken(md, arrived, InProcessSpeaker)
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := Addressed(token, method, InProcessSpeaker, nil, func(module string) bool { return module == e.audience }); err != nil {
+	if _, err := Addressed(token, arrived, InProcessSpeaker, nil, func(module string) bool { return module == e.audience }); err != nil {
 		return nil, nil, err
 	}
 	if !e.serves(method) {
@@ -203,10 +213,19 @@ func Token(ctx context.Context) (string, bool) {
 // answer, the instant the Work Context expires, or the refusal. A call
 // carrying this enforcer's own probe is recorded and refused (Probe).
 func (e *Enforcer) Context(ctx context.Context, md metadata.MD, method string) (context.Context, time.Time, error) {
+	return e.ContextOf(ctx, md, method, method)
+}
+
+// ContextOf is Context for a call that arrived as one thing and is asked
+// about as another: a Connect call arrives as the HTTP request
+// "POST <procedure>" and the authority is asked about the procedure, as the
+// hop asks for a published Connect route. arrived is what a refusal made
+// before the authority is asked names.
+func (e *Enforcer) ContextOf(ctx context.Context, md metadata.MD, arrived, method string) (context.Context, time.Time, error) {
 	if e.probing(md, method) {
 		return nil, time.Time{}, status.Error(codes.Unauthenticated, probeRefusal)
 	}
-	claims, checked, err := e.Admit(ctx, md, method)
+	claims, checked, err := e.admit(ctx, md, arrived, method)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -215,15 +234,35 @@ func (e *Enforcer) Context(ctx context.Context, md metadata.MD, method string) (
 	return context.WithValue(ctx, checkedKey{}, checked), time.Unix(checked.Context.GetExpiresAtUnix(), 0), nil
 }
 
-// unchecked is a method the enforcer lets through unasked, as the hop's
-// verifier does: health checks, which the run probes directly and which
-// read no data.
-func unchecked(method string) bool { return strings.HasPrefix(method, "/grpc.health.v1.Health/") }
+// HealthCheck is the one method UncheckedHealth lets through unasked.
+const HealthCheck = "/grpc.health.v1.Health/Check"
+
+// UncheckedHealth lets the gRPC health check (HealthCheck, the unary Check
+// and nothing else of the health service) through without a Work Context
+// and without asking the authority.
+//
+// Without it the in-process check treats the health service as the hop
+// does: the hop forwards no method its routes do not publish, so a health
+// call through it is refused like any other call (no Work Context, or no
+// published route), and under this profile it is checked like any other,
+// refused NotFound where the module names what it serves. The profiles
+// then agree on every method.
+//
+// A module sets it when what runs it probes its listener directly (a
+// kubelet, a Codefly run), which carries no Work Context. That is the one
+// place the two profiles then differ, and it is the module's own choice:
+// Check answers a serving status and reads no data. Watch, a stream held
+// open by whoever opened it, is never exempt.
+func UncheckedHealth() Option { return func(e *Enforcer) { e.health = true } }
+
+// unchecked reports whether method is let through unasked: the health check
+// alone, and only for a module that asked for it (UncheckedHealth).
+func (e *Enforcer) unchecked(method string) bool { return e.health && method == HealthCheck }
 
 // UnaryServerInterceptor checks every unary call before its handler runs.
 func (e *Enforcer) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		if unchecked(info.FullMethod) {
+		if e.unchecked(info.FullMethod) {
 			return handler(ctx, req)
 		}
 		md, _ := metadata.FromIncomingContext(ctx)
@@ -240,7 +279,7 @@ func (e *Enforcer) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 // that admitted it.
 func (e *Enforcer) StreamServerInterceptor() grpc.StreamServerInterceptor {
 	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		if unchecked(info.FullMethod) {
+		if e.unchecked(info.FullMethod) {
 			return handler(srv, ss)
 		}
 		md, _ := metadata.FromIncomingContext(ss.Context())
@@ -283,26 +322,7 @@ type guard struct {
 func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	e, next := g.e, g.next
 	{
-		refuse := func(err error) {
-			refused := status.Convert(err)
-			// A limited call is told when to come back, as the hop's HTTP
-			// face tells it.
-			if refused.Code() == codes.ResourceExhausted {
-				for _, detail := range refused.Details() {
-					hint, ok := detail.(*errdetails.RetryInfo)
-					if !ok || hint.GetRetryDelay().CheckValid() != nil {
-						continue
-					}
-					if delay := hint.GetRetryDelay().AsDuration(); delay >= 0 {
-						w.Header().Set("Retry-After", strconv.FormatInt(int64(math.Ceil(delay.Seconds())), 10))
-						break
-					}
-				}
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(httpStatus(refused.Code()))
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": refused.Message()})
-		}
+		refuse := func(err error) { RefuseHTTP(w, err) }
 		md := metadata.MD{}
 		if values := r.Header.Values(WorkContextKey); len(values) > 0 {
 			md.Set(WorkContextKey, values...)
@@ -312,13 +332,41 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(status.Error(codes.InvalidArgument, err.Error()))
 			return
 		}
-		ctx, _, err := e.Context(r.Context(), md, method)
+		ctx, expires, err := e.Context(r.Context(), md, method)
 		if err != nil {
 			refuse(err)
 			return
 		}
+		// The request lives no longer than the Work Context that admitted
+		// it, as a request the hop forwards does.
+		ctx, cancel := context.WithDeadline(ctx, expires)
+		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}
+}
+
+// RefuseHTTP answers a refusal as the hop's HTTP face answers one: the HTTP
+// status of its code, its reason in a JSON "error", and for a limited call
+// when to come back.
+func RefuseHTTP(w http.ResponseWriter, err error) {
+	refused := status.Convert(err)
+	// A limited call is told when to come back, as the hop's HTTP face
+	// tells it.
+	if refused.Code() == codes.ResourceExhausted {
+		for _, detail := range refused.Details() {
+			hint, ok := detail.(*errdetails.RetryInfo)
+			if !ok || hint.GetRetryDelay().CheckValid() != nil {
+				continue
+			}
+			if delay := hint.GetRetryDelay().AsDuration(); delay >= 0 {
+				w.Header().Set("Retry-After", strconv.FormatInt(int64(math.Ceil(delay.Seconds())), 10))
+				break
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(httpStatus(refused.Code()))
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": refused.Message()})
 }
 
 // httpStatus is the HTTP status of a refusal's code, as the hop's HTTP face

@@ -7,26 +7,39 @@ package inprocess
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/enforce"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/workcontext"
 	hop "github.com/codefly-dev/authority/libraries/hop/go"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
-// Connect is the in-process enforcement profile for a module's Connect
-// handlers: every procedure is checked by e before its handler runs, and a
-// refusal is answered in Connect's own framing with the code and reason
-// every profile answers. The handler reads who the call is for with
-// hop.FromContext. It is the handler side only; a client call passes through.
+// Connect is the in-process enforcement profile for one Connect handler:
+// the procedure is checked by e before its handler runs, and a refusal is
+// answered in Connect's own framing with the code and reason every profile
+// answers. The handler reads who the call is for with hop.FromContext. It is
+// the handler side only; a client call passes through.
+//
+// It guards the handlers it is installed on and nothing else of the
+// listener: serve the listener through Handler, which checks every request
+// before a handler is chosen. Behind Handler this interceptor asks nothing
+// again.
 func Connect(e *enforce.Enforcer) connect.Interceptor { return connectEnforcer{e} }
 
 type connectEnforcer struct{ e *enforce.Enforcer }
 
 func (c connectEnforcer) admit(ctx context.Context, procedure string, header interface{ Values(string) []string }) (context.Context, time.Time, error) {
+	// A listener served through Handler was checked there, for this very
+	// procedure, before any handler was chosen: the call is not asked about
+	// twice. Only the enforcer's own code puts its answer in a context.
+	if checked, ok := enforce.FromContext(ctx); ok {
+		return ctx, time.Unix(checked.Context.GetExpiresAtUnix(), 0), nil
+	}
 	md := metadata.MD{}
 	if values := header.Values(enforce.WorkContextKey); len(values) > 0 {
 		md.Set(enforce.WorkContextKey, values...)
@@ -68,6 +81,90 @@ func (c connectEnforcer) WrapStreamingHandler(next connect.StreamingHandlerFunc)
 		defer cancel()
 		return next(ctx, conn)
 	}
+}
+
+// Handler is the in-process enforcement profile for a module's whole Connect
+// listener: next is the module's Connect mux, and every request is decided
+// before next sees it, as the hop's HTTP face decides a request for a
+// published Connect route.
+//
+// It is what a Connect listener is served through. The interceptor
+// (Connect) runs only once a handler was chosen, so by itself it leaves the
+// mux to answer whatever no handler serves: an unknown procedure would be
+// answered 404 to a caller nobody checked, and a GET would be served by any
+// handler that takes one, where the hop refuses both. Here:
+//
+//   - a path whose reading could change at a later router is refused
+//     InvalidArgument before anything is asked (enforce.CanonicalPath);
+//   - a POST is a call to the procedure its path names, and is checked for
+//     that procedure: no Work Context, one addressed elsewhere, a procedure
+//     the module does not serve (enforce.Serving) and the authority's
+//     refusal are answered before the mux is reached;
+//   - any other verb is checked as the HTTP request it is ("GET /path"),
+//     which no Connect module serves: a hop publishes a Connect procedure as
+//     its POST alone;
+//   - an admitted request runs on a context that carries the caller's
+//     identity (hop.FromContext) and ends at the Work Context's expiry, a
+//     stream included.
+//
+// A refusal is answered in Connect's framing to a caller that speaks it and
+// as the hop's JSON error to one that does not, with the code and reason
+// every profile answers.
+func Handler(e *enforce.Enforcer, next http.Handler) http.Handler {
+	return &listener{e: e, next: next}
+}
+
+// listener is Handler's type: named, so that Fronts can tell the handler a
+// listener serves is this enforcer's own.
+type listener struct {
+	e    *enforce.Enforcer
+	next http.Handler
+}
+
+// Fronts fails a Connect listener whose handler is not e's own Handler: a
+// procedure reached around it is checked by nobody. A module calls it before
+// it serves, as it calls Enforcer.Probe for its gRPC server.
+func Fronts(e *enforce.Enforcer, handler http.Handler) error {
+	if l, ok := handler.(*listener); ok && l.e == e {
+		return nil
+	}
+	return errors.New("inprocess: the handler the Connect listener serves is not the enforcer's own: wrap the whole mux in inprocess.Handler, outermost, so no procedure is reached around the check")
+}
+
+var refusal = connect.NewErrorWriter(connect.WithRequireConnectProtocolHeader())
+
+func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	refuse := func(err error) {
+		refused := status.Convert(err)
+		if refusal.IsSupported(r) {
+			_ = refusal.Write(w, r, connect.NewError(connect.Code(refused.Code()), errors.New(refused.Message())))
+			return
+		}
+		enforce.RefuseHTTP(w, err)
+	}
+	if err := enforce.CanonicalPath(r.URL.Path, r.URL.EscapedPath()); err != nil {
+		refuse(status.Error(codes.InvalidArgument, err.Error()))
+		return
+	}
+	// The request as it arrived, which is what a refusal made before the
+	// authority is asked names, and the procedure a POST is a call to.
+	arrived := r.Method + " " + r.URL.Path
+	method := arrived
+	if r.Method == http.MethodPost {
+		method = r.URL.Path
+	}
+	md := metadata.MD{}
+	if values := r.Header.Values(enforce.WorkContextKey); len(values) > 0 {
+		md.Set(enforce.WorkContextKey, values...)
+	}
+	ctx, expires, err := l.e.ContextOf(r.Context(), md, arrived, method)
+	if err != nil {
+		refuse(err)
+		return
+	}
+	ctx, cancel := context.WithDeadline(ctx, expires)
+	defer cancel()
+	l.next.ServeHTTP(w, r.WithContext(ctx))
 }
 
 // Authenticator makes a hop.Verifier the keys the in-process check

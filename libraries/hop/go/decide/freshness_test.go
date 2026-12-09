@@ -10,6 +10,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-client/go/enforce/checker"
 	authorityv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/authority/v1"
 	"github.com/codefly-dev/authority/libraries/hop/go"
+	"github.com/codefly-dev/authority/libraries/hop/go/hoptest"
 	core "github.com/codefly-dev/core/workcontext"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -27,7 +28,7 @@ type declaring struct {
 	asked     int
 }
 
-func (d *declaring) Check(context.Context, *authorityv1.CheckRequest, ...grpc.CallOption) (*authorityv1.CheckResponse, error) {
+func (d *declaring) Check(_ context.Context, in *authorityv1.CheckRequest, _ ...grpc.CallOption) (*authorityv1.CheckResponse, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.down {
@@ -37,7 +38,7 @@ func (d *declaring) Check(context.Context, *authorityv1.CheckRequest, ...grpc.Ca
 	if d.revoked {
 		return nil, status.Error(codes.PermissionDenied, "the capability was revoked")
 	}
-	return &authorityv1.CheckResponse{Context: &authorityv1.WorkContextV1{Audience: "model", OwnerPrincipalId: "maya", ExpiresAtUnix: 1_800_003_600, ReplayPolicy: core.ReplayIdempotent}, FreshnessSeconds: d.freshness, DecisionId: "decision-1"}, nil
+	return &authorityv1.CheckResponse{Context: hoptest.Checked(in.GetToken()), FreshnessSeconds: d.freshness, DecisionId: "decision-1"}, nil
 }
 
 func (d *declaring) set(edit func(*declaring)) {
@@ -48,8 +49,10 @@ func (d *declaring) set(edit func(*declaring)) {
 
 // freshHop is a hop's decision over authority that keeps answers on a clock
 // the test moves, as forward.New configures it on the wall clock.
-func freshHop(authority *declaring) (func() error, func(time.Duration)) {
-	now := time.Unix(1_800_000_000, 0)
+func freshHop(t *testing.T, authority *declaring) (func() error, func(time.Duration)) {
+	t.Helper()
+	token := hoptest.New(t).Issue(t, "model")
+	now := time.Now()
 	var mu sync.Mutex
 	clock := func() time.Time {
 		mu.Lock()
@@ -60,8 +63,8 @@ func freshHop(authority *declaring) (func() error, func(time.Duration)) {
 		Routes: testRoutes("model", "GET /v1/model/profiles"), Modules: map[string]bool{"model": true},
 		Answers: &enforce.Answers{Authority: checker.Of(authority), Now: clock}}
 	decide := func() error {
-		decision, err := d.Decide(context.Background(), "GET /v1/model/profiles", metadata.Pairs(hop.WorkContextKey, "x"))
-		if err == nil && (decision.Module != "model" || decision.Identity.Owner != "maya" || decision.Route == nil) {
+		decision, err := d.Decide(context.Background(), "GET /v1/model/profiles", metadata.Pairs(hop.WorkContextKey, token))
+		if err == nil && (decision.Module != "model" || decision.Identity.Owner != core.FixturePrincipal || decision.Route == nil) {
 			return status.Error(codes.Internal, "an admitted decision lost its module, identity or route")
 		}
 		return err
@@ -78,7 +81,7 @@ func freshHop(authority *declaring) (func() error, func(time.Duration)) {
 // bound, never later, and on the next call when the method declares none.
 func TestTheHopRefusesARevokedPrincipalWithinTheDeclaredFreshness(t *testing.T) {
 	authority := &declaring{freshness: 30}
-	decide, advance := freshHop(authority)
+	decide, advance := freshHop(t, authority)
 	if err := decide(); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +96,7 @@ func TestTheHopRefusesARevokedPrincipalWithinTheDeclaredFreshness(t *testing.T) 
 	}
 
 	live := &declaring{}
-	decide, _ = freshHop(live)
+	decide, _ = freshHop(t, live)
 	if err := decide(); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +110,7 @@ func TestTheHopRefusesARevokedPrincipalWithinTheDeclaredFreshness(t *testing.T) 
 // it already verified only inside the method's declared freshness.
 func TestTheHopServesNothingStaleWhenTheAuthorityCannotBeReached(t *testing.T) {
 	live := &declaring{}
-	decide, _ := freshHop(live)
+	decide, _ := freshHop(t, live)
 	if err := decide(); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +120,7 @@ func TestTheHopServesNothingStaleWhenTheAuthorityCannotBeReached(t *testing.T) {
 	}
 
 	authority := &declaring{freshness: 30}
-	decide, advance := freshHop(authority)
+	decide, advance := freshHop(t, authority)
 	if err := decide(); err != nil {
 		t.Fatal(err)
 	}
@@ -138,8 +141,9 @@ func TestADeciderWithNoKeptAnswersAsksEveryCall(t *testing.T) {
 	authority := &declaring{freshness: 30}
 	d := Decider{Authority: authority, AudienceOf: func(string) (string, error) { return "model", nil },
 		Routes: testRoutes("model", "GET /v1/model/profiles"), Modules: map[string]bool{"model": true}}
+	token := hoptest.New(t).Issue(t, "model")
 	for range 3 {
-		if _, err := d.Decide(context.Background(), "GET /v1/model/profiles", metadata.Pairs(hop.WorkContextKey, "x")); err != nil {
+		if _, err := d.Decide(context.Background(), "GET /v1/model/profiles", metadata.Pairs(hop.WorkContextKey, token)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -152,14 +156,15 @@ func TestADeciderWithNoKeptAnswersAsksEveryCall(t *testing.T) {
 // admitted it; the authority recorded nothing for it.
 func TestTheHopReportsACallItServedOnAKeptAnswer(t *testing.T) {
 	authority := &declaring{freshness: 30}
-	now := time.Unix(1_800_000_000, 0)
+	now := time.Now()
 	var reused []enforce.Reuse
 	d := Decider{Authority: authority, AudienceOf: func(string) (string, error) { return "model", nil },
 		Routes: testRoutes("model", "GET /v1/model/profiles"), Modules: map[string]bool{"model": true},
 		Answers: &enforce.Answers{Authority: checker.Of(authority), Now: func() time.Time { return now },
 			Reused: func(_ context.Context, r enforce.Reuse) { reused = append(reused, r) }}}
+	token := hoptest.New(t).Issue(t, "model")
 	for range 3 {
-		if _, err := d.Decide(context.Background(), "GET /v1/model/profiles", metadata.Pairs(hop.WorkContextKey, "x")); err != nil {
+		if _, err := d.Decide(context.Background(), "GET /v1/model/profiles", metadata.Pairs(hop.WorkContextKey, token)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -173,7 +178,7 @@ func TestTheHopReportsACallItServedOnAKeptAnswer(t *testing.T) {
 func TestTheHopRefusesAnAnswerThatNamesNoVerifiedContext(t *testing.T) {
 	d := Decider{Authority: hollow{}, AudienceOf: func(string) (string, error) { return "model", nil },
 		Routes: testRoutes("model", "GET /v1/model/profiles"), Modules: map[string]bool{"model": true}}
-	decision, err := d.Decide(context.Background(), "GET /v1/model/profiles", metadata.Pairs(hop.WorkContextKey, "x"))
+	decision, err := d.Decide(context.Background(), "GET /v1/model/profiles", metadata.Pairs(hop.WorkContextKey, hoptest.New(t).Issue(t, "model")))
 	if status.Code(err) != codes.Unavailable || decision.Module != "" || decision.Route != nil {
 		t.Fatalf("an empty answer was admitted: %+v %v", decision, err)
 	}

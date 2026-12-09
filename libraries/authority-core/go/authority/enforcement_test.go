@@ -295,6 +295,37 @@ func TestALongerFreshnessWaitsForTheConsentOfEachSolutionThatReachesTheMethod(t 
 	}
 }
 
+// A capability whose last hop exercised a declared service dependency is
+// asked about on every call, whatever the method it reaches declares: the
+// declaration and its approval are read live, so a withdrawn approval is
+// seen on the next call. The same method reached on a person's own grants
+// is answered its declared freshness.
+func TestADependencyHopIsNeverReusableWhateverItsMethodDeclares(t *testing.T) {
+	h := dependencyHarness(t)
+	vault := depVault()
+	vault.Generation = 2
+	get := vault.Methods[depGet]
+	get.FreshnessSeconds = 30
+	vault.Methods[depGet] = get
+	if _, err := h.svc.ApplyModule(h.ctx, vault); err != nil {
+		t.Fatal(err)
+	}
+	child := h.must(h.consume(h.atDesk("maya", "front"), decide.DependencyPrefix+depSummarize))
+	if _, _, refusal, err := h.svc.CheckMethod(h.ctx, child.Token, "vault", depGet, false); err != nil || refusal != nil {
+		t.Fatalf("the vault refuses the approved dependency: %v %v", err, refusal)
+	}
+	if seconds, err := h.svc.ReusableFor(h.ctx, child.Context, "vault", depGet); err != nil || seconds != 0 {
+		t.Fatalf("a dependency hop's answer at a method declaring 30s is reusable for %ds (%v), want 0: its approval is read on every call", seconds, err)
+	}
+	// The declared freshness is the method's, for a call that is no
+	// dependency hop: the vault's own work.
+	own := own()
+	own.Audience = "vault"
+	if seconds, err := h.svc.ReusableFor(h.ctx, own, "vault", depGet); err != nil || seconds != 30 {
+		t.Fatalf("the vault's own work at the same method is reusable for %ds (%v), want the declared 30", seconds, err)
+	}
+}
+
 // The in-process profile trusts the module's own process to run the check,
 // so a host says which modules it extends that trust to: a delivery naming
 // the profile from any other module is refused, whatever else the host
@@ -320,6 +351,112 @@ func TestOnlyAModuleTheHostListsMayNameTheInProcessProfile(t *testing.T) {
 	}
 	if _, err := h.svc.ApplyModule(h.ctx, served("behind", domain.EnforcementHop, 1)); err != nil {
 		t.Fatalf("the hop profile needs no listing: %v", err)
+	}
+}
+
+// A re-read that changes the held generation is a redelivery that keeps its
+// generation, and is held to the host's rules as any delivery is: it cannot
+// name the in-process profile for a module the host never listed, nor drop
+// the profile a host requires. Only the held declaration read again
+// unchanged composes as it was taken.
+func TestAReReadIsHeldToTheHostsEnforcementRules(t *testing.T) {
+	h := bareHarness(t)
+	from := func(profile string) domain.Module {
+		m := served("notes", profile, 1)
+		m.Source = "sha256:delivery-1"
+		return m
+	}
+	held := func(svc *authority.Service) string {
+		t.Helper()
+		var m domain.Module
+		if err := h.store.Read(h.ctx, func(tx authority.Tx) (err error) { m, err = tx.Module("notes"); return err }); err != nil {
+			t.Fatal(err)
+		}
+		return m.Enforcement
+	}
+	// This host lists no module.
+	if _, err := h.svc.ApplyModule(h.ctx, from("")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.svc.RereadModule(h.ctx, from(domain.EnforcementInProcess))
+	code(t, err, domain.Denied)
+	refused(t, err, `notes declares the "in-process" enforcement profile, which this host permits only to the modules it lists`)
+	if got := held(h.svc); got != "" {
+		t.Fatalf("a re-read composed notes under %q on a host that lists no module", got)
+	}
+	// The held declaration read again unchanged is a replay.
+	if changed, err := h.svc.RereadModule(h.ctx, from("")); err != nil || changed {
+		t.Fatalf("the held declaration read again: changed %v, %v", changed, err)
+	}
+
+	// A host that requires a profile: a re-read cannot drop the one held.
+	cfg := h.cfg
+	cfg.RequireEnforcement = true
+	requiring, err := authority.New(memstore.New(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := requiring.ApplyModule(h.ctx, from(domain.EnforcementHop)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = requiring.RereadModule(h.ctx, from(""))
+	code(t, err, domain.Denied)
+	refused(t, err, "notes serves 3 method(s) and declares no enforcement profile")
+}
+
+// The in-process profile is the host's standing trust in a module's own
+// process, not a fact about a generation: a module composed under it while
+// the host listed it is refused, by name, the next time its delivery is read
+// once the host lists it no longer, and the host can ask which they are.
+func TestAModuleTheHostNoLongerListsIsNotComposedInProcessAgain(t *testing.T) {
+	h := bareHarness(t)
+	listed := true
+	cfg := h.cfg
+	cfg.PermitsInProcess = func(module string) bool { return listed && module == "notes" }
+	svc, err := authority.New(h.store, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := served("notes", domain.EnforcementInProcess, 1)
+	notes.Source = "sha256:delivery-1"
+	if _, err := svc.ApplyModule(h.ctx, notes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ApplyModule(h.ctx, served("behind", domain.EnforcementHop, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if unpermitted, err := svc.UnpermittedInProcess(h.ctx); err != nil || len(unpermitted) != 0 {
+		t.Fatalf("a listed module is named as unpermitted: %v %v", unpermitted, err)
+	}
+
+	listed = false // the host withdraws the permission
+	if unpermitted, err := svc.UnpermittedInProcess(h.ctx); err != nil || len(unpermitted) != 1 || unpermitted[0] != "notes" {
+		t.Fatalf("the module held in-process that the host no longer lists is %v (%v), want notes", unpermitted, err)
+	}
+	for name, read := range map[string]func() error{
+		"delivered again":      func() error { return second(svc.ApplyModule(h.ctx, notes)) },
+		"read again":           func() error { return second(svc.RereadModule(h.ctx, notes)) },
+		"asked before applied": func() error { return svc.Admit(h.ctx, notes) },
+		"its next generation": func() error {
+			next := notes
+			next.Generation = 2
+			return second(svc.ApplyModule(h.ctx, next))
+		},
+	} {
+		err := read()
+		if err == nil {
+			t.Fatalf("%s: a module the host no longer lists composed under the in-process profile", name)
+		}
+		code(t, err, domain.Denied)
+		refused(t, err, "which this host permits only to the modules it lists, and notes is not one")
+	}
+	// The same delivery naming the hop is a redelivery the host takes.
+	behindHop := served("notes", domain.EnforcementHop, 2)
+	if _, err := svc.ApplyModule(h.ctx, behindHop); err != nil {
+		t.Fatalf("the module, redelivered behind the hop, was refused: %v", err)
+	}
+	if unpermitted, err := svc.UnpermittedInProcess(h.ctx); err != nil || len(unpermitted) != 0 {
+		t.Fatalf("still named unpermitted once behind the hop: %v %v", unpermitted, err)
 	}
 }
 
