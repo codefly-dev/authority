@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -164,11 +165,17 @@ const reconcileTimeout = 5 * time.Second
 // refused when the store opens: state is never read as less than it was.
 const imageVersion = 1
 
-// image is every record the authority writes (the store's state), as it is
-// journaled. Identity (organizations, people, teams) is the host's own data
-// and is not here: the host seeds it again when it starts.
+// image is everything the store holds, as it is journaled: every record the
+// authority writes, and the identity the host seeded and changed
+// (organizations, memberships, teams). Identity is the host's own data, and
+// it is here all the same: a host that seeded it again at each start would
+// put back the member an administrator removed. The host seeds an empty
+// store once and reads it from then on.
 type image struct {
 	Version         int
+	Organizations   map[string]domain.Organization      `json:",omitempty"`
+	People          map[string]map[string]domain.Person `json:",omitempty"`
+	Teams           map[string]map[string]bool          `json:",omitempty"`
 	Modules         map[string]moduleRecord
 	Installations   map[string]domain.Installation
 	Grants          map[string][]domain.RoleGrant
@@ -183,9 +190,16 @@ type image struct {
 	Views           map[string]domain.RoleView
 	Access          []domain.AccessGrant
 	AccessRevisions map[string]uint64
+	// Suspensions are the kill switches, lifted ones included, and the order
+	// they were placed in.
+	Suspensions     map[string]domain.Suspension `json:",omitempty"`
+	SuspensionOrder []string                     `json:",omitempty"`
 	// Marks are the host's own flags (Store.Mark): what it has done once and
 	// must not do again after a restart.
 	Marks map[string]bool `json:",omitempty"`
+	// Records are the host's own records (RecordWriter): what it must hold
+	// across a restart beside the authority's (its ended sessions).
+	Records map[string][]byte `json:",omitempty"`
 }
 
 // moduleRecord is a module with the two fields its JSON form leaves out of
@@ -224,6 +238,8 @@ func (s *Store) encode() ([]byte, error) {
 			cmp.Compare(a.Version, b.Version), cmp.Compare(a.Subject.Kind, b.Subject.Kind), cmp.Compare(a.Subject.ID, b.Subject.ID))
 	})
 	return json.Marshal(image{Version: imageVersion,
+		Organizations: s.orgs, People: s.people, Teams: s.teams,
+		Suspensions: s.suspensions, SuspensionOrder: s.suspensionOrder, Records: s.records,
 		Modules: recordsOf(s.modules), Installations: s.installations, Grants: s.grants, Revisions: s.revisions,
 		PersonEpochs: s.personEpochs, GrantEpochs: s.grantEpochs, OwnerAware: s.ownerAware, Delegations: s.delegations,
 		Tombstones: s.tombstones, Clients: s.clients, Approved: recordsOf(s.approved), Views: s.views,
@@ -249,6 +265,9 @@ func (s *Store) decode(data []byte) error {
 	s.clients, s.views = orEmpty(in.Clients, fresh.clients), orEmpty(in.Views, fresh.views)
 	s.accessRevisions = orEmpty(in.AccessRevisions, fresh.accessRevisions)
 	s.marks = orEmpty(in.Marks, fresh.marks)
+	s.orgs, s.people, s.teams = orEmpty(in.Organizations, fresh.orgs), orEmpty(in.People, fresh.people), orEmpty(in.Teams, fresh.teams)
+	s.suspensions, s.suspensionOrder = orEmpty(in.Suspensions, fresh.suspensions), in.SuspensionOrder
+	s.records = orEmpty(in.Records, fresh.records)
 	s.access = fresh.access
 	for _, g := range in.Access {
 		s.access[g.AccessKey] = g
@@ -266,8 +285,9 @@ func orEmpty[K comparable, V any](read, empty map[K]V) map[K]V {
 // Open is a store whose every commit is journaled before it stands, opened
 // on what the journal holds: the authority's own records (modules,
 // installations and what each owns, role grants, revisions and epochs,
-// delegations, clients, approved declarations, role views, access grants)
-// survive the process. A transaction is still one lock and one snapshot in
+// delegations, clients, approved declarations, role views, suspensions,
+// access grants), the identity the host seeded and changed, and the host's
+// marks and records survive the process. A transaction is still one lock and one snapshot in
 // memory; a commit the journal did not take is undone and its error
 // answered, so nothing stands in memory that a restart would lose.
 //
@@ -281,8 +301,16 @@ func orEmpty[K comparable, V any](read, empty map[K]V) map[K]V {
 // memory: a revision minimum taken before a restart is of an epoch no longer
 // served.
 func Open(ctx context.Context, journal Journal) (*Store, error) {
+	return OpenWith(ctx, journal, nil)
+}
+
+// OpenWith is Open, telling onStop once when the store stops serving for
+// good (ErrStopped). A process that serves from the store ends there: it
+// refuses everything from then on, a revocation included, and only a
+// restart, which opens on the journal again, serves and revokes again.
+func OpenWith(ctx context.Context, journal Journal, onStop func(error)) (*Store, error) {
 	s := New()
-	writer, data, err := Hold(ctx, journal, nil)
+	writer, data, err := Hold(ctx, journal, onStop)
 	if err != nil {
 		return nil, err
 	}
@@ -347,15 +375,36 @@ func (s *Store) Marked(key string) bool {
 	return s.marks[key]
 }
 
-// Mark sets key, journaled as any write is.
-func (s *Store) Mark(ctx context.Context, key string) error {
-	return s.Write(ctx, func(t authority.Tx) error { t.(tx).s.marks[key] = true; return nil })
+// Mark sets every key in one transaction, journaled as any write is. On a
+// journaled store it also commits what the host seeded since the last
+// transaction (PutPerson and the like), which is how a host makes its
+// seeding durable.
+func (s *Store) Mark(ctx context.Context, keys ...string) error {
+	return s.Write(ctx, func(t authority.Tx) error {
+		for _, key := range keys {
+			t.(tx).s.marks[key] = true
+		}
+		return nil
+	})
 }
 
 // Unmarker is the transaction of this store, for a host that clears a mark
 // in the transaction that makes it stale (an uninstall, through the
 // journal hook).
-type Unmarker interface{ Unmark(key string) }
+type Unmarker interface {
+	Unmark(key string)
+	UnmarkPrefix(prefix string)
+}
+
+// UnmarkPrefix clears every mark that starts with prefix in this transaction.
+func (t tx) UnmarkPrefix(prefix string) {
+	t.mustWrite()
+	for key := range t.s.marks {
+		if strings.HasPrefix(key, prefix) {
+			delete(t.s.marks, key)
+		}
+	}
+}
 
 // Unmark clears key in this transaction.
 func (t tx) Unmark(key string) {
@@ -364,13 +413,105 @@ func (t tx) Unmark(key string) {
 }
 
 // MemberWriter is the transaction of this store, for a host whose directory
-// is the store: a member's teams are written in the transaction that ends
-// what they were issued, and undone with it. OnRollback registers what else
-// the host must put back if the transaction does not commit (its own record
-// beside the member's).
+// is the store: a member, a team or a person is written or removed in the
+// transaction that ends what they were issued, and undone with it. OnRollback
+// registers what else the host must put back if the transaction does not
+// commit (its own record beside the member's).
+//
+// It is how a host changes identity while it serves. The store's own
+// PutOrganization, PutPerson, PutTeam and the deletes beside them are
+// seeding: on a journaled store they are committed with the next transaction
+// and not before, so a change made through them alone can be lost with the
+// process while the revocation that followed it was not yet made.
 type MemberWriter interface {
 	PutMember(domain.Person)
+	DeleteMember(organization, id string)
+	DeletePerson(id string)
+	PutTeam(organization, id string)
+	DeleteTeam(organization, id string)
 	OnRollback(func())
+}
+
+// RecordWriter is the transaction of this store, for a host that keeps a
+// record of its own beside the authority's: journaled with the transaction,
+// undone with it, and read back when the store opens (Store.Record).
+type RecordWriter interface {
+	Record(key string) []byte
+	PutRecord(key string, value []byte)
+}
+
+// Record is the host's record under key, or nil.
+func (s *Store) Record(key string) []byte {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Clone(s.records[key])
+}
+
+// Record is the host's record under key as this transaction sees it.
+func (t tx) Record(key string) []byte { return slices.Clone(t.s.records[key]) }
+
+// PutRecord keeps value under key in this transaction; a nil value forgets
+// the key.
+func (t tx) PutRecord(key string, value []byte) {
+	t.mustWrite()
+	if value == nil {
+		delete(t.s.records, key)
+		return
+	}
+	t.s.records[key] = slices.Clone(value)
+}
+
+// DeleteMember removes a person from one organization in this transaction.
+func (t tx) DeleteMember(organization, id string) {
+	t.mustWrite()
+	before, existed := t.s.people[id][organization]
+	if !existed {
+		return
+	}
+	t.s.undo = append(t.s.undo, func() {
+		if t.s.people[id] == nil {
+			t.s.people[id] = map[string]domain.Person{}
+		}
+		t.s.people[id][organization] = before
+	})
+	delete(t.s.people[id], organization)
+	if len(t.s.people[id]) == 0 {
+		delete(t.s.people, id)
+	}
+}
+
+// DeletePerson removes a person from every organization in this transaction.
+func (t tx) DeletePerson(id string) {
+	t.mustWrite()
+	before, existed := t.s.people[id]
+	if !existed {
+		return
+	}
+	t.s.undo = append(t.s.undo, func() { t.s.people[id] = before })
+	delete(t.s.people, id)
+}
+
+// PutTeam records a team of the directory in this transaction.
+func (t tx) PutTeam(organization, id string) {
+	t.mustWrite()
+	if t.s.teams[organization][id] {
+		return
+	}
+	t.s.undo = append(t.s.undo, func() { delete(t.s.teams[organization], id) })
+	if t.s.teams[organization] == nil {
+		t.s.teams[organization] = map[string]bool{}
+	}
+	t.s.teams[organization][id] = true
+}
+
+// DeleteTeam removes a team of the directory in this transaction.
+func (t tx) DeleteTeam(organization, id string) {
+	t.mustWrite()
+	if !t.s.teams[organization][id] {
+		return
+	}
+	t.s.undo = append(t.s.undo, func() { t.s.teams[organization][id] = true })
+	delete(t.s.teams[organization], id)
 }
 
 // OnRollback runs undo if this transaction fails or is not journaled.

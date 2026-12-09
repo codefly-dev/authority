@@ -57,6 +57,8 @@ type Store struct {
 	// transaction puts back beyond the snapshot (PutMember).
 	marks map[string]bool
 	undo  []func()
+	// records are the host's journaled records (RecordWriter).
+	records map[string][]byte
 }
 
 // New is an empty store.
@@ -68,7 +70,7 @@ func New() *Store {
 		revisions: map[string]uint64{}, personEpochs: map[string]uint64{}, grantEpochs: map[string]uint64{},
 		ownerAware: map[string]uint64{}, delegations: map[string]domain.Delegation{}, tombstones: map[string]domain.Tombstone{},
 		clients: map[string]domain.Client{}, teams: map[string]map[string]bool{}, approved: map[string]domain.Module{},
-		views: map[string]domain.RoleView{}, suspensions: map[string]domain.Suspension{}, marks: map[string]bool{},
+		views: map[string]domain.RoleView{}, suspensions: map[string]domain.Suspension{}, marks: map[string]bool{}, records: map[string][]byte{},
 		access: map[domain.AccessKey]domain.AccessGrant{}, accessRevisions: map[string]uint64{},
 	}
 }
@@ -137,6 +139,7 @@ type state struct {
 	access          map[domain.AccessKey]domain.AccessGrant
 	accessRevisions map[string]uint64
 	marks           map[string]bool
+	records         map[string][]byte
 }
 
 func (s *Store) snapshot() state {
@@ -148,7 +151,7 @@ func (s *Store) snapshot() state {
 		revisions: maps.Clone(s.revisions), personEpochs: maps.Clone(s.personEpochs), grantEpochs: maps.Clone(s.grantEpochs),
 		ownerAware: maps.Clone(s.ownerAware), delegations: maps.Clone(s.delegations), tombstones: maps.Clone(s.tombstones), clients: maps.Clone(s.clients),
 		approved: maps.Clone(s.approved), views: maps.Clone(s.views), suspensions: maps.Clone(s.suspensions), suspensionOrder: s.suspensionOrder,
-		access: maps.Clone(s.access), accessRevisions: maps.Clone(s.accessRevisions), marks: maps.Clone(s.marks)}
+		access: maps.Clone(s.access), accessRevisions: maps.Clone(s.accessRevisions), marks: maps.Clone(s.marks), records: maps.Clone(s.records)}
 }
 
 func (s *Store) restore(b state) {
@@ -161,6 +164,7 @@ func (s *Store) restore(b state) {
 	s.suspensions, s.suspensionOrder = b.suspensions, b.suspensionOrder
 	s.access, s.accessRevisions = b.access, b.accessRevisions
 	s.marks = b.marks
+	s.records = b.records
 }
 
 // PutOrganization, PutPerson and DeletePerson seed and change

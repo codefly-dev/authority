@@ -60,8 +60,11 @@ type PublishedKey struct {
 //     before Retention has passed (a host states its Config.MaxTTL plus
 //     its clock skew allowance);
 //   - Withdraw removes a previous key at once, for a key that must no
-//     longer be believed: everything it signed is refused from the next
-//     verification.
+//     longer be believed: this authority refuses everything it signed from
+//     its next verification. A verifier that holds the key set goes on
+//     believing it until it reads Keys again (the hop: five minutes, fifteen
+//     when the authority cannot be read), never past the capability's own
+//     expiry.
 //
 // It answers the core's verification keys (VerificationKeySource) live, and
 // tells the core which key signs (OnPromote, set to Service.UseSigningKey).
@@ -218,7 +221,9 @@ func (k *Keyring) Retire() []string {
 }
 
 // Withdraw stops publishing a previous key at once, whatever Retention
-// says: every capability it signed is refused from the next verification.
+// says: every capability it signed is refused by this authority from its
+// next verification, and by a verifier that holds the key set once it has
+// read Keys again.
 // It is the answer to a key that must no longer be believed. The current
 // key is never withdrawn (rotate first), and a next key is dropped with
 // DropNext.

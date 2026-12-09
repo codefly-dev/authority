@@ -89,6 +89,23 @@ func TestEveryFieldOfEveryRecordSurvivesTheJournal(t *testing.T) {
 	before.access[grant.AccessKey] = grant
 	before.accessRevisions["acme"] = 7
 	before.marks["seeded"] = true
+	suspension := filled[domain.Suspension](&n)
+	before.suspensions[suspension.ID], before.suspensionOrder = suspension, []string{suspension.ID}
+	before.records["ended"] = []byte("sessions")
+	organization, person := filled[domain.Organization](&n), filled[domain.Person](&n)
+	before.orgs[organization.ID] = organization
+	before.people[person.ID] = map[string]domain.Person{person.Organization: person}
+	before.teams[organization.ID] = map[string]bool{"readers": true}
+
+	// Every map and list the store snapshots holds something here: a field
+	// added to the store and not to this test fails it, before a restart
+	// drops what nothing compared.
+	written := reflect.ValueOf(before.snapshot())
+	for i := range written.NumField() {
+		if written.Field(i).Len() == 0 {
+			t.Fatalf("the test writes nothing to the store's %s, so it proves nothing of its journaling", written.Type().Field(i).Name)
+		}
+	}
 
 	data, err := before.encode()
 	if err != nil {
@@ -97,6 +114,15 @@ func TestEveryFieldOfEveryRecordSurvivesTheJournal(t *testing.T) {
 	after := New()
 	if err := after.decode(data); err != nil {
 		t.Fatal(err)
+	}
+	if diff := cmp.Diff(before.orgs, after.orgs); diff != "" {
+		t.Fatalf("the journal drops or changes an organization (-written +read):\n%s", diff)
+	}
+	if diff := cmp.Diff(before.people, after.people); diff != "" {
+		t.Fatalf("the journal drops or changes a membership (-written +read):\n%s", diff)
+	}
+	if diff := cmp.Diff(before.teams, after.teams); diff != "" {
+		t.Fatalf("the journal drops or changes a team (-written +read):\n%s", diff)
 	}
 	if diff := cmp.Diff(before.snapshot(), after.snapshot(), protocmp.Transform(), cmp.AllowUnexported(state{})); diff != "" {
 		t.Fatalf("the journal drops or changes a field (-written +read):\n%s", diff)

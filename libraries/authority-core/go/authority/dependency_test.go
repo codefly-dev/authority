@@ -9,6 +9,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/decide"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 )
 
@@ -57,7 +58,12 @@ func depSolution(name string) domain.Module {
 
 func dependencyHarness(t *testing.T) *harness {
 	t.Helper()
-	h := bareHarness(t)
+	return dependencyHarnessOn(t, memstore.New())
+}
+
+func dependencyHarnessOn(t *testing.T, store *memstore.Store) *harness {
+	t.Helper()
+	h := bareHarnessOn(t, store)
 	for _, m := range []domain.Module{depVault(), depDesk(1, "read"), depSolution("front"), depSolution("unreviewed")} {
 		if _, err := h.svc.ApplyModule(h.ctx, m); err != nil {
 			t.Fatal(err)
