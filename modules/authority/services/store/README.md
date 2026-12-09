@@ -12,14 +12,17 @@ is deleted by the local authority.
 **What persists when asked.** With the local authority's `host-profile`
 `DURABILITY=store` (migration 2): `authority_state`, the committed image of
 what the authority wrote (installations and what each owns, role grants,
-revisions, delegations, approved declarations, access grants) and of the
-hop's registrations, each replaced whole at a commit and only by the writer
-that read the previous one; and `spent_capabilities`, the nonce of every
-single-use capability consumed, until its retention passes. With the default
-(`memory`) neither table is written.
+revisions, delegations, suspensions, approved declarations, access grants),
+of identity as the fixture seeded it and the host changed it, of the sessions
+ended, and of the hop's registrations, each replaced whole at a commit and
+only by the writer that read the previous one; `authority_holds`, who holds
+each image and whether they gave it up, beside the session advisory lock
+that makes one process its writer; and `spent_capabilities`, the nonce of
+every single-use capability consumed, until its retention passes. With the
+default (`memory`) none of the three is written.
 
-**What does not.** Who exists and what they hold is the local authority's fixture.
-Sessions are still the local authority's memory.
+**What does not.** Open sessions and the signing key are still the local
+authority's memory.
 
 **How the local authority reaches it.** The local authority declares this service as a
 dependency, so a run starts the store first, and reads

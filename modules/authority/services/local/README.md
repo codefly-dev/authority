@@ -35,12 +35,12 @@ populated-parent fixture or cross-host conformance coverage.
 
 | State | Where | Across a restart |
 |---|---|---|
-| who exists, what they hold, what is installed by fixture | `code/fixtures/<name>.yaml`, selected by the run | re-read: fixture, not state |
+| who exists, what they hold, what is installed by fixture | `code/fixtures/<name>.yaml`, selected by the run; with `DURABILITY=store` the fixture seeds **the store** once, when it is empty | re-read by default: fixture, not state. With `DURABILITY=store` **kept as it was changed**: a role revoked, an installation uninstalled, a team or the organisation left are not brought back, and a fixture edited since adds nothing |
 | the composition: each module's manifest, generation and bindings | memory, re-delivered by the run | re-delivered |
-| delegations, installations and what each owns, role grants, revisions, role views and access grants made at runtime | memory (the core's `memstore`) by default; **the store**, `authority_state`, with `host-profile` `DURABILITY=store` | forgotten by default; **kept** with `DURABILITY=store` |
+| delegations and their revocations, suspensions, installations and what each owns, role grants, revisions, role views and access grants made at runtime | memory (the core's `memstore`) by default; **the store**, `authority_state`, with `host-profile` `DURABILITY=store` | forgotten by default; **kept** with `DURABILITY=store` |
 | single-use capabilities already spent | memory by default; **the store**, `spent_capabilities`, with `DURABILITY=store` | forgotten by default; **kept** with `DURABILITY=store` |
 | the hop's registered admission keys and each instance's pin | memory by default; **the store** with `DURABILITY=store` | forgotten by default; **kept** until each lease lapses |
-| sessions, and the signing key | memory | forgotten: people sign in again, and nothing issued before verifies |
+| sessions, and the signing key | memory; the sessions *ended* are in **the store** with `DURABILITY=store` | forgotten: people sign in again, and nothing issued before verifies. An ended session stays ended |
 | **approvals**: a person's consent to one exact artifact for one installation | **the module's [store](../store/README.md)**, `approvals` table, when the run composes it; memory otherwise | **kept**: a run of the approved artifact is answered after a restart, and a revoked one stays refused |
 
 **How it chooses.** `code/work.go` (`storeFor`) reads the store's
@@ -491,7 +491,15 @@ delivers none boots the same way. `DURABILITY=store` keeps the authority's
 records, the spent single-use capabilities and the hop's registrations in the
 module's store (it refuses to boot when the run composes no store);
 `REQUIRE_BOUND_ADMISSION_KEY=true` refuses a hop credential that binds no
-admission key. An unknown value prevents startup.
+admission key; `SIGNING_KEY_ROTATION=<duration>` rotates the Work Context
+signing key every period with an overlap (`never` by default). An unknown
+value prevents startup.
+
+With `DURABILITY=store` one process serves the store: a second local
+authority started on it refuses to boot, and one that loses its session with
+the store, or cannot learn whether a commit was applied, refuses everything
+and ends its process, so the supervisor's next start opens on the store
+again.
 [docs/production-profile.md](../../../../docs/production-profile.md) states
 what each is for and what a production host needs beyond both.
 

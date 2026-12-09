@@ -2690,12 +2690,23 @@ cases that hold a host to it (`conformance.RunProduction`). In short:
 - **Keys.** `authority.Keyring` publishes the next, current and previous key
   versions through `Keys`: a key is published before it signs, the one it
   replaces verifies while it stays published, and a withdrawn one verifies
-  nothing from the next `Check`.
+  nothing at the authority from its next `Check` (a verifier that holds the
+  key set, as the hop does, refuses it once it has read `Keys` again: within
+  five minutes, fifteen when the authority cannot be read). The rotation is
+  one procedure, `Keyring.Rotate`, which the local authority runs when its
+  `host-profile` states `SIGNING_KEY_ROTATION`.
 - **Durable state.** Installations, what they own and the spent single-use
   capabilities survive a restart. The local authority keeps them in memory by
   default and in its own store with `host-profile` `DURABILITY=store`
   (`memstore.Open`, the store's migration 2): this is the durable ownership
-  the 0.3.1 note above says a host keeps.
+  the 0.3.1 note above says a host keeps. With it the state after a restart
+  is the state before it: the fixture seeds an empty store once and brings
+  back nothing an administrator removed; ended sessions, suspensions, a
+  delegation's revocation and approved dependencies are kept; identity is
+  changed in the transaction that ends what the person was issued; and one
+  process serves the store (a second is refused, and one that loses its hold
+  or cannot learn whether a commit was applied stops and ends, so a
+  revocation is never the write that stays refused).
 - **The hop's admission key.** The window the 0.3.4 note above leaves open (a
   captured hop credential registering first) is closed when the launcher
   binds the key in the credential (`native.Subject.Key`):
@@ -2718,7 +2729,8 @@ and Python replay-store suites create their test state there, as in CI.
 `AUTHORITY_STORE_TEST_DATABASE_URL`, an owner login that may create databases,
 runs the local authority's own store tests (approvals, the durable journal and
 replay store, the service restarted over its store, the production profile on
-Postgres); unset, those are skipped by name and the rest still runs.
+Postgres); unset, those are skipped by name and the rest still runs, except
+in CI (`CI` set), where an unset variable fails the run.
 
 The gate checks every tracked Go module with vet and the race detector, the
 ordinary-build reach performance guard, both language clients, the role plan
@@ -2799,14 +2811,21 @@ added without a profile fails by name when it runs, and
 `AUTHORITY_STORE_TEST_DATABASE_URL` names a Postgres, the test binary claims
 it and `RunProduction` drives the local authority with its records and its
 replay store in that Postgres, as `host-profile` `DURABILITY=store` keeps
-them. CI names one. Without it the claim is the first three and the
+them. CI names one, and a run in CI that names none fails before a test
+runs. Outside CI, without it, the claim is the first three and the
 production tests are skipped by name: the default local authority (memory)
-does not meet the restart case and is never said to.
+does not meet the restart cases and is never said to.
 
-**The `production` profile holds three cases** behind `RunProduction`: a key
-rotation that overlaps, a restart that keeps installations and spent
-single-use capabilities, and a person removed from an identity-provider
-group losing the team's roles on the next check. It holds none yet for
+**The `production` profile holds nine cases** behind `RunProduction`: a key
+rotation that overlaps; a restart that keeps installations and spent
+single-use capabilities; one that brings back nothing that was removed (a
+revoked role, an uninstalled installation, a role the host's own seed gave);
+a session ended before a restart staying ended; a suspension standing and a
+lifted one staying lifted; a revoked delegation staying revoked; a second
+process over the durable state refused while the first serves; a person
+removed from an identity-provider group losing the team's roles on the next
+check; and the team holding what the provider last said across a restart.
+It holds none yet for
 sign-in by a real identity provider; `docs/production-profile.md` lists what
 no case holds.
 

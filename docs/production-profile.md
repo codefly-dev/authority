@@ -65,7 +65,45 @@ is the rule in one place:
   `Retention`, which a host sets to its `Config.MaxTTL` (fifteen minutes by
   default) plus its clock allowance;
 - `Withdraw` removes a previous key at once, for a key that must no longer be
-  believed. Everything it signed is refused from the next `Check`.
+  believed. The authority refuses everything it signed from its next `Check`.
+  A verifier that holds the key set does not hear of it at once: it goes on
+  admitting what the key signed until it reads `Keys` again. The hop reads
+  them every five minutes and keeps a set it cannot refresh for fifteen
+  (`keyMaxAge`, `keyStale` in `libraries/hop/go/hop.go`), so a withdrawn key
+  is believed for up to five minutes by a hop that reaches the authority, for
+  up to fifteen by one that does not, and never past the capability's own
+  expiry (`Config.MaxTTL`, fifteen minutes by default). A host that must stop
+  a key sooner than that also moves what the capabilities depend on (a
+  suspension, a revocation), which every check reads.
+
+**The procedure.** One rotation is three steps, each taken when it is due,
+and `Keyring.Rotate` (`libraries/authority-core/go/authority/rotation.go`) is
+all three, so that no host writes its own:
+
+1. *Publish.* When the current key has signed for the host's period, the key
+   service creates a version (`KeyService.NewVersion`) and it is published as
+   next. It signs nothing.
+2. *Promote.* Once it has been published for `Prepublication`, it signs, and
+   the key it replaces is published as previous.
+3. *Retire.* Once that key has been previous for `Retention`, it is published
+   no more.
+
+A host calls `Rotate` on a timer with its key service and its period; a call
+that arrives late takes one step, never two, so a key is never created and
+promoted together. A host whose key service lists versions and whose process
+restarts between steps rebuilds the ring with `RestoreKeyring` instead, which
+holds the same three steps across restarts from the record the last process
+left (`Keyring.Record`).
+
+The local authority runs the procedure when its host profile states a period:
+`SIGNING_KEY_ROTATION=24h` in `configurations/local/host-profile.env` (the
+default is `never`). It has no key service, so each version is a key generated
+in the process; it publishes a next key fifteen minutes before it signs and
+keeps the replaced one published for twenty minutes, and refuses to start on
+a period shorter than that overlap. Each step is logged. To withdraw a key
+that must no longer be believed, an operator rotates first (so another key
+signs) and then withdraws the previous one; the local authority's keys are a
+run's own, so there it is a restart.
 
 `Keys` publishes every version in the ring. `PublicKey` carries no state
 field and needs none: a verifier trusts every key published, and only the
@@ -83,11 +121,12 @@ A restart must not change what anyone holds.
 
 | State | Local profile | Production |
 |---|---|---|
-| modules, installations and what each owns, role grants, revisions and epochs, delegations, approved declarations, role views, access grants | the process | a store every replica shares, held to `storetest.Run` and `storetest.RunAccess` |
+| modules, installations and what each owns (the approved dependencies with them), role grants, revisions and epochs, delegations and their revocations, suspensions, approved declarations, role views, access grants | the process | a store every replica shares, held to `storetest.Run` and `storetest.RunAccess` |
 | single-use capabilities already spent | the process | a replay store every replica shares (`authority.Config.Replay`) |
 | the hop's registered admission keys and each instance's pin | the process | kept, or made unnecessary by the bound key below |
 | approvals of artifacts | the store, when composed | the store |
-| the session ledger, ended sessions included | the process | durable: see the gap below |
+| the ended sessions, for at least the longest capability lifetime | the process | durable (`RunProduction` holds it) |
+| who writes the state | one process | one process, or replicas over a store they share: never two processes each deciding from its own memory |
 
 `authority.Config.Replay` has no default for this reason: a host names its
 replay store. A capability's nonce is retained until the capability's own
@@ -114,26 +153,64 @@ Approvals were already kept, in the authority's store.
 - **the authority's records.** `memstore.Open` journals every commit before
   it stands and reopens on what the journal holds; `postgres.Journal` is the
   journal. A commit the store refuses is undone in memory and its error
-  answered, so nothing stands that a restart would lose. The fixture and the
-  composition load over the journaled state and change nothing;
+  answered, so nothing stands that a restart would lose. Suspensions,
+  delegations and their revocations, and the dependencies an administrator
+  approved are records like the rest;
+- **identity as the host changed it.** Organisations, people and their teams
+  are journaled with the records. A person taken out of a team or a group, or
+  out of the organisation, is written in the transaction that ends what they
+  were issued (`Service.PeopleChangedWith`, `Service.ApplyVerifiedGroups`):
+  both stand or neither does, wherever the process dies;
+- **ended sessions.** A session ended is kept until nothing issued under it
+  can be alive (the longest capability lifetime plus five minutes), so what
+  it was issued stays refused by the process that starts next;
 - **spent capabilities.** `postgres.Replay`, one statement per capability;
 - **the hop's registrations.** `issuer.KeepAdmissions`.
 
-This is a single-process store, and says so: a second process over the same
-journal is refused its first write (`memstore.ErrJournalMoved`). It makes the
-reference host restartable; it is not the store a host with replicas uses.
-That host keeps a relational store and holds it to `storetest`, as Accounts
-does. The local signing key is still per run, so capabilities do not survive a
-local restart even with `DURABILITY=store`; the installations, grants and
-spent nonces do.
+**The state after a restart is the state before it.** The fixture seeds an
+empty store, once. The process that starts next loads the fixture and the
+composition again, as every start does, and over a seeded store that load
+writes nothing: it reads from the fixture only what the store does not hold
+(sign-in tokens, display names, which group feeds which team). A role an
+administrator revoked, an installation they uninstalled, a team a person left
+and a person who left the organisation are as they were left, and a fixture
+installation or seat is made once for the store's whole life. The price is
+stated: a fixture edited after the store was seeded adds no person, team or
+delegation to it; a changed fixture is a new store.
 
-Identity is not journaled, here or anywhere: it is the host's (the fixture
-locally, the identity provider in production) and is read again at boot. So a
-membership changed while the local authority ran (a fixture person taken out
-of a team or a group) is the fixture's again after a restart; the epoch that
-ended their capabilities is kept. The signed delivery records are not
-journaled either: the run delivers each module's manifest again, which the
-core reads as a replay of the generation it holds.
+**One process serves the store.** It is a single-process store, and it holds
+itself to that:
+
+- the process takes a PostgreSQL session advisory lock when it opens and
+  keeps it on a connection of its own. A second process is refused before it
+  serves anything (`memstore.ErrJournalHeld`);
+- every commit goes through that one session and replaces the image only
+  over the sequence before it, so a process whose session is gone commits
+  nothing;
+- the holder asks the server every second that its session still holds. When
+  the answer does not come it stops: it issues nothing, admits nothing
+  (`memstore.ErrStopped`), and the process ends, so the one its supervisor
+  starts next opens on the store again. A process that finds the store was
+  not given up in order waits five seconds before it serves, longer than the
+  earlier one takes to notice;
+- a commit whose acknowledgement was lost is read back before anything else
+  is served: applied, it stands; not applied, it did not happen; unreadable,
+  the process stops and ends as above. So a revocation is never the write
+  that stays refused: either it is made, or the process that could not make
+  it is gone and the next one makes it.
+
+What this does not exclude: a process paused whole (a suspended laptop, a
+stopped container) for longer than the five seconds, between reading its
+memory and answering, while its session was ended and another process
+started. A host that cannot accept that runs replicas over a store they
+share and holds it to `storetest`, as Accounts does; this store makes the
+reference host restartable and is not that one.
+
+What is still a run's own, with either setting: the signing key (so
+capabilities issued before a local restart are refused after it, which fails
+closed), the open sessions (people sign in again), and the signed delivery
+records: the run delivers each module's manifest again, which the core reads
+as a replay of the generation it holds.
 
 ## The hop's admission key
 
@@ -212,15 +289,14 @@ that maps those to test identities of its own.
 
 Stated so that a pass is not read as more than it is.
 
-1. **Ended sessions across a restart.** `Config.CheckSession` treats an
-   unknown session id as a non-interactive root. A host that forgets its
-   session ledger at restart therefore admits again, until it expires, a
-   capability whose session was ended. A production host keeps the ledger
-   durably. The local authority does not, with either `DURABILITY`.
-2. **Sign-in by a real provider**, above.
-3. **Replicas.** The restart case proves one process over its store. That a
-   replay store and a state store are shared by replicas is proved for the
-   hop (`libraries/conformance/hop/go`) and not for the authority.
+1. **Sign-in by a real provider**, above.
+2. **Replicas.** The restart cases prove one process over its store, and that
+   a second one is refused. That a replay store and a state store are shared
+   by replicas is proved for the hop (`libraries/conformance/hop/go`) and not
+   for the authority.
+3. **Approved dependencies across a restart.** Held in the shared core's
+   journaled store (`authority/restart_test.go`); no case of `RunProduction`
+   restarts a host that holds one.
 4. **The key service.** The rotation case drives the host's hooks; that the
    signer behind them is a key service is the harness's word.
 5. **The launcher binding the hop's key**, above.
