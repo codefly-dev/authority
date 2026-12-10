@@ -1,5 +1,5 @@
 {
-  "why": "Every Go module of this repository that another builds from the checkout (a replace to its directory), in the order their versions come to exist. A replace is read by this repository's builds and by nobody else's: a consumer outside it resolves a module's require alone, and a require left on a version older than the tree the module is built against hands it a library without what the module uses. So each such require names next: the version that carries the tree as it stands. Where next is released, the tree is the one that version carries, and tree records its digest (packagegate.TreeDigest): for a module that is not tagged, released is the pseudo-version of a commit on main, and a change to the module's tree fails the build until a version to come is named. Where next is after released, it is a tag pushed after merge, each only once every one listed above it exists; when it is pushed, set released to it. tools/packagegate holds every go.mod of the repository to this file (TestEveryModuleNamesTheReleaseThatCarriesWhatItBuildsAgainst) and, where the history is at hand, each recorded tree to its commit (TestARecordedTreeIsTheOneItsCommitCarries).",
+  "why": "Every Go module of this repository that another builds from the checkout (a replace to its directory), in the order their versions come to exist. A replace is read by this repository's builds and by nobody else's: a consumer outside it resolves a module's require alone, and a require left on a version older than the tree the module is built against hands it a library without what the module uses. So each such require names next: the version that carries the tree as it stands. Where next is released, the tree is the one that version carries, and tree records its digest (packagegate.TreeDigest): for a module that is not tagged, released is the pseudo-version of a commit on main, and a change to the module's tree fails the build until a version to come is named. Where next is after released, it is a tag pushed after merge, each only once every one listed above it exists; when it is pushed, set released to it. tools/packagegate holds every go.mod of the repository to this file (TestEveryModuleNamesTheReleaseThatCarriesWhatItBuildsAgainst) and, where the history is at hand, each recorded tree to its commit (TestARecordedTreeIsTheOneItsCommitCarries). While next is after released, carries says in one line what the version to come carries; the README's account of this order is generated from this file (go run ./cmd/releaseorder -write in tools/packagegate) and held to it byte for byte (TestTheReadmeStatesTheRecordedReleaseOrder).",
   "libraries": [
     {
       "module": "github.com/codefly-dev/authority/libraries/resources/go",
@@ -26,13 +26,15 @@
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
       "directory": "libraries/authority-client/go",
       "released": "v0.5.0",
-      "next": "v0.5.1"
+      "next": "v0.5.1",
+      "carries": "two proto comments, regenerated; no wire or API change"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
       "released": "v0.5.0",
-      "next": "v0.5.1"
+      "next": "v0.5.1",
+      "carries": "a fix: a module that answers before the hop has relayed the request is still the one whose status the caller is told"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/fixture-composition/go",
@@ -45,13 +47,15 @@
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
       "released": "v0.5.0",
-      "next": "v0.5.1"
+      "next": "v0.6.0",
+      "carries": "new API: the access journal hook (access.Config.Journal, EndInstallationGrants, JournalRecording)"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
       "released": "v0.2.0",
-      "next": "v0.2.1"
+      "next": "v0.3.0",
+      "carries": "new required cases: per-person revocation on a team membership change, and the four team-membership cases with their fixture fields"
     }
   ]
 }

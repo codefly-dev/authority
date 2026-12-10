@@ -36,7 +36,10 @@ func TestTheReleaseOrderRefuses(t *testing.T) {
 		if len(tree) > 0 {
 			recorded = `,"tree":"` + tree[0] + `"`
 		}
-		return `{"module":"` + module + `","directory":"` + directory + `","released":"` + released + `","next":"` + next + `"` + recorded + `}`
+		if next != released && !strings.HasPrefix(directory, "uncarried:") {
+			recorded += `,"carries":"what it adds"`
+		}
+		return `{"module":"` + module + `","directory":"` + strings.TrimPrefix(directory, "uncarried:") + `","released":"` + released + `","next":"` + next + `"` + recorded + `}`
 	}
 	clientLibrary, hopLibrary := library(client, "libraries/client/go", "v0.4.0", "v0.5.0"), library(hop, "libraries/hop/go", "v0.4.0", "v0.5.0")
 	for name, tc := range map[string]struct {
@@ -83,6 +86,16 @@ func TestTheReleaseOrderRefuses(t *testing.T) {
 			order:  order(library(client, "libraries/client/go", "v0.4.0", "v0.4.0"), hopLibrary),
 			hopMod: "module " + hop + "\nrequire " + client + " v0.4.0\nreplace " + client + " => ../../client/go\n",
 			want:   "names no version to come and records no tree for v0.4.0",
+		},
+		"a version to come that does not say what it carries": {
+			order:  order(library(client, "uncarried:libraries/client/go", "v0.4.0", "v0.5.0"), hopLibrary),
+			hopMod: "module " + hop + "\nrequire " + client + " v0.5.0\nreplace " + client + " => ../../client/go\n",
+			want:   "names v0.5.0 to come and does not say, in carries, what it carries that v0.4.0 does not",
+		},
+		"a library with nothing to come that still says what one carries": {
+			order:  order(strings.Replace(library(client, "libraries/client/go", "v0.4.0", "v0.4.0", "sha256:0000"), `}`, `,"carries":"left behind"}`, 1), hopLibrary),
+			hopMod: "module " + hop + "\nrequire " + client + " v0.4.0\nreplace " + client + " => ../../client/go\n",
+			want:   "names no version to come and still says what one carries",
 		},
 		"a next tag before the last one pushed": {
 			order:  order(library(client, "libraries/client/go", "v0.4.0", "v0.3.0"), hopLibrary),
@@ -223,4 +236,55 @@ func TestARecordedTreeIsTheOneItsCommitCarries(t *testing.T) {
 		read++
 	}
 	t.Logf("%d of %d recorded tree(s) read from their commits", read, recorded)
+}
+
+// Every version the release order records as released, of a library that is
+// tagged, is a tag of this repository: the record is not taken on its word
+// that a version exists. The README's account is written from the record, so
+// a tag that was never cut cannot reach a reader through either. Read from
+// the repository's tags, which CI gives this job (go.yml, fetch-depth 0); a
+// checkout without them says so and checks nothing.
+func TestEveryReleasedTagExists(t *testing.T) {
+	root := filepath.Join("..", "..")
+	libraries, err := ReadReleaseOrder(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, missing := range unreleased(root, libraries) {
+		if os.Getenv("CI") != "" {
+			t.Errorf("%s: the release order records it as released, and this repository has no such tag", missing)
+			continue
+		}
+		t.Logf("%s is recorded as released and is not a tag of this checkout (its tags may not be fetched); CI fails on it", missing)
+	}
+}
+
+// unreleased is every tag the record calls released that root does not have.
+func unreleased(root string, libraries []Library) []string {
+	var missing []string
+	for _, l := range libraries {
+		if module.IsPseudoVersion(l.Released) {
+			continue
+		}
+		tag := l.Directory + "/" + l.Released
+		if err := exec.Command("git", "-C", root, "cat-file", "-e", "refs/tags/"+tag+"^{commit}").Run(); err != nil {
+			missing = append(missing, tag)
+		}
+	}
+	return missing
+}
+
+func TestAReleasedVersionThatWasNeverTaggedIsFound(t *testing.T) {
+	root := filepath.Join("..", "..")
+	if err := exec.Command("git", "-C", root, "cat-file", "-e", "refs/tags/libraries/authority-client/go/v0.5.0^{commit}").Run(); err != nil {
+		t.Skip("this checkout has no tags to read")
+	}
+	got := unreleased(root, []Library{
+		{Directory: "libraries/authority-client/go", Released: "v0.5.0"},
+		{Directory: "libraries/authority-client/go", Released: "v0.4.7"},
+		{Directory: "libraries/resources/go", Released: "v0.0.0-20261209223401-7d5e322fb126"},
+	})
+	if len(got) != 1 || got[0] != "libraries/authority-client/go/v0.4.7" {
+		t.Fatalf("of a tag that exists, one that never did and an untagged library, the missing are %v", got)
+	}
 }

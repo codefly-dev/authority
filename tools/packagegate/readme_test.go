@@ -7,13 +7,13 @@ import (
 	"testing"
 )
 
-// The README's release-order paragraph says what docs/release-order.json
-// records: the same libraries untagged, the same ones at their newest tag,
-// the same tags as existing and the same tags to come, in the record's
-// order. The record is what the build is held to and the README is what the
-// person pushing tags after a merge reads; the paragraph once named a tagged
-// library at a pseudo-version and five pushed tags as to come, and nothing
-// failed.
+// The README's account of the release order is docs/release-order.json,
+// rendered: the block between its markers is RenderReleaseOrder of the
+// record byte for byte, and nothing else in the account names a version.
+// The record is what the build is held to and the README is what the person
+// pushing tags after a merge reads; the account, written by hand, once named
+// a tagged library at a pseudo-version and five pushed tags as to come, and
+// nothing failed.
 func TestTheReadmeStatesTheRecordedReleaseOrder(t *testing.T) {
 	broken, err := ReadmeReleaseOrder(filepath.Join("..", ".."))
 	if err != nil {
@@ -29,78 +29,84 @@ func TestTheReadmeReleaseOrderRefuses(t *testing.T) {
 	const order = `{"libraries":[
 		{"module":"example.test/libraries/resources/go","directory":"libraries/resources/go","released":"` + pin + `","next":"` + pin + `","tree":"sha256:00"},
 		{"module":"example.test/libraries/host/go","directory":"libraries/host/go","released":"v0.1.0","next":"v0.1.0","tree":"sha256:00"},
-		{"module":"example.test/libraries/client/go","directory":"libraries/client/go","released":"v0.5.0","next":"v0.5.1"},
-		{"module":"example.test/libraries/hop/go","directory":"libraries/hop/go","released":"v0.5.0","next":"v0.5.1"}
+		{"module":"example.test/libraries/client/go","directory":"libraries/client/go","released":"v0.5.0","next":"v0.5.1","carries":"a comment"},
+		{"module":"example.test/libraries/hop/go","directory":"libraries/hop/go","released":"v0.5.0","next":"v0.6.0","carries":"new API"}
 	]}`
-	readme := func(untagged, atTag, exist, toCome string) string {
-		return "# a repository\n\n" +
-			"**Release order.** The file lists them in the order their versions\ncome to exist:\n\n" +
-			"- a module that is not tagged (" + untagged + ") is required at the\n  pseudo-version of a commit on main;\n" +
-			"- a module whose tree is the one its newest tag carries is required at\n  that tag: " + atTag + ";\n" +
-			"- a module this change moves is required at the tag to come (`next`\n  after `released` in the file).\n\n" +
-			"The tags that exist: " + exist + ". " + toCome + "\n\n" +
-			"## The next section\n\n`libraries/hop/go/v9.9.9` is not part of the account.\n"
+	const block = `
+| Order | Library | Released | To come |
+| --- | --- | --- | --- |
+| 1 | ` + "`libraries/resources/go`" + ` | not tagged; required at ` + "`" + pin + "`" + ` | nothing: its tree is the one the released version carries |
+| 2 | ` + "`libraries/host/go`" + ` | ` + "`libraries/host/go/v0.1.0`" + ` | nothing: its tree is the one the released version carries |
+| 3 | ` + "`libraries/client/go`" + ` | ` + "`libraries/client/go/v0.5.0`" + ` | ` + "`libraries/client/go/v0.5.1`" + `: a comment |
+| 4 | ` + "`libraries/hop/go`" + ` | ` + "`libraries/hop/go/v0.5.0`" + ` | ` + "`libraries/hop/go/v0.6.0`" + `: new API |
+
+Tags to push after the merge, in this order, each only once every one above it exists:
+
+1. ` + "`libraries/client/go/v0.5.1`" + `
+2. ` + "`libraries/hop/go/v0.6.0`" + `
+`
+	readme := func(before, block, after string) string {
+		return "# a repository\n\n`libraries/hop/go/v9.9.9` was a tag long ago, and is no part of the account.\n\n" +
+			"**Release order.** The file lists the libraries in the order their\nversions come to exist. " + before + "\n\n" +
+			ReleaseOrderBegin + block + ReleaseOrderEnd + "\n\n" + after + "\n\n" +
+			"## The next section\n\n`libraries/hop/go/v9.9.9` is no part of the account either.\n"
 	}
-	const (
-		untagged = "`resources`"
-		atTag    = "`host` at\n  `v0.1.0`"
-		exist    = "`libraries/client/go/v0.4.0`, `libraries/client/go/v0.5.0`,\n`libraries/hop/go/v0.5.0` and `libraries/host/go/v0.1.0`"
-		toCome   = "The tags to come, in this\norder: `libraries/client/go/v0.5.1` (a comment) and\n`libraries/hop/go/v0.5.1`."
-	)
 	for name, tc := range map[string]struct {
 		readme string
 		want   string
 	}{
 		"a README that says what the record says": {
-			readme: readme(untagged, atTag, exist, toCome),
+			readme: readme("What it records now:", block, "The gate holds the block to the file."),
 		},
-		"a tagged library named among the untagged": {
-			readme: readme("`resources`, `host`", atTag, exist, toCome),
-			want:   `the bullet that says a module "is not tagged" names resources, host`,
+		// The four a reader of prose let through.
+		"a tag to come claimed as existing, without code marks": {
+			readme: readme("The tag libraries/client/go/v0.5.1 exists already.", block, ""),
+			want:   "the account names the version v0.5.1 outside the generated block",
 		},
-		"an untagged library left out": {
-			readme: readme("`host`", atTag, exist, toCome),
-			want:   `the bullet that says a module "is not tagged" names host`,
+		"a tag that never existed, older than the one released": {
+			readme: readme("The tags that exist: `libraries/client/go/v0.4.7`.", block, ""),
+			want:   "the account names the version v0.4.7 outside the generated block",
 		},
-		"a library at its tag named at another version": {
-			readme: readme(untagged, "`host` at `v0.0.9`", exist, toCome),
-			want:   `the bullet that says a module "its newest tag carries" names host at v0.0.9`,
+		"prose that reverses the order around a correct list": {
+			readme: readme("", strings.Replace(block, "in this order, each only once every one above it exists", "in the reverse of this order, the last first", 1), ""),
+			want:   "the block between the markers is not what docs/release-order.json records",
 		},
-		"a library with a tag to come named as at its tag": {
-			readme: readme(untagged, atTag+" and `client` at `v0.5.0`", exist, toCome),
-			want:   `names host at v0.1.0, client at v0.5.0`,
+		"a library claimed at a version, outside the block": {
+			readme: readme("", block, "`host` stays at `v0.0.9`, and resources is at v1.2.3-rc.1."),
+			want:   "the account names the version v0.0.9 outside the generated block",
 		},
-		"a tag to come named as one that exists": {
-			readme: readme(untagged, atTag, exist+", then `libraries/client/go/v0.5.1`", "The tags to come: `libraries/hop/go/v0.5.1`."),
-			want:   "it names the tag libraries/client/go/v0.5.1 as one that exists, and the last version",
+		// And the block itself, wherever it differs from the record.
+		"a tag to come left out of the block": {
+			readme: readme("", strings.Replace(block, "2. `libraries/hop/go/v0.6.0`\n", "", 1), ""),
+			want:   "the block between the markers is not what docs/release-order.json records",
 		},
-		"a released tag named as to come": {
-			readme: readme(untagged, atTag, "`libraries/client/go/v0.5.0` and `libraries/hop/go/v0.5.0`", "The tags to come: `libraries/host/go/v0.1.0`, `libraries/client/go/v0.5.1` and `libraries/hop/go/v0.5.1`."),
-			want:   `after "The tags to come" it names libraries/host/go/v0.1.0, libraries/client/go/v0.5.1, libraries/hop/go/v0.5.1`,
+		"the tags to come in another order": {
+			readme: readme("", strings.Replace(strings.Replace(block, "1. `libraries/client/go/v0.5.1`", "1. `libraries/hop/go/v0.6.0`", 1), "2. `libraries/hop/go/v0.6.0`", "2. `libraries/client/go/v0.5.1`", 1), ""),
+			want:   "the block between the markers is not what docs/release-order.json records",
 		},
-		"a released tag the README does not name": {
-			readme: readme(untagged, atTag, "`libraries/client/go/v0.5.0` and `libraries/hop/go/v0.5.0`", toCome),
-			want:   "it does not name libraries/host/go/v0.1.0 among the tags that exist",
+		"a released version that is not the record's": {
+			readme: readme("", strings.Replace(block, "`libraries/host/go/v0.1.0`", "`libraries/host/go/v0.2.0`", 1), ""),
+			want:   "the block between the markers is not what docs/release-order.json records",
 		},
-		"the tags to come out of the record's order": {
-			readme: readme(untagged, atTag, exist, "The tags to come: `libraries/hop/go/v0.5.1` and `libraries/client/go/v0.5.1`."),
-			want:   `after "The tags to come" it names libraries/hop/go/v0.5.1, libraries/client/go/v0.5.1`,
+		"a tagged library written as untagged": {
+			readme: readme("", strings.Replace(block, "| `libraries/host/go/v0.1.0` |", "| not tagged; required at `"+pin+"` |", 1), ""),
+			want:   "the block between the markers is not what docs/release-order.json records",
 		},
-		"a tag to come left out": {
-			readme: readme(untagged, atTag, exist, "The tags to come: `libraries/client/go/v0.5.1`."),
-			want:   "are libraries/client/go/v0.5.1, libraries/hop/go/v0.5.1",
+		"a line added to the block": {
+			readme: readme("", block+"3. `libraries/host/go/v0.2.0`\n", ""),
+			want:   "the block between the markers is not what docs/release-order.json records",
 		},
-		"no tags to come named at all": {
-			readme: readme(untagged, atTag, exist, ""),
-			want:   `after "The tags to come" it names none`,
+		"an empty block": {
+			readme: readme("", "\n", ""),
+			want:   "the block between the markers is not what docs/release-order.json records",
 		},
-		"a tag of an untagged library": {
-			readme: readme(untagged, atTag, exist+" and `libraries/resources/go/v0.1.0`", toCome),
-			want:   "records example.test/libraries/resources/go as not tagged",
+		"no markers": {
+			readme: "# a repository\n\n**Release order.** As the file says.\n\n" + block + "\n## The next section\n",
+			want:   "the account does not hold the generated block between these two lines",
 		},
-		"a tag of a library the record does not list": {
-			readme: readme(untagged, atTag, exist+" and `libraries/extra/go/v0.1.0`", toCome),
-			want:   "lists no library at libraries/extra/go",
+		"the markers twice": {
+			readme: readme("", block+ReleaseOrderEnd+"\n"+ReleaseOrderBegin+block, ""),
+			want:   "the account does not hold the generated block between these two lines",
 		},
 		"no account of the release order": {
 			readme: "# a repository\n\nNothing about releases.\n",
@@ -132,5 +138,55 @@ func TestTheReadmeReleaseOrderRefuses(t *testing.T) {
 				t.Fatalf("want a refusal naming %q, got %v", tc.want, broken)
 			}
 		})
+	}
+}
+
+// The block is written from the record, and writing it is what makes a
+// wrong README right: an account whose block is stale is refused, written,
+// and passes; written again, nothing changes. A record with nothing to come
+// says so.
+func TestTheReleaseOrderIsWrittenIntoTheReadmeFromTheRecord(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, content string) {
+		t.Helper()
+		full := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(ReleaseOrderFile, `{"libraries":[{"module":"example.test/libraries/client/go","directory":"libraries/client/go","released":"v0.5.0","next":"v0.6.0","carries":"new API"}]}`)
+	write(ReleaseOrderReadme, "# a repository\n\n**Release order.** As the file says:\n\n"+ReleaseOrderBegin+"\nsomething stale\n"+ReleaseOrderEnd+"\n\nThe gate holds it.\n\n## Next\n")
+	if broken, err := ReadmeReleaseOrder(root); err != nil || len(broken) != 1 {
+		t.Fatalf("a stale block: %v %v", broken, err)
+	}
+	if changed, err := WriteReadmeReleaseOrder(root); err != nil || !changed {
+		t.Fatalf("writing the block: changed %v, %v", changed, err)
+	}
+	if broken, err := ReadmeReleaseOrder(root); err != nil || len(broken) != 0 {
+		t.Fatalf("the block as written is refused: %v %v", broken, err)
+	}
+	written, _ := os.ReadFile(filepath.Join(root, ReleaseOrderReadme))
+	for _, want := range []string{"1. `libraries/client/go/v0.6.0`\n", "| `libraries/client/go/v0.5.0` | `libraries/client/go/v0.6.0`: new API |", "\n\nThe gate holds it.\n\n## Next\n", "**Release order.** As the file says:\n\n"} {
+		if !strings.Contains(string(written), want) {
+			t.Fatalf("the README as written lacks %q:\n%s", want, written)
+		}
+	}
+	if changed, err := WriteReadmeReleaseOrder(root); err != nil || changed {
+		t.Fatalf("writing the block again: changed %v, %v", changed, err)
+	}
+	// The tag is pushed and recorded: nothing is to come.
+	write(ReleaseOrderFile, `{"libraries":[{"module":"example.test/libraries/client/go","directory":"libraries/client/go","released":"v0.6.0","next":"v0.6.0","tree":"sha256:00"}]}`)
+	if broken, _ := ReadmeReleaseOrder(root); len(broken) != 1 {
+		t.Fatalf("a tag recorded as released, and a README that still calls it to come: %v", broken)
+	}
+	if _, err := WriteReadmeReleaseOrder(root); err != nil {
+		t.Fatal(err)
+	}
+	written, _ = os.ReadFile(filepath.Join(root, ReleaseOrderReadme))
+	if !strings.Contains(string(written), "No tag is to come") || strings.Contains(string(written), "Tags to push") {
+		t.Fatalf("with nothing to come the README reads:\n%s", written)
 	}
 }

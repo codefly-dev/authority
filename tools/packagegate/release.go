@@ -35,6 +35,10 @@ type Library struct {
 	// Tree is the digest of the module's tree at Released (TreeDigest),
 	// recorded when Next is Released: the checkout's tree must still be it.
 	Tree string `json:"tree,omitempty"`
+	// Carries says, in a few words, what the version to come carries that
+	// Released does not: what the README tells the person who pushes it.
+	// Set while Next is after Released, and only then.
+	Carries string `json:"carries,omitempty"`
 }
 
 type releaseOrder struct {
@@ -98,7 +102,13 @@ func ReleaseOrder(root string) ([]string, error) {
 			continue
 		}
 		if l.Next != l.Released {
+			if strings.TrimSpace(l.Carries) == "" || strings.ContainsAny(l.Carries, "|\n") {
+				broken = append(broken, fmt.Sprintf("%s: %s names %s to come and does not say, in carries, what it carries that %s does not (one line, no table bar): the README tells the person who pushes the tag", ReleaseOrderFile, l.Module, l.Next, l.Released))
+			}
 			continue
+		}
+		if l.Carries != "" {
+			broken = append(broken, fmt.Sprintf("%s: %s names no version to come and still says what one carries (%q): remove it when next is recorded as released", ReleaseOrderFile, l.Module, l.Carries))
 		}
 		// Nothing to come: the tree must be the one the released version
 		// carries.

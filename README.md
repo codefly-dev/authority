@@ -1079,30 +1079,42 @@ builds against, for every module of the repository, tagged or not, and
 [`docs/release-order.json`](docs/release-order.json) lists them in the order
 their versions come to exist:
 
-- a module that is not tagged (`resources`, `delivery`) is required at the
-  pseudo-version of a commit on main, and the file records the digest of its
-  tree: a change to the module fails the build until a version to come is
-  named;
+- a module that is not tagged is required at the pseudo-version of a commit
+  on main, and the file records the digest of its tree: a change to the
+  module fails the build until a version to come is named;
 - a module whose tree is the one its newest tag carries is required at that
-  tag, and the file records the digest the same way: `solutionhost` at
-  `v0.1.0` and `fixture-composition` at `v0.1.0`;
-- a module this change moves is required at the tag to come (`next` after
-  `released` in the file), pushed after merge and each only once those above
-  it exist.
+  tag, and the file records the digest the same way;
+- a module a change moves is required at the tag to come (`next` after
+  `released` in the file, with `carries` saying what it adds), pushed after
+  the merge and each only once those above it exist. A version to come that
+  adds API, or cases a host must newly pass, is a minor version and never a
+  patch: a consumer that takes patches takes no new obligation.
 
-The tags that exist: `libraries/authority-client/go/v0.5.0`,
-`libraries/hop/go/v0.5.0`, `libraries/fixture-composition/go/v0.1.0`,
-`libraries/authority-core/go/v0.4.0` and `libraries/conformance/go/v0.1.0`
-(cut on 87b7127e), then `libraries/solutionhost/go/v0.1.0`,
-`libraries/authority-core/go/v0.5.0` and `libraries/conformance/go/v0.2.0`
-(the production profile, cut on 6cf9d41e). The tags to come, each strictly
-after those and in this order: `libraries/authority-client/go/v0.5.1` (a
-proto comment, regenerated), `libraries/hop/go/v0.5.1` (its `require` of the
-client, and a module that answers before the hop has relayed the request is
-still the one whose status the caller is told: `forward.Proxy` reported the
-ended send as its own `Internal` failure when it lost that race), `libraries/authority-core/go/v0.5.1` (the access journal
-hook, and the group test of per-person revocation) and
-`libraries/conformance/go/v0.2.1` (the team-membership cases).
+What the file records now, written from it and never by hand:
+
+<!-- release-order:begin: generated from docs/release-order.json by `go run ./cmd/releaseorder -write` in tools/packagegate; do not edit between these markers -->
+| Order | Library | Released | To come |
+| --- | --- | --- | --- |
+| 1 | `libraries/resources/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
+| 2 | `libraries/delivery/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
+| 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.1.0` | nothing: its tree is the one the released version carries |
+| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.5.0` | `libraries/authority-client/go/v0.5.1`: two proto comments, regenerated; no wire or API change |
+| 5 | `libraries/hop/go` | `libraries/hop/go/v0.5.0` | `libraries/hop/go/v0.5.1`: a fix: a module that answers before the hop has relayed the request is still the one whose status the caller is told |
+| 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.5.0` | `libraries/authority-core/go/v0.6.0`: new API: the access journal hook (access.Config.Journal, EndInstallationGrants, JournalRecording) |
+| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.2.0` | `libraries/conformance/go/v0.3.0`: new required cases: per-person revocation on a team membership change, and the four team-membership cases with their fixture fields |
+
+Tags to push after the merge, in this order, each only once every one above it exists:
+
+1. `libraries/authority-client/go/v0.5.1`
+2. `libraries/hop/go/v0.5.1`
+3. `libraries/authority-core/go/v0.6.0`
+4. `libraries/conformance/go/v0.3.0`
+<!-- release-order:end -->
+
+Once a tag is pushed, `released` is set to it in the file (and `carries`
+removed), and the block above is written again:
+`cd tools/packagegate && go run ./cmd/releaseorder -write`.
 
 `tools/packagegate` holds every `go.mod` to the file
 (`TestEveryModuleNamesTheReleaseThatCarriesWhatItBuildsAgainst`): a module
@@ -1111,11 +1123,12 @@ another version than the one that carries the tree, and a tree that moved
 behind its pin each fail the build. Where the history is at hand it also reads
 each recorded tree from its commit (`TestARecordedTreeIsTheOneItsCommitCarries`).
 It holds this account to the file as well
-(`TestTheReadmeStatesTheRecordedReleaseOrder`): the two bullets above name
-the libraries the file records with nothing to come, the tags said to exist
-are ones it records as released, and the tags to come are its `next` versions
-in its order, so a tag that is pushed and recorded fails the build until the
-paragraph says so too.
+(`TestTheReadmeStatesTheRecordedReleaseOrder`): the block between the two
+markers is the file rendered (`packagegate.RenderReleaseOrder`), byte for
+byte, and the account names no version anywhere else, in code marks or out
+of them. The account is not checked as prose, which can be wrong in more
+ways than a reader of prose can list; nothing in it but the block says which
+versions exist, which are to come, or in what order.
 
 ## The artifact interface: a person's consent to what a module runs (2026-10-24)
 
@@ -1292,7 +1305,9 @@ and `TestAnUninstallJournalsTheGrantsItEndsOrDoesNotHappen`
 (`libraries/authority-core/go/access/journal_test.go`) hold both halves:
 the record the journal wrote is rolled back with a refused change, and
 committed with an accepted one. The local authority records through it,
-bounded (`State.AccessChanges`, the newest 1024), as its own record in the
+bounded (`State.AccessChanges`, the newest 1024, which full add 0.62 MiB
+to the image its durable store writes at every commit:
+`docs/production-profile.md`), as its own record in the
 store the change is written to: its access suite run checks each kind was
 journaled, a commit the store's journal refuses leaves no record
 (`TestTheAccessJournalCommitsWithTheStoreAndOutlivesTheProcessWithIt`), and
