@@ -2,8 +2,11 @@ package forward_test
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -94,4 +97,85 @@ func TestAModulesOwnStatusReachesTheCallerAsIs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// heldStream is the hop's stream to a module, with the order of its two
+// halves fixed: the request is sent only once the module has answered and
+// its answer has reached the hop, and the answer is read only after that
+// send returned.
+type heldStream struct {
+	grpc.ClientStream
+	answered <-chan struct{}
+	sent     chan struct{}
+	once     *sync.Once
+}
+
+func (s heldStream) SendMsg(m any) error {
+	<-s.answered
+	// The module's handler returned; its status crosses to the hop's side
+	// of the connection.
+	time.Sleep(100 * time.Millisecond)
+	err := s.ClientStream.SendMsg(m)
+	s.once.Do(func() { close(s.sent) })
+	return err
+}
+
+func (s heldStream) RecvMsg(m any) error {
+	<-s.sent
+	// The send's result is the first thing the hop learns.
+	time.Sleep(100 * time.Millisecond)
+	return s.ClientStream.RecvMsg(m)
+}
+
+// A module that answers before the hop has relayed the request to it is
+// still the one whose status the caller is told. gRPC then ends the hop's
+// send with io.EOF, which says only that the stream is over and that its
+// status is read from the stream; the hop told the caller Internal, "could
+// not forward the call", whenever that send lost the race with the module's
+// answer, and the module's own PermissionDenied or Unavailable was gone.
+func TestAModuleThatAnswersBeforeItIsSentTheRequestIsStillTheOneThatAnswers(t *testing.T) {
+	for _, code := range []codes.Code{codes.Unavailable, codes.PermissionDenied} {
+		t.Run(code.String(), func(t *testing.T) {
+			answered := make(chan struct{})
+			listener := bufconn.Listen(1 << 20)
+			module := grpc.NewServer(grpc.UnknownServiceHandler(func(any, grpc.ServerStream) error {
+				defer close(answered)
+				return status.Error(code, "the module's own reason")
+			}))
+			go func() { _ = module.Serve(listener) }()
+			t.Cleanup(module.Stop)
+			var sendEnded error
+			held := grpc.WithStreamInterceptor(func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+				stream, err := streamer(ctx, desc, cc, method, opts...)
+				if err != nil {
+					return nil, err
+				}
+				return recordingSend{heldStream{ClientStream: stream, answered: answered, sent: make(chan struct{}), once: &sync.Once{}}, &sendEnded}, nil
+			})
+			through, refused := throughHop(t, dial(t, listener, held, grpc.WithDefaultCallOptions(forward.CallOptions()...)))
+
+			err := through.Invoke(withContext(), readProcedure, &emptypb.Empty{}, &emptypb.Empty{})
+			if !errors.Is(sendEnded, io.EOF) {
+				t.Fatalf("the hop's send to a module that had answered ended with %v, not io.EOF: the case would prove nothing", sendEnded)
+			}
+			if status.Code(err) != code || status.Convert(err).Message() != "the module's own reason" {
+				t.Fatalf("the caller was told %v, want %v the module's own reason", err, code)
+			}
+			if len(*refused) != 0 {
+				t.Fatalf("a module's answer is not a refusal of the hop's: %v", *refused)
+			}
+		})
+	}
+}
+
+// recordingSend keeps how the hop's send to the module ended.
+type recordingSend struct {
+	heldStream
+	ended *error
+}
+
+func (s recordingSend) SendMsg(m any) error {
+	err := s.heldStream.SendMsg(m)
+	*s.ended = err
+	return err
 }

@@ -214,6 +214,12 @@ func back(up grpc.ClientStream, in grpc.ServerStream) error {
 }
 
 // forward relays the caller's messages to the module, then closes its side.
+//
+// A send that ends with io.EOF is no failure of the hop's: gRPC answers it
+// when the module has already ended the stream (it refused the call before
+// reading the request, say), and the stream's status is then read from it,
+// which back does. The module's answer is the caller's, so there is nothing
+// more to send and nothing to report.
 func forward(in grpc.ServerStream, up grpc.ClientStream) error {
 	for {
 		f := &Frame{}
@@ -224,6 +230,9 @@ func forward(in grpc.ServerStream, up grpc.ClientStream) error {
 			return err
 		}
 		if err := up.SendMsg(f); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
 			return err
 		}
 	}

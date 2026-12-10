@@ -1098,7 +1098,9 @@ The tags that exist: `libraries/authority-client/go/v0.5.0`,
 (the production profile, cut on 6cf9d41e). The tags to come, each strictly
 after those and in this order: `libraries/authority-client/go/v0.5.1` (a
 proto comment, regenerated), `libraries/hop/go/v0.5.1` (its `require` of the
-client alone), `libraries/authority-core/go/v0.5.1` (the access journal
+client, and a module that answers before the hop has relayed the request is
+still the one whose status the caller is told: `forward.Proxy` reported the
+ended send as its own `Internal` failure when it lost that race), `libraries/authority-core/go/v0.5.1` (the access journal
 hook, and the group test of per-person revocation) and
 `libraries/conformance/go/v0.2.1` (the team-membership cases).
 
