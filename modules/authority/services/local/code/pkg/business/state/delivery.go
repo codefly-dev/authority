@@ -136,6 +136,78 @@ func (s *State) HeldDeliveries() []HeldDelivery {
 	return out
 }
 
+// KeptDelivery is everything the store kept of one binding, whatever the
+// core made of it: the admission kept last, whether it is marked applied,
+// and the admission it took the place of while it is not.
+//
+// Unapplied does not say the core does not hold Latest. The admission is
+// kept, then the core applies it, then it is marked applied: a process that
+// died before the third step left Latest unapplied in the record and
+// composed in the core. So a reader of the kept deliveries that must account
+// for what the core serves looks at Latest and Replaced both (Modules, At),
+// and never at HeldDeliveries, which leaves such a record out.
+type KeptDelivery struct {
+	Binding   string
+	Latest    HeldDelivery
+	Unapplied bool
+	// Replaced is set only while Latest is unapplied.
+	Replaced *HeldDelivery
+	// Modules are the modules the record's admissions name that the core
+	// may still hold: every alias of Latest and Replaced, and none for a
+	// withdrawal the core has taken.
+	Modules []string
+}
+
+// At is the admission of the record that composes module at generation, the
+// one the core holds: Latest or Replaced. None when neither does, or when
+// that one is a withdrawal.
+func (k KeptDelivery) At(module string, generation uint64) (HeldDelivery, bool) {
+	for _, held := range []*HeldDelivery{&k.Latest, k.Replaced} {
+		if held == nil {
+			continue
+		}
+		if manifest, err := held.Carrier.Manifest(); err == nil && !manifest.Removed && manifest.Alias == module && manifest.Generation == generation {
+			return *held, true
+		}
+	}
+	return HeldDelivery{}, false
+}
+
+// KeptDeliveries is every record the store kept of a delivery, by binding:
+// the applied ones, the ones kept and not marked applied, and what those
+// replace. A record that does not read is an error, never one left out.
+func (s *State) KeptDeliveries() ([]KeptDelivery, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []KeptDelivery
+	for _, binding := range slices.Sorted(maps.Keys(s.deliveries)) {
+		record := s.deliveries[binding]
+		k := KeptDelivery{Binding: binding, Unapplied: record.unapplied,
+			Latest: HeldDelivery{Carrier: record.carrier, Envelope: bytes.Clone(record.envelope), Authority: record.sidecar}}
+		manifest, err := record.carrier.Manifest()
+		if err != nil {
+			return nil, fmt.Errorf("state: the kept delivery of binding %s does not read: %w", binding, err)
+		}
+		// A withdrawal the core has taken leaves no module to account for.
+		if record.unapplied || !manifest.Removed {
+			k.Modules = append(k.Modules, manifest.Alias)
+		}
+		if record.unapplied && record.replaced != nil {
+			replaced := record.replaced
+			k.Replaced = &HeldDelivery{Carrier: replaced.carrier, Envelope: bytes.Clone(replaced.envelope), Authority: replaced.sidecar}
+			before, err := replaced.carrier.Manifest()
+			if err != nil {
+				return nil, fmt.Errorf("state: the delivery kept for binding %s before the one still to apply does not read: %w", binding, err)
+			}
+			if !slices.Contains(k.Modules, before.Alias) {
+				k.Modules = append(k.Modules, before.Alias)
+			}
+		}
+		out = append(out, k)
+	}
+	return out, nil
+}
+
 // Reread composes m, a held delivery read again, in the core
 // (authority.Service.RereadModule), reporting whether the held declaration
 // changed.
@@ -180,6 +252,9 @@ func (s *State) ApplyDelivered(ctx context.Context, coordinate string, carrier *
 	}
 	s.mu.Lock()
 	record, err := s.admitDeliveryLocked(coordinate, carrier, envelope, sidecar, candidate, m)
+	if err == nil {
+		err = s.deliveredAgainLocked(ctx, candidate, m)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -193,6 +268,28 @@ func (s *State) ApplyDelivered(ctx context.Context, coordinate string, carrier *
 		}
 	}
 	return slices.Clone(record.ids), nil
+}
+
+// deliveredAgainLocked ends the refusal of a module whose kept delivery this
+// start did not read again (RefuseUnreadDelivery), now that this process
+// verified a delivery of it and admitted it. A withdrawal ends it: the
+// module is gone. A generation ends it once the core holds this process's
+// reading of it: a new generation was just composed from that reading, and
+// a replay of the generation held, which admission answers without asking
+// the core, is re-read in the core here, so a module is never served again
+// on the strength of a replay the core did not look at. Refused there, the
+// delivery fails and the module stays refused. Caller holds mu.
+func (s *State) deliveredAgainLocked(ctx context.Context, candidate *solutionhost.ModuleManifest, m Manifest) error {
+	if !s.unreadModule(candidate.Alias) {
+		return nil
+	}
+	if !candidate.Removed {
+		if _, err := s.svc.RereadModule(ctx, s.enforced(m)); err != nil {
+			return classify(err)
+		}
+	}
+	s.readAgain(candidate.Alias)
+	return nil
 }
 
 func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Delivered, envelope []byte, sidecar *SignedDocument, candidate *solutionhost.ModuleManifest, m Manifest) (*appliedDelivery, error) {

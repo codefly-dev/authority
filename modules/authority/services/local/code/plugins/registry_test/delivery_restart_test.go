@@ -129,21 +129,28 @@ func carried(t *testing.T, signer *solutionhost.InMemorySigner, module string, g
 // document beside it, declaring the in-process enforcement profile.
 func deliverInProcess(t *testing.T, host *served, signer *solutionhost.InMemorySigner, module string, generation uint64) error {
 	t.Helper()
-	payload, envelope := carried(t, signer, module, generation, false)
+	payload, envelope, document, signed := inProcessDelivery(t, signer, module, generation)
+	_, err := compositionv1.NewCompositionServiceClient(host.conn).ApplyManifest(context.Background(), &compositionv1.ApplyManifestRequest{
+		Carrier:   &compositionv1.SignedManifestV1{Document: payload, Envelope: envelope},
+		Authority: &compositionv1.SignedManifestV1{Document: document, Envelope: signed}, Credential: host.kit.Credential(t, module)})
+	return err
+}
+
+// inProcessDelivery is one generation of module and the authority's
+// document beside it, declaring the in-process enforcement profile, signed.
+func inProcessDelivery(t *testing.T, signer *solutionhost.InMemorySigner, module string, generation uint64) (payload, envelope, document, signed []byte) {
+	t.Helper()
+	payload, envelope = carried(t, signer, module, generation, false)
 	sum := sha256.Sum256(payload)
 	document, err := (proto.MarshalOptions{Deterministic: true}).Marshal(&compositionv1.AuthorityManifestV1{
 		Module: module, Generation: generation, CoreManifestDigest: "sha256:" + hex.EncodeToString(sum[:]), Enforcement: domain.EnforcementInProcess})
 	if err != nil {
 		t.Fatal(err)
 	}
-	signed, err := delivery.Sign(document, signer.KeyID(), signer.Sign)
-	if err != nil {
+	if signed, err = delivery.Sign(document, signer.KeyID(), signer.Sign); err != nil {
 		t.Fatal(err)
 	}
-	_, err = compositionv1.NewCompositionServiceClient(host.conn).ApplyManifest(context.Background(), &compositionv1.ApplyManifestRequest{
-		Carrier:   &compositionv1.SignedManifestV1{Document: payload, Envelope: envelope},
-		Authority: &compositionv1.SignedManifestV1{Document: document, Envelope: signed}, Credential: host.kit.Credential(t, module)})
-	return err
+	return payload, envelope, document, signed
 }
 
 func heldOf(host *served, module string) (state.HeldDelivery, uint64) {
@@ -315,7 +322,7 @@ func TestAStartThatCannotReadItsKeptDeliveriesAgainRefusesTheirModulesAndServesT
 
 	// The next process, started with no delivery trust: it reads nothing again.
 	k := o.Boot(t)
-	if got := k.State.RefuseUnreadDeliveries(); !slices.Equal(got, []string{module}) {
+	if got, err := k.State.RefuseUnreadDeliveries(); err != nil || !slices.Equal(got, []string{module}) {
 		t.Fatalf("a start that reads no kept delivery again refuses %v, want %s alone", got, module)
 	}
 	if err := k.State.RefusedModule(module); err == nil || !strings.Contains(err.Error(), "delivered to an earlier start") {

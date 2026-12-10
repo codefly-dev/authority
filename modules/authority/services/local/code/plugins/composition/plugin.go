@@ -133,26 +133,52 @@ func (p *Plugin) Reread(ctx context.Context) error {
 // RereadKept is Reread at a start over deliveries an earlier process
 // admitted: each is read again as this binary reads one, and re-read in the
 // core, where a narrowing applies at once and nothing widens without an
-// approval. It answers one line per delivery it could not read again or
-// that the core refused, by the module's name, and goes on: a start does not
+// approval.
+//
+// It accounts for every module a kept record names that the core holds
+// (state.KeptDeliveries), not for the deliveries the host counts as held:
+// the record of a process that died between the core applying an admission
+// and the host marking it applied says unapplied, and its module is
+// composed and served. For each such module the admission read again is the
+// one at the generation the core holds, the record's last or the one it
+// replaces.
+//
+// A module whose delivery it could not read again is refused, by name
+// (state.RefuseUnreadDelivery), and RereadKept goes on: a start does not
 // stop serving every module because one delivery no longer reads (its
-// authority document's key was unpinned, say), and that module stays as the
-// earlier process composed it until it is delivered again.
-func (p *Plugin) RereadKept(ctx context.Context) (problems []string) {
-	for _, held := range p.State.HeldDeliveries() {
-		name := "a kept delivery"
-		if manifest, err := held.Carrier.Manifest(); err == nil {
-			name = manifest.Alias
-		}
-		m, err := p.read(held.Carrier, held.Authority)
-		if err == nil {
-			_, err = p.State.Reread(ctx, m)
-		}
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
+// authority document's key was unpinned, say), and it does not serve that
+// one on the earlier binary's reading either, which is what a start with no
+// trust directory at all refuses. It answers one line per module refused.
+// The delivery's own signature is not verified again here, and a release key
+// unpinned since does not un-admit it: the record stays, and the module is
+// served again once a start reads it or it is delivered again.
+func (p *Plugin) RereadKept(ctx context.Context) (problems []string, err error) {
+	kept, err := p.State.KeptDeliveries()
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range kept {
+		for _, module := range k.Modules {
+			composed, ok := p.State.Module(module)
+			if !ok {
+				// Nothing of it is served: an admission the core never
+				// took, which its replay applies.
+				continue
+			}
+			err := fmt.Errorf("the core holds generation %d, and no delivery kept for binding %s composes it", composed.Generation, k.Binding)
+			if held, found := k.At(module, composed.Generation); found {
+				var m state.Manifest
+				if m, err = p.read(held.Carrier, held.Authority); err == nil {
+					_, err = p.State.Reread(ctx, m)
+				}
+			}
+			if err != nil {
+				p.State.RefuseUnreadDelivery(module, err)
+				problems = append(problems, fmt.Sprintf("%s: %v", module, err))
+			}
 		}
 	}
-	return problems
+	return problems, nil
 }
 
 // verified reads the manifest from the carrier's verified document and admits

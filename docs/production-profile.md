@@ -236,21 +236,53 @@ Approvals were already kept, in the authority's store.
   trust in the store: whoever can write `authority_state` can write an
   admission.
 
-  **A start reads its kept deliveries again.** What the store holds was
-  composed by the binary that ran before. Each kept delivery is read again
-  as this binary reads one and re-read in the core
-  (`composition.Plugin.RereadKept`): a declaration this reader reads more
-  narrowly is narrowed at once, and nothing widens without an approval. One
-  that no longer reads (its authority document's key was unpinned) stays as
-  it was composed and is named at boot.
-  A start with no delivery trust directory has nothing to read a kept
-  delivery with, and does not serve it on the earlier binary's reading:
-  each module a kept delivery composed is refused by name
-  (`State.RefuseUnreadDeliveries`: nothing is issued or checked at it, its
-  workloads are not verified) until the host starts with its trust
-  directory or the module is delivered again. Every other module, every
-  organisation and the kill switches are served
-  (`TestTheDurableLocalAuthorityStartedWithoutDeliveryTrustRefusesTheModulesOfItsKeptDeliveries`).
+  **A start reads its kept deliveries again, or does not serve them.** What
+  the store holds was composed by the binary that ran before. Each module a
+  kept delivery composed is read again as this binary reads one and re-read
+  in the core (`composition.Plugin.RereadKept`): a declaration this reader
+  reads more narrowly is narrowed at once, and nothing widens without an
+  approval. What is read is the delivery at the generation the core holds,
+  whichever kept record composes it.
+
+  A start accounts for every record the store kept (`State.KeptDeliveries`),
+  not for the deliveries the host counts as held. A delivery is three
+  commits: the admission kept as still to apply, the core's, and the
+  admission marked applied. A process that dies before the third leaves a
+  module composed in the core and a kept record that still says unapplied,
+  which is not "held"; a start that read only its held deliveries served that
+  module unread. Cut at each of the three commits, a first delivery and the
+  generation after one each leave the next start a module it read again or
+  refuses, or no module
+  (`TestADeliveryCutShortAtAnyCommitIsNeverServedUnreadByAStartWithNoTrust`,
+  `TestADeliveryCutShortAtAnyCommitIsReadAgainOrRefusedByAStartWithItsTrust`).
+
+  A module whose delivery a start did not read again is refused by name
+  (`State.RefusedModule`: nothing is issued or checked at it, and its
+  workloads are not verified), and every other module, every organisation
+  and the kill switches are served. That is one rule on both starts:
+
+  - **With no delivery trust directory** the start has nothing to read a
+    delivery with, so every module a kept record names is refused
+    (`State.RefuseUnreadDeliveries`) until the host starts with its trust
+    directory or the module is delivered again
+    (`TestTheDurableLocalAuthorityStartedWithoutDeliveryTrustRefusesTheModulesOfItsKeptDeliveries`).
+    A kept record that does not read fails the start: a module that cannot
+    be named cannot be refused.
+  - **With its trust directory**, a module whose delivery does not read
+    again is refused the same way (`State.RefuseUnreadDelivery`): the
+    delivery no longer reads as this binary reads one, its authority
+    document no longer verifies against the keys pinned, the core refuses
+    the reading, or no kept record composes the generation the core holds
+    (`TestAStartThatCannotReadOneKeptDeliveryAgainRefusesItsModuleAndServesTheRest`).
+    Until 2026-12-09 such a module "stayed as it was composed" and was
+    served, which was the earlier binary's reading on its word, the thing a
+    start with no trust refuses. Refusing it does not un-admit it: the
+    delivery's own signature is still not verified again at a start, the
+    record stays, and a start that pins the key again serves the module.
+    So does the delivery delivered again and verified by this process, once
+    the core holds this process's reading of it: a new generation as it is
+    composed, and a replay of the generation held by being re-read in the
+    core, never on the replay's word alone.
 
 **The state after a restart is the state before it.** The fixture seeds an
 empty store, once. The process that starts next loads the fixture and the

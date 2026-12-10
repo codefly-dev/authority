@@ -56,12 +56,23 @@ var skipRereadAtStart = false
 
 func serve(t *testing.T, o *testkit.Outliving, signer *solutionhost.InMemorySigner, verifier *solutionhost.Verifier) *served {
 	t.Helper()
+	return servePinning(t, o, verifier, map[string]crypto.PublicKey{signer.KeyID(): signer.Public()})
+}
+
+// servePinning is serve on a host that pins keys for the authority's
+// documents: what a start whose trust directory changed reads with.
+func servePinning(t *testing.T, o *testkit.Outliving, verifier *solutionhost.Verifier, keys map[string]crypto.PublicKey) *served {
+	t.Helper()
 	k := o.Boot(t)
-	composed := &composition.Plugin{State: k.State, Coordinate: "local", Verifier: verifier, Carrier: k.CarrierAuthority, Keys: map[string]crypto.PublicKey{signer.KeyID(): signer.Public()}}
+	composed := &composition.Plugin{State: k.State, Coordinate: "local", Verifier: verifier, Carrier: k.CarrierAuthority, Keys: keys}
 	// A start over deliveries an earlier process kept reads each again, as
 	// the service does when it starts on its store (work.go).
 	if !skipRereadAtStart {
-		for _, problem := range composed.RereadKept(context.Background()) {
+		problems, err := composed.RereadKept(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, problem := range problems {
 			t.Logf("re-read at start: %s", problem)
 		}
 	}

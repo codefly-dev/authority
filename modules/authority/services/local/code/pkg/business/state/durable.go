@@ -461,14 +461,15 @@ func (s *State) RefusedModules() []string {
 }
 
 // RefusedModule is the refusal of a module this host does not serve
-// (RefusedModules), named by its name or its principal; nil for any other.
+// (RefusedModules, and the modules of kept deliveries this start did not
+// read again), named by its name or its principal; nil for any other.
 func (s *State) RefusedModule(module string) error {
 	s.profilesMu.RLock()
 	name, refused := s.unpermitted[module]
 	unread, kept := s.unread[module]
 	s.profilesMu.RUnlock()
 	if kept && !refused {
-		return fmt.Errorf("%w: %s was delivered to an earlier start of this host, and this start has no delivery trust to read that delivery again: it is not served on the earlier reading until the host starts with its trust directory, or it is delivered again", ErrForbidden, unread)
+		return fmt.Errorf("%w: %s was delivered to an earlier start of this host, and %s: it is not served on the earlier reading until %s", ErrForbidden, unread.module, unread.why, unread.until)
 	}
 	if !refused {
 		return nil
@@ -476,34 +477,94 @@ func (s *State) RefusedModule(module string) error {
 	return fmt.Errorf("%w: %s is held under the in-process enforcement profile, which this run's composition does not state for it: it is not served until the composition states the profile for it, or it is delivered behind the hop", ErrForbidden, name)
 }
 
+// unreadDelivery is one module refused because this start did not read its
+// kept delivery again: its name, why not, and what ends the refusal.
+type unreadDelivery struct{ module, why, until string }
+
 // RefuseUnreadDeliveries is what a start over a store that outlives it does
 // when it cannot read the kept deliveries again: it has no delivery trust
 // (no verifier, no pinned keys), so it cannot tell whether this binary reads
 // a kept delivery as the one that composed it did, and a declaration this
 // reader reads more narrowly would go on being served as the older one read
-// it. Every module a kept delivery composed is refused from now on, by name
+// it. Every module a kept delivery names is refused from now on, by name
 // and by principal, as a module under an unstated in-process profile is
 // (RefusedModule): nothing is issued or checked at it and no workload of it
 // is verified. Its records stay as they are. Everything else is served:
 // every module the fixture or the composition composed, every organisation,
 // and the kill switches. It answers the modules refused; none on a host that
 // holds no delivery.
-func (s *State) RefuseUnreadDeliveries() []string {
-	refused := map[string]string{}
-	for _, held := range s.HeldDeliveries() {
-		manifest, err := held.Carrier.Manifest()
-		if err != nil {
-			continue
-		}
-		refused[manifest.Alias] = manifest.Alias
-		if m, ok := s.Module(manifest.Alias); ok {
-			refused[m.Principal] = manifest.Alias
+//
+// It refuses from every record the store kept (KeptDeliveries), not from
+// the deliveries the host counts as held: an admission kept and not yet
+// marked applied is refused too, and so is the one it replaces. The core
+// may hold either. A first delivery is three commits (the admission kept,
+// the core's, the admission marked applied), and a process that died before
+// the third left a composed module whose kept record still says unapplied;
+// counted as not held, that module was served unread. Only a withdrawal the
+// core has taken names nothing to refuse: its module is gone.
+//
+// A kept record that does not read is an error, and the start fails: a
+// module that cannot be named cannot be refused, and skipping it would
+// serve it.
+func (s *State) RefuseUnreadDeliveries() ([]string, error) {
+	kept, err := s.KeptDeliveries()
+	if err != nil {
+		return nil, err
+	}
+	var modules []string
+	for _, k := range kept {
+		modules = append(modules, k.Modules...)
+	}
+	s.refuseUnread(modules, "this start has no delivery trust to read that delivery again", "the host starts with its trust directory, or it is delivered again")
+	return slices.Compact(slices.Sorted(slices.Values(modules))), nil
+}
+
+// RefuseUnreadDelivery refuses one module whose kept delivery a start that
+// has its delivery trust could not read again (composition.Plugin.RereadKept):
+// the delivery no longer reads as this binary reads one, its authority
+// document no longer verifies against the keys pinned, the core refused the
+// reading, or no kept record accounts for the generation the core holds. It
+// is refused as a start with no trust refuses every delivered module, and
+// for the same reason: what the store holds of it is an earlier binary's
+// reading, which this one could not confirm. Every other module is served.
+// A delivery of the module this process verifies and the core takes ends
+// the refusal (ApplyDelivered).
+func (s *State) RefuseUnreadDelivery(module string, why error) {
+	s.refuseUnread([]string{module}, fmt.Sprintf("this start could not read that delivery again (%v)", why), "a start reads it again, or it is delivered again")
+}
+
+func (s *State) refuseUnread(modules []string, why, until string) {
+	refused := map[string]unreadDelivery{}
+	for _, module := range modules {
+		refusal := unreadDelivery{module: module, why: why, until: until}
+		refused[module] = refusal
+		if m, ok := s.Module(module); ok {
+			refused[m.Principal] = refusal
 		}
 	}
 	s.profilesMu.Lock()
-	s.unread = refused
-	s.profilesMu.Unlock()
-	return slices.Compact(slices.Sorted(maps.Values(refused)))
+	defer s.profilesMu.Unlock()
+	if s.unread == nil {
+		s.unread = map[string]unreadDelivery{}
+	}
+	maps.Copy(s.unread, refused)
+}
+
+// readAgain ends the refusal of a module whose kept delivery was not read
+// again: this process has now read a delivery of it, or withdrawn it.
+func (s *State) readAgain(module string) {
+	s.profilesMu.Lock()
+	defer s.profilesMu.Unlock()
+	maps.DeleteFunc(s.unread, func(_ string, refusal unreadDelivery) bool { return refusal.module == module })
+}
+
+// unreadModule says whether module is refused for a kept delivery this
+// start did not read again.
+func (s *State) unreadModule(module string) bool {
+	s.profilesMu.RLock()
+	defer s.profilesMu.RUnlock()
+	_, refused := s.unread[module]
+	return refused
 }
 
 // fixtureDigest names one fixture document by its content.

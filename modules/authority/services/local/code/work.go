@@ -410,7 +410,11 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	// else is served, the kill switches included. Refusing to start would
 	// take every organisation down with the modules that were delivered.
 	if dir == "" && profile.durable {
-		for _, module := range st.RefuseUnreadDeliveries() {
+		unread, err := st.RefuseUnreadDeliveries()
+		if err != nil {
+			return nil, err
+		}
+		for _, module := range unread {
 			w.Error("module " + module + " was delivered to an earlier start, and this start has no delivery trust directory (" + delivery.TrustAnchorEnvironment + ") to read its kept delivery again: it is refused (nothing is issued or checked at it, and its workloads are not verified) until the host starts with its trust directory or the module is delivered again; every other module is served")
 		}
 	}
@@ -432,12 +436,18 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 		// ran before. Each is read again as this one reads a delivery, and
 		// re-read in the core: a declaration this reader reads more narrowly
 		// is narrowed now, without waiting for the module's next release,
-		// and nothing widens without an approval. A delivery that no longer
-		// reads stays as it was composed, and is named.
+		// and nothing widens without an approval. A module whose delivery
+		// no longer reads is refused, by name, as a start with no trust
+		// directory refuses every delivered module: it is not served on the
+		// earlier binary's reading. Every other module is served.
 		if profile.durable {
 			reader := &composition.Plugin{State: st, Coordinate: coordinate, Verifier: verifier, Keys: keys}
-			for _, problem := range reader.RereadKept(ctx) {
-				w.Warn("a delivery kept from an earlier start was not read again, and stays as it was composed: " + problem)
+			problems, err := reader.RereadKept(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, problem := range problems {
+				w.Error("a delivery kept from an earlier start was not read again, and its module is refused (nothing is issued or checked at it, and its workloads are not verified) until a start reads it again or the module is delivered again; every other module is served: " + problem)
 			}
 		}
 		wiring.SetDelivery(verifier, keys, func(ctx context.Context, credential, module string) error {
