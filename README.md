@@ -1102,7 +1102,7 @@ What the file records now, written from it and never by hand:
 | 5 | `libraries/hop/go` | `libraries/hop/go/v0.5.0` | `libraries/hop/go/v0.5.1`: a fix: a module that answers before the hop has relayed the request is still the one whose status or reply the caller is told |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
 | 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.5.0` | `libraries/authority-core/go/v0.6.0`: new API: the access journal hook (access.Config.Journal, EndInstallationGrants, JournalRecording, JournaledGrantsLimit) and authority.SourceModules; storetest holds a store to listing expired grants by subject |
-| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.2.0` | `libraries/conformance/go/v0.3.0`: new required cases: per-person revocation on a team membership change, and the four team-membership cases with their fixture fields |
+| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.2.0` | `libraries/conformance/go/v0.3.0`: new required cases (per-person revocation, four team-membership cases); a refusal is held to its code and to a reason only where the contract states one; the production second-process case admits replicas (Restart.Replica) |
 
 Tags to push after the merge, in this order, each only once every one above it exists:
 

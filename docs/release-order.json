@@ -55,7 +55,7 @@
       "directory": "libraries/conformance/go",
       "released": "v0.2.0",
       "next": "v0.3.0",
-      "carries": "new required cases: per-person revocation on a team membership change, and the four team-membership cases with their fixture fields"
+      "carries": "new required cases (per-person revocation, four team-membership cases); a refusal is held to its code and to a reason only where the contract states one; the production second-process case admits replicas (Restart.Replica)"
     }
   ]
 }

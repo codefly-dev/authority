@@ -63,7 +63,14 @@ func serve(t *testing.T, o *testkit.Outliving, signer *solutionhost.InMemorySign
 // documents: what a start whose trust directory changed reads with.
 func servePinning(t *testing.T, o *testkit.Outliving, verifier *solutionhost.Verifier, keys map[string]crypto.PublicKey) *served {
 	t.Helper()
-	k := o.Boot(t)
+	return serving(t, o.Boot(t), verifier, keys)
+}
+
+// serving is one more face of a booted local authority: the four interfaces
+// the suite drives, served over k. Called twice on one kit it is two
+// connections to one process, which decide alike because they are one.
+func serving(t *testing.T, k *testkit.Kit, verifier *solutionhost.Verifier, keys map[string]crypto.PublicKey) *served {
+	t.Helper()
 	composed := &composition.Plugin{State: k.State, Coordinate: "local", Verifier: verifier, Carrier: k.CarrierAuthority, Keys: keys}
 	// A start over deliveries an earlier process kept reads each again, as
 	// the service does when it starts on its store (work.go).

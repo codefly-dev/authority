@@ -1,0 +1,443 @@
+// The replica form of the production profile's second-process case, proven
+// against pairs that are broken on purpose. The local authority is served by
+// one process and refuses a second (it uses Restart.SecondProcess), so it
+// cannot fail the replica form by being wrong; a case nobody has seen fail
+// may assert nothing. Here it is run against two faces of one process, which
+// pass it because they are one, and against that pair with one process
+// answering one thing from a stale copy, and against a pair that shares
+// nothing. Each fault fails the case, at the property it breaks.
+package registry_test
+
+import (
+	"context"
+	"crypto"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	conformance "github.com/codefly-dev/authority/libraries/conformance/go"
+	delivery "github.com/codefly-dev/authority/libraries/delivery/go"
+	"github.com/codefly-dev/authority/libraries/solutionhost/go"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	"gateway/pkg/business/testkit"
+	authorityv1 "gateway/pkg/gen/host/authority/v1"
+)
+
+// replicaFaultEnvironment names the fault the child process runs the replica
+// case under (TestAReplicaPairUnderOneFault).
+const replicaFaultEnvironment = "AUTHORITY_REPLICA_FAULT"
+
+// replicaFault is one thing a broken pair gets wrong: one process, asked one
+// thing, answers it from what it knew before something changed.
+type replicaFault struct {
+	name string
+	// want is what the case says of it.
+	want string
+	// process is the one that is wrong: "first", "second", or "both".
+	process string
+	// method is the call it answers wrongly.
+	method string
+	// after arms the fault once this was seen nth times (a call, or one of
+	// the fixture's hooks); empty arms it from the start.
+	after string
+	nth   int
+	// how it answers.
+	stale staleness
+	// audience narrows absent to one page.
+	audience string
+}
+
+type staleness int
+
+const (
+	// admits a capability it has seen stand, whatever happened since.
+	admits staleness = iota
+	// refusesForeign refuses a capability the other process issued.
+	refusesForeign
+	// lastRefusal repeats the last refusal of a capability.
+	lastRefusal
+	// replays the last answer it gave, or saw given, to the same question.
+	replays
+	// absent has never heard of a page.
+	absent
+	// dropsOne lists one installation fewer.
+	dropsOne
+	// ahead lists every installation one revision on.
+	ahead
+	// rewinds lists every installation at revision zero.
+	rewinds
+)
+
+// replicaFaults is every property of the replica case, each broken once.
+var replicaFaults = []replicaFault{
+	{name: "the second does not admit what the first issued", process: "second", method: "Check", stale: refusesForeign,
+		want: "the second process refuses a capability the first issued"},
+	{name: "the first does not admit what the second issued", process: "first", method: "Check", stale: refusesForeign,
+		want: "the first process refuses a capability the second issued"},
+	{name: "the second lists one installation fewer", process: "second", method: "List", stale: dropsOne,
+		want: "when the second process starts the first process lists"},
+	{name: "the second lists another revision", process: "second", method: "List", stale: ahead,
+		want: "at the first process and"},
+	{name: "the second admits a capability whose role the first revoked", process: "second", method: "Check", after: "RevokeRole", nth: 1, stale: admits,
+		want: "a capability whose role was revoked through the first process is answered OK by the second"},
+	{name: "the second issues on a role the first revoked", process: "second", method: "Issue", after: "RevokeRole", nth: 1, stale: replays,
+		want: "whose role was revoked through the first process, is answered <nil> by the second"},
+	{name: "the first admits a capability whose role the second revoked", process: "first", method: "Check", after: "RevokeRole", nth: 2, stale: admits,
+		want: "a capability whose role was revoked through the second process is answered OK by the first"},
+	{name: "the first issues on a role the second revoked", process: "first", method: "Issue", after: "RevokeRole", nth: 2, stale: replays,
+		want: "whose role was revoked through the second process, is answered <nil> by the first"},
+	{name: "the second admits what a person suspended through the first held", process: "second", method: "Check", after: "Suspend", nth: 1, stale: admits,
+		want: "at the second process, Check of what a person suspended through the first held"},
+	{name: "the second signs in a person suspended through the first", process: "second", method: "SignIn", after: "Suspend", nth: 1, stale: replays,
+		want: "a person suspended through the first process signs in at the second process"},
+	{name: "the first signs in a person it suspended", process: "first", method: "SignIn", after: "Suspend", nth: 1, stale: replays,
+		want: "a person suspended through the first process signs in at the first process"},
+	{name: "the first still stops a person the second resumed", process: "first", method: "Check", after: "Resume", nth: 1, stale: lastRefusal,
+		want: "a suspension lifted through the second process still stops the first"},
+	{name: "the second reads as standing a delegation the first revoked", process: "second", method: "GetDelegation", after: "RevokeDelegation", nth: 1, stale: replays,
+		want: "a delegation revoked through the first process stands at the second"},
+	{name: "the first reads as standing a delegation the second revoked", process: "first", method: "GetDelegation", after: "RevokeDelegation", nth: 2, stale: replays,
+		want: "a delegation revoked through the second process stands at the first"},
+	{name: "the second admits a single-use capability spent at the first", process: "second", method: "Check", after: "SingleUse", nth: 1, stale: admits,
+		want: "a single-use capability spent at the first process is answered OK at the second process"},
+	{name: "the first admits a single-use capability spent at the second", process: "first", method: "Check", after: "SingleUse", nth: 2, stale: admits,
+		want: "a single-use capability spent at the second process is answered OK at the first process"},
+	{name: "the second issues at an installation uninstalled through the first", process: "second", method: "Issue", after: "Uninstall", nth: 1, stale: replays,
+		want: "the second process issues at conformance-production-replica-uninstalled, which was uninstalled through the first"},
+	{name: "the second lists as active an installation uninstalled through the first", process: "second", method: "List", after: "Uninstall", nth: 1, stale: replays,
+		want: "the installation uninstalled through the first process is listed STATUS_ACTIVE by the second"},
+	{name: "both list revisions that went backwards", process: "both", method: "List", after: "Uninstall", nth: 1, stale: rewinds,
+		want: "went backwards"},
+	{name: "the second never heard of a page delivered after it started", process: "second", method: "Issue", stale: absent, audience: "conformance-production-replica-late",
+		want: "the second process issues nothing at a page delivered through the first after it started"},
+	{name: "the second refuses what the first issued at a page delivered after it started", process: "second", method: "Check", stale: absent, audience: "conformance-production-replica-late",
+		want: "the second process refuses what the first issued at a page delivered after the second started"},
+	{name: "the second admits a capability at a page withdrawn through the first", process: "second", method: "Check", after: "withdrawal", nth: 1, stale: admits,
+		want: "the second process admits a capability at conformance-production-replica-late, which was withdrawn through the first"},
+	{name: "the second issues at a page withdrawn through the first", process: "second", method: "Issue", after: "withdrawal", nth: 1, stale: replays,
+		want: "the second process issues at conformance-production-replica-late, which was withdrawn through the first"},
+	{name: "the second admits a capability of a session ended through the first", process: "second", method: "Check", after: "End", nth: 1, stale: admits,
+		want: "a capability of a session ended through the first process is answered OK at the second process"},
+	{name: "the first admits a capability of a session ended through the second", process: "first", method: "Check", after: "End", nth: 2, stale: admits,
+		want: "a capability of a session ended through the second process is answered OK at the first process"},
+	{name: "the second never learns of a key published as next", process: "second", method: "Keys", after: "PublishNext", nth: 1, stale: replays,
+		want: "the second process does not publish the key published as next through the first within"},
+	{name: "the second goes on signing with the key before the promotion", process: "second", method: "Issue", after: "Promote", nth: 1, stale: replays,
+		want: "the second process does not sign with the key promoted through the first within"},
+	{name: "the second still publishes a withdrawn key", process: "second", method: "Keys", after: "Withdraw", nth: 1, stale: replays,
+		want: "the second process still publishes a key withdrawn through the first, or admits what it signed, within"},
+	{name: "the second still admits what a withdrawn key signed", process: "second", method: "Check", after: "Withdraw", nth: 1, stale: admits,
+		want: "the second process still publishes a key withdrawn through the first, or admits what it signed, within"},
+}
+
+// Fixtures a host must not get past, and a pair that shares nothing.
+var replicaMisuses = map[string]string{
+	"a pair that shares no state":                       "when the second process starts",
+	"a fixture that names both a refusal and a replica": "exactly one of Restart.SecondProcess",
+	"a fixture that names neither":                      "exactly one of Restart.SecondProcess",
+	"a replica fixture that declares no bound on keys":  "Restart.ReplicaKeysWithin",
+}
+
+// replicaPair is two connections to a host, watched: what was asked and
+// answered through either, which the fault answers from.
+type replicaPair struct {
+	mu    sync.Mutex
+	fault *replicaFault
+	seen  map[string]int
+	// stands is every capability seen issued or admitted, and by whom it
+	// was issued.
+	stands   map[string]string
+	refusals map[string]error
+	answers  map[string][]byte
+}
+
+func (p *replicaPair) saw(event string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.seen[event]++
+}
+
+// armed is whether the fault applies to method asked of process now.
+func (p *replicaPair) armed(process, method string) bool {
+	f := p.fault
+	return f != nil && f.method == method && (f.process == process || f.process == "both") && (f.after == "" || p.seen[f.after] >= f.nth)
+}
+
+// watched is one process's connection, as the pair watches it.
+type watched struct {
+	grpc.ClientConnInterface
+	pair    *replicaPair
+	process string
+}
+
+func text(m proto.Message, field string) string {
+	r := m.ProtoReflect()
+	if fd := r.Descriptor().Fields().ByName(protoreflect.Name(field)); fd != nil && fd.Kind() == protoreflect.StringKind {
+		return r.Get(fd).String()
+	}
+	return ""
+}
+
+// question is what a call asks, as the pair files its answer: the method,
+// and what it is about.
+func (w *watched) question(method string, request proto.Message) string {
+	switch method {
+	case "Issue":
+		return method + " " + text(request, "audience")
+	case "SignIn":
+		return method + " " + text(request, "fixture_token")
+	case "GetDelegation":
+		return method + " " + text(request, "delegation_id")
+	case "List", "Keys":
+		return method + " at " + w.process
+	}
+	return method
+}
+
+func (w *watched) Invoke(ctx context.Context, full string, args, reply any, opts ...grpc.CallOption) error {
+	method := full[strings.LastIndex(full, "/")+1:]
+	request, answer := args.(proto.Message), reply.(proto.Message)
+	p := w.pair
+	p.mu.Lock()
+	armed := p.armed(w.process, method)
+	if armed {
+		f, token := p.fault, text(request, "token")
+		switch f.stale {
+		case admits:
+			if _, stands := p.stands[token]; stands {
+				p.mu.Unlock()
+				return nil
+			}
+		case refusesForeign:
+			if by, known := p.stands[token]; known && by != w.process {
+				p.mu.Unlock()
+				return status.Error(codes.Unauthenticated, "this process issued no such capability")
+			}
+		case lastRefusal:
+			if err := p.refusals[token]; err != nil {
+				p.mu.Unlock()
+				return err
+			}
+		case replays:
+			if kept, ok := p.answers[w.question(method, request)]; ok {
+				p.mu.Unlock()
+				return proto.Unmarshal(kept, answer)
+			}
+		case absent:
+			if text(request, "audience") == f.audience {
+				p.mu.Unlock()
+				return status.Errorf(codes.NotFound, "%s is not composed", f.audience)
+			}
+		}
+	}
+	p.mu.Unlock()
+	err := w.ClientConnInterface.Invoke(ctx, full, args, reply, opts...)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// What a stale process answers from is what stood before it went stale.
+	if !armed {
+		switch {
+		case err != nil && method == "Check":
+			p.refusals[text(request, "token")] = err
+		case err == nil && method == "Check":
+			if _, known := p.stands[text(request, "token")]; !known {
+				p.stands[text(request, "token")] = ""
+			}
+			delete(p.refusals, text(request, "token"))
+		case err == nil && method == "Issue":
+			p.stands[text(answer, "token")] = w.process
+		}
+		if f := p.fault; err == nil && !(f != nil && f.method == method && f.after != "" && p.seen[f.after] >= f.nth) {
+			if kept, merr := proto.Marshal(answer); merr == nil {
+				p.answers[w.question(method, request)] = kept
+			}
+		}
+	}
+	if armed && err == nil && method == "List" {
+		installations := answer.ProtoReflect().Descriptor().Fields().ByName("installations")
+		list := answer.ProtoReflect().Mutable(installations).List()
+		switch p.fault.stale {
+		case dropsOne:
+			list.Truncate(list.Len() - 1)
+		case ahead, rewinds:
+			for i := range list.Len() {
+				inst := list.Get(i).Message()
+				revision := inst.Descriptor().Fields().ByName("revision")
+				next := inst.Get(revision).Uint() + 1
+				if p.fault.stale == rewinds {
+					next = 0
+				}
+				inst.Set(revision, protoreflect.ValueOfUint64(next))
+			}
+		}
+	}
+	if err == nil {
+		p.seen[method]++
+	}
+	return err
+}
+
+// The replica case under one fault, or none: the child process of
+// TestTheReplicaCaseFailsForEveryPropertyABrokenPairBreaks. It is skipped in
+// any other run.
+func TestAReplicaPairUnderOneFault(t *testing.T) {
+	name, child := os.LookupEnv(replicaFaultEnvironment)
+	if !child {
+		t.Skip("run by TestTheReplicaCaseFailsForEveryPropertyABrokenPairBreaks, one fault a process")
+	}
+	pair := &replicaPair{seen: map[string]int{}, stands: map[string]string{}, refusals: map[string]error{}, answers: map[string][]byte{}}
+	for i, f := range replicaFaults {
+		if f.name == name {
+			pair.fault = &replicaFaults[i]
+		}
+	}
+	if _, misuse := replicaMisuses[name]; pair.fault == nil && !misuse && name != "" {
+		t.Fatalf("no such fault: %q", name)
+	}
+	o := testkit.NewOutliving(t)
+	signer, verifier := testkit.NewRelease(t, "local")
+	keys := map[string]crypto.PublicKey{signer.KeyID(): signer.Public()}
+	host := servePinning(t, o, verifier, keys)
+	_, file, _, _ := runtime.Caller(0)
+	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotations := 0
+	first := &watched{ClientConnInterface: host.conn, pair: pair, process: "first"}
+	restart := &conformance.RestartCase{
+		ReplicaKeysWithin: 300 * time.Millisecond,
+		Uninstall: func(_ context.Context, id string) error {
+			defer pair.saw("Uninstall")
+			return host.kit.State.UninstallAsHost(id)
+		},
+		SingleUse: func(_ context.Context, audience string) (string, error) {
+			defer pair.saw("SingleUse")
+			return o.SingleUse(host.kit, "acme", "maya", audience, testkit.Scope("conformance.production", "read"))
+		},
+		// Two faces of one process: they decide alike because they are one,
+		// which is what two replicas over one store must look like.
+		Replica: func(t *testing.T) grpc.ClientConnInterface {
+			second := &watched{ClientConnInterface: serving(t, host.kit, verifier, keys).conn, pair: pair, process: "second"}
+			// Each process has read its keys once, as a process that
+			// caches them has: what a stale one goes on answering.
+			for _, process := range []*watched{first, second} {
+				if _, err := authorityv1.NewAuthorityServiceClient(process).Keys(context.Background(), &authorityv1.KeysRequest{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return second
+		},
+	}
+	switch name {
+	case "a pair that shares no state":
+		restart.Replica = func(t *testing.T) grpc.ClientConnInterface {
+			return servePinning(t, testkit.NewOutliving(t), verifier, keys).conn
+		}
+	case "a fixture that names both a refusal and a replica":
+		restart.SecondProcess = func(*testing.T) error { return fmt.Errorf("refused") }
+	case "a fixture that names neither":
+		restart.Replica = nil
+	case "a replica fixture that declares no bound on keys":
+		restart.ReplicaKeysWithin = 0
+	}
+	f := conformance.ProductionCase{
+		Connect:     func(*testing.T) grpc.ClientConnInterface { return first },
+		Descriptors: descriptors,
+		Host: conformance.Fixture{
+			Organization: "acme", AdminToken: "fixture-alex", ViewerToken: "fixture-maya",
+			HostCoordinate: "local", HostDomain: "local",
+			SignManifest: func(doc []byte) ([]byte, error) {
+				// A withdrawal is the one delivery of the case that lists no workload.
+				if m, err := solutionhost.ManifestFromVerified(doc); err == nil && m.Removed {
+					defer pair.saw("withdrawal")
+				}
+				return solutionhost.SignEnvelope(doc, signer)
+			},
+			SignAuthority:      func(doc []byte) ([]byte, error) { return delivery.Sign(doc, signer.KeyID(), signer.Sign) },
+			DeliveryCredential: func(module string) string { return host.kit.Credential(t, module) },
+		},
+		Keys: &conformance.KeyRotationCase{
+			PublishNext: func(context.Context) (string, error) {
+				defer pair.saw("PublishNext")
+				rotations++
+				key := testkit.NewSigningKey(t, fmt.Sprintf("replica-rotated-%d", rotations))
+				return key.ID, o.Ring.PublishNext(key)
+			},
+			Promote: func(context.Context) error {
+				defer pair.saw("Promote")
+				return o.Ring.Promote()
+			},
+			Withdraw: func(_ context.Context, keyID string) error {
+				defer pair.saw("Withdraw")
+				return o.Ring.Withdraw(keyID)
+			},
+		},
+		Restart: restart,
+	}
+	conformance.RunSecondProcessCase(t, f)
+}
+
+// The replica case fails for every property a broken pair breaks, and
+// passes on a pair that is not broken. Each fault is one process of the
+// pair answering one thing from what it knew before a change made through
+// the other: a revocation, a suspension, a lift, a delegation's revocation,
+// a spent capability, an uninstall, a page delivered or withdrawn, an ended
+// session, a key published, promoted or withdrawn, a listing. Beside them: a
+// pair that shares nothing, and the fixtures a host must not get past (both
+// forms named, neither, no bound declared on keys). A property whose fault
+// did not fail the case would be one the case does not assert.
+func TestTheReplicaCaseFailsForEveryPropertyABrokenPairBreaks(t *testing.T) {
+	if _, child := os.LookupEnv(replicaFaultEnvironment); child {
+		t.Skip("this is the child process")
+	}
+	run := func(fault string) (string, error) {
+		cmd := exec.Command(os.Args[0], "-test.run", "^TestAReplicaPairUnderOneFault$", "-test.count", "1", "-test.v")
+		// A narrowed run of this binary: it claims nothing.
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "CONFORMANCE_REQUIRE_CLAIM=") && !strings.HasPrefix(kv, "CI=") {
+				cmd.Env = append(cmd.Env, kv)
+			}
+		}
+		cmd.Env = append(cmd.Env, replicaFaultEnvironment+"="+fault)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	t.Run("a pair that is not broken passes", func(t *testing.T) {
+		t.Parallel()
+		if out, err := run(""); err != nil || !strings.Contains(out, "--- PASS: TestAReplicaPairUnderOneFault") {
+			t.Fatalf("two faces of one process fail the replica case, so no fault below proves anything: %v\n%s", err, out)
+		}
+	})
+	type broken struct{ name, want string }
+	var all []broken
+	for _, f := range replicaFaults {
+		all = append(all, broken{f.name, f.want})
+	}
+	for name, want := range replicaMisuses {
+		all = append(all, broken{name, want})
+	}
+	for _, b := range all {
+		t.Run(b.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := run(b.name)
+			if err == nil {
+				t.Fatalf("the replica case passes on a pair where %s: it does not assert that property\n%s", b.name, out)
+			}
+			if !strings.Contains(out, b.want) {
+				t.Fatalf("on a pair where %s the replica case fails, and not for that: want %q in\n%s", b.name, b.want, out)
+			}
+		})
+	}
+}

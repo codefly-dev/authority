@@ -31,7 +31,7 @@ signing key and its open sessions are a run's own.
 | publish the next, current and previous key versions through `Keys` | `authority.Keyring` | rotation |
 | keep installations and what they own across a restart | [Durable state](#durable-state) | restart |
 | bring back nothing that was removed, ended, suspended, revoked or withdrawn at a restart | [Durable state](#durable-state) | restart cases |
-| have one process decide from its durable state, or replicas over one store | [Durable state](#durable-state) | second process |
+| have one process decide from its durable state, or replicas over one store | [Durable state](#durable-state) | second process (`Restart.SecondProcess`, refused) or replicas (`Restart.Replica`, held to each other) |
 | keep spent single-use capabilities across a restart, shared by replicas | [Durable state](#durable-state) | restart |
 | bind the hop's admission key in the hop's credential | [The hop's admission key](#the-hops-admission-key) | local tests |
 | if it feeds teams from provider groups, apply each change at once | [Teams from groups](#teams-from-the-identity-providers-groups) | groups |
@@ -440,7 +440,11 @@ the holder recorded, and the lease.
 
 A host that needs more than one process runs replicas over a store they
 share and holds it to `storetest`, as Accounts does; this store makes the
-reference host restartable and is not that one.
+reference host restartable and is not that one. Such a host does not refuse a
+second process, so the case asks it for one instead (`Restart.Replica`) and
+holds the two to each other; what that holds, the bound a host declares on
+its keys, and what it does not prove are stated
+[below](#what-is-required-and-not-yet-held-by-a-case).
 
 ## The hop's admission key
 
@@ -548,10 +552,65 @@ that maps those to test identities of its own.
 Stated so that a pass is not read as more than it is.
 
 1. **Sign-in by a real provider**, above.
-2. **Replicas.** The restart cases prove one process over its store, and that
-   a second one is refused. That a replay store and a state store are shared
-   by replicas is proved for the hop (`libraries/conformance/hop/go`) and not
-   for the authority.
+2. **Replicas, in part.** The restart cases prove one process over its
+   store. The second-process case takes either design, and exactly one: a
+   fixture that names both, or neither, fails by name. A host one process
+   serves proves a second one is refused (`Restart.SecondProcess`, as the
+   local authority does). A host served by replicas starts a second process
+   beside the first (`Restart.Replica`) and the two are held to each other,
+   over the wire (a contract change for this profile, 2026-12-10: until
+   then the case required a second process to be refused, which a host that
+   runs replicas over one store cannot do and should not).
+
+   What the replica form holds. Each admits what the other issued. On its
+   **next call**, with no wait, each answers from what was changed through
+   the other: a role revoked (at `Check` and at `Issue`, in both
+   directions), a suspension placed and one lifted, a delegation revoked, a
+   single-use capability spent, an installation uninstalled, a session
+   ended, a page withdrawn, and a page delivered after the second process
+   started, which the second serves as the first does. The two list the
+   organisation's installations alike at equal revisions that never go
+   backwards.
+
+   An addition is held to the same rule as a removal: a replica decides
+   from what the store holds now. One that composed its modules when it
+   started and reads them again only later would have to read them on every
+   call anyway to refuse a withdrawn module at once, so nothing is gained by
+   letting a delivered page lag, and the case does not allow it.
+
+   **Keys are the one exception, and the host declares its bound.** A
+   process reads its signing keys from a key service and may cache what it
+   read, so a key published as next, promoted or withdrawn through one
+   process is another's within `Restart.ReplicaKeysWithin`, a duration the
+   host states as it states a freshness, and no later: within it the second
+   process publishes the next key, signs with the promoted one, and stops
+   publishing a withdrawn key and admitting what it signed. The bound is
+   required and is more than zero; the case waits no longer than it. Until
+   it passes, a process may still admit what a withdrawn key signed: a host
+   that cannot accept that declares a small bound and meets it.
+
+   The case has been seen to fail for each of these
+   (`TestTheReplicaCaseFailsForEveryPropertyABrokenPairBreaks`, in the local
+   authority's tests): against a pair that shares nothing, and against a
+   pair where one process answers one thing from a stale copy, one fault a
+   property, twenty-nine of them, with the pair that is not broken passing.
+
+   **What the replica form does not prove**, and a replica host proves
+   itself:
+   - a network partition between a replica and the store, or between the
+     replicas: the case runs with every process able to reach the store,
+     and says nothing of a process that cannot (the rule for an unreachable
+     authority is `docs/invariants.md`, and is not exercised here);
+   - how stale an answer may be on any surface but the four interfaces the
+     case calls (`Check`, `Issue`, `Keys`, the session and installation
+     calls): a hop, an edge, or a verifier that caches `Keys` or a `Check`
+     within a declared freshness is held by its own cases, not this one;
+   - more than two processes: two that agree say nothing of a third;
+   - a group change made by the identity provider, across replicas (the
+     groups cases run on one process);
+   - any state a host's replicas keep in memory beside what these calls
+     read, and anything under load: the case is sequential, one call at a
+     time.
 3. **Approved dependencies across a restart.** Held in the shared core's
    journaled store (`authority/restart_test.go`); no case of `RunProduction`
    restarts a host that holds one.
