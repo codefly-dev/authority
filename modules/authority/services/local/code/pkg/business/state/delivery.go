@@ -76,9 +76,16 @@ type Admitted interface {
 //
 // Envelope is the signature the earlier process verified, kept so the
 // delivery can be verified again (solutionhost.VerifyDelivered over Payload
-// and Envelope) for an audit or on demand. The host does not do so when it
-// starts: a release key unpinned since would then un-admit, at a restart,
-// what was admitted while it was pinned.
+// and Envelope). A start with its delivery trust does so before it reads
+// the delivery again (composition.Plugin.RereadKept), under a release key it
+// pins, and then verifies the authority document delivered beside it; a
+// delivery that verifies under no key still pinned is not read again, and
+// its module is not served (unread.go). Release keys are pinned for an
+// ownership domain, not for a module: any pinned key of the delivery's
+// domain vouches for identical bytes, which is what lets a delivery be
+// signed again under a new key when one is rotated. Nothing is un-admitted
+// by an unpinned key: the record stays, and the module is served again by
+// a start that pins a key the delivery verifies under.
 type RestoredDelivery struct {
 	payload  []byte
 	signer   solutionhost.SignerIdentity

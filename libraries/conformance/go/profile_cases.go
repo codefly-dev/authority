@@ -20,12 +20,12 @@ var hostCases = map[string]Profile{
 	"only the hop registers an admission key, published apart from the Work Context keys": Core,
 
 	// Issue and Check for a person.
-	"a person is issued, checked, and refused elsewhere":               Core,
-	"an empty ask means everything the owner holds at the audience":    Core,
-	"the permission matrix holds, allow and deny":                      Core,
-	"a person without grants cannot use an installed audience":         Core,
-	"every refusal reaches the caller with a reason":                   Core,
-	"the authority answers which resources a context covers, by grant": Core,
+	"a person is issued, checked, and refused elsewhere":                     Core,
+	"an empty ask means everything the owner holds at the audience":          Core,
+	"the permission matrix holds, allow and deny":                            Core,
+	"a person without grants cannot use an installed audience":               Core,
+	"every refusal reaches the caller as the status code the contract names": Core,
+	"the authority answers which resources a context covers, by grant":       Core,
 	// Its last step, a role revoked through the installation interface, runs
 	// when Installations is claimed too (client.claims).
 	"a callee refuses what does not verify, by name":                          Core,

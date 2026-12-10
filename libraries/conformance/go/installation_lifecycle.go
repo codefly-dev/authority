@@ -32,6 +32,11 @@ func (c *client) installationIdentity(t *testing.T, ctx context.Context, f Fixtu
 			// An absent installation answers as another organization's does: a
 			// solution learns nothing of which organizations installed what.
 			{"an installation issue verifies the installation exists", "conformance-missing-installation", f.InstalledCredential, "", "installation", codes.PermissionDenied},
+			// Held alone, with nothing else wrong, where two solutions declare
+			// the same binding: the solution-principal suite ("an
+			// installation's capability is issued to its own solution's
+			// workload, and to no other solution's"). Here the other workload
+			// has no binding to the audience either.
 			{"an installation issue authenticates the installed solution", f.InstalledSolution, f.WorkloadCredential, "", "installed solution", codes.PermissionDenied},
 			{"an installation issue cannot name a different organization", f.InstalledSolution, f.InstalledCredential, "conformance-foreign-org", "organization", codes.PermissionDenied},
 		}
@@ -43,10 +48,19 @@ func (c *client) installationIdentity(t *testing.T, ctx context.Context, f Fixtu
 			if f.InstalledSolution == "" || f.InstalledCredential == "" {
 				t.Fatal("required conformance fixture missing: active installed solution and its credential")
 			}
-			_, err := c.call(ctx, "host.authority.v1.AuthorityService", "Issue", map[string]any{
-				"installation": map[string]any{"installation_id": tc.id}, "actor": map[string]any{"credential": tc.credential}, "audience": f.InstalledAudience, "organization_id": tc.org,
-			})
-			refused(t, err, tc.code, tc.reason)
+			ask := func(id, credential, org string) error {
+				_, err := c.call(ctx, "host.authority.v1.AuthorityService", "Issue", map[string]any{
+					"installation": map[string]any{"installation_id": id}, "actor": map[string]any{"credential": credential}, "audience": f.InstalledAudience, "organization_id": org,
+				})
+				return err
+			}
+			// The control: the same ask with nothing wrong in it is issued,
+			// so the refusal below is for the one thing that differs and
+			// for nothing else the request might also get wrong.
+			if err := ask(f.InstalledSolution, f.InstalledCredential, ""); err != nil {
+				t.Fatalf("the installed solution's own workload, asking for its installation, is refused: %v: the case would hold nothing of the one fault it makes", err)
+			}
+			refused(t, ask(tc.id, tc.credential, tc.org), tc.code, tc.reason)
 		})
 	}
 }
@@ -90,13 +104,13 @@ func (c *client) installationLifecycle(t *testing.T, ctx context.Context, f Fixt
 		for _, tc := range []struct {
 			field  string
 			value  any
-			reason string
+			reason approvalReason
 		}{
-			{"target_id", "unreviewed-target", "GENERATION_CHANGED"},
-			{"generation", uint64(2), "GENERATION_CHANGED"},
-			{"expected_revision", uint64(1), "REVISION_CHANGED"},
-			{"digest", "sha256:unreviewed", "DIGEST_CHANGED"},
-			{"reach_digest", "sha256:unreviewed", "REACH_CHANGED"},
+			{"target_id", "unreviewed-target", approvalGenerationChanged},
+			{"generation", uint64(2), approvalGenerationChanged},
+			{"expected_revision", uint64(1), approvalRevisionChanged},
+			{"digest", "sha256:unreviewed", approvalDigestChanged},
+			{"reach_digest", "sha256:unreviewed", approvalReachChanged},
 		} {
 			bad := clone(request)
 			approval := clone(request["approval"].(map[string]any))
@@ -108,7 +122,7 @@ func (c *client) installationLifecycle(t *testing.T, ctx context.Context, f Fixt
 		missing := clone(request)
 		delete(missing, "approval")
 		_, err := c.call(adminCtx, "host.installation.v1.InstallationService", "Install", missing)
-		refusedNaming(t, err, codes.FailedPrecondition, reasonApproval, "REQUIRED")
+		refusedNaming(t, err, codes.FailedPrecondition, reasonApproval, approvalRequired)
 		go func() {
 			inst, err := c.call(installCtx, "host.installation.v1.InstallationService", "Install", request)
 			resultCh <- result{inst, err}
@@ -207,7 +221,7 @@ func (c *client) installationLifecycle(t *testing.T, ctx context.Context, f Fixt
 				t.Fatal(err)
 			}
 			_, err := c.call(adminCtx, "host.installation.v1.InstallationService", "Install", request)
-			refusedNaming(t, err, codes.FailedPrecondition, reasonApproval, "REVISION_CHANGED")
+			refusedNaming(t, err, codes.FailedPrecondition, reasonApproval, approvalRevisionChanged)
 			_, err = issue()
 			refused(t, err, codes.FailedPrecondition, "revoked")
 			_, err = c.call(ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": str(out, "token"), "audience": l.Target})

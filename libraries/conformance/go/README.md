@@ -291,7 +291,7 @@ holds that list to the documents below, and this table to the list):
 | `revision_foreign` | `InvalidArgument` | `access.proto`, `AccessRevision` | R10 |
 | `revision_unknown` | `FailedPrecondition` | `access.proto`, `AccessRevision` | R11 |
 | `stale_revision` | `Aborted` (a grant moved past the token), `Unavailable` (a state the host cannot reach) | `access.proto`, `Grant` and `AccessRevision` | the access case that checks a stale revision |
-| `INSTALLATION_APPROVAL_` and the name that follows it (`REQUIRED`, `GENERATION_CHANGED`, `REVISION_CHANGED`, `DIGEST_CHANGED`, `REACH_CHANGED`) | `FailedPrecondition` | `installation.proto`, `ConsentApproval`, which names `REACH_CHANGED`; the four others are named here and by "Reviewed installation consent" below, and by no proto comment yet | the reviewed-consent cases |
+| `INSTALLATION_APPROVAL_` and the name that follows it (`REQUIRED`, `GENERATION_CHANGED`, `REVISION_CHANGED`, `DIGEST_CHANGED`, `REACH_CHANGED`) | `FailedPrecondition` | `installation.proto`, `ConsentApproval`, which names `REACH_CHANGED`; the four others are named here and by "Reviewed installation consent" below, and by no proto comment yet (adding them to the proto is a change of the contract's text, regenerated into every binding, and is not in this change). The core also answers `INSTALLATION_APPROVAL_OPERATION_CONFLICT` (an `operation_id` reused with other inputs); no case requires it and a host is not held to it | the reviewed-consent cases |
 
 Three things the suite does with a refusal's text that are not a wording it
 requires: two refusals that must not tell a caller whether something exists
@@ -300,8 +300,28 @@ must not contain a name it would disclose, or the reason a suspension was
 placed for; and the suite's own enforcer and client libraries
 (`libraries/authority-client/go`, not the host) are held to what they say.
 
-A case cannot, today, tell two refusals of one code apart: a capability
-refused as revoked and one refused for holding no role are both
+Where a case has to tell refusals apart, it compares two of them and
+requires no wording of either (`sameRefusal`): a caller who must not learn
+whether an installation exists is refused the same on one of another
+organisation's and on one nobody has, once the id they named is taken out;
+a member who administers nothing is refused the same on their
+organisation's installation, on another's and on none. Where a row makes one
+thing wrong, a control beside it asks the same with nothing wrong and is
+served, so the refusal is for that thing: a transfer to a principal the
+capability is not through (on resources nobody transferred yet, by a person
+who holds write on both principals' data), and an installation's capability
+asked for by another solution's workload (two solutions that declare the
+same binding). With the core's check for each removed, the case fails.
+
+One row is not isolated: a hop naming a binding that is addressed to
+another audience (`binding_refusals.go`) is refused, but at that audience
+the viewer holds nothing through the binding either, so a host that never
+compares the two audiences refuses it too. Holding the comparison alone
+needs a second audience where the viewer holds the same kind, which the
+fixture does not have.
+
+Otherwise a case cannot, today, tell two refusals of one code apart: a
+capability refused as revoked and one refused for holding no role are both
 `PermissionDenied`. If cases come to need that, the fix is a structured
 reason on the wire (a status detail or an enum), proposed in the handbook as
 any contract change is; it is not in this change.

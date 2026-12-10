@@ -613,7 +613,7 @@ func run(t *testing.T, c *client, f Fixture) {
 			c.must(t, as(ctx, admin), "host.installation.v1.InstallationService", "GrantRole", role(name))
 		}
 	})
-	c.run(t, f, "every refusal reaches the caller with a reason", func(t *testing.T, c *client, f Fixture) {
+	c.run(t, f, "every refusal reaches the caller as the status code the contract names", func(t *testing.T, c *client, f Fixture) {
 		_, err := c.call(ctx, "host.authority.v1.AuthorityService", "Issue", map[string]any{"person": map[string]any{}, "audience": f.Audience})
 		if code := status.Code(err); code != codes.PermissionDenied && code != codes.Unauthenticated {
 			t.Fatalf("a person-owned issue with no bearer: %v", err)

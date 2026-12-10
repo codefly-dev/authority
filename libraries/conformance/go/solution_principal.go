@@ -413,6 +413,31 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 				refused(t, err, r.code, r.reason)
 			})
 		}
+		// What a caller must not be able to tell is held by comparing two
+		// refusals, not by a wording: each pair below is one answer, once
+		// the id the caller named itself is taken out.
+		const absent = "conformance-installation-nobody-has"
+		asked := func(caller, method, installation string) error {
+			fields := map[string]any{"organization_id": f.Organization, "installation_id": installation}
+			if method != "ListRoleGrants" {
+				fields = grant(installation, "user", member)
+			}
+			_, err := c.call(sp.as(t, caller), "host.installation.v1.InstallationService", method, fields)
+			return err
+		}
+		for _, method := range []string{"GrantRole", "RevokeRole", "ListRoleGrants"} {
+			t.Run("another organization's administrator cannot tell this organization's installation from one nobody has: "+method, func(t *testing.T) {
+				sameRefusal(t, method+" by another organization's administrator, on an installation of this organization and on one nobody has",
+					asked(f.OtherAdmin, method, instA), asked(f.OtherAdmin, method, absent), instA, absent)
+			})
+			t.Run("a member who administers nothing here cannot tell their organization's installation from another's or from none: "+method, func(t *testing.T) {
+				own := asked(f.AdminHolder, method, instB)
+				sameRefusal(t, method+" by a member who holds no admin role on it, on their organization's installation and on another organization's",
+					own, asked(f.AdminHolder, method, instElsewhere), instB, instElsewhere)
+				sameRefusal(t, method+" by a member who holds no admin role on it, on their organization's installation and on one nobody has",
+					own, asked(f.AdminHolder, method, absent), instB, absent)
+			})
+		}
 	})
 	t.Run("another installation's and another organization's members never reach the principal's data", func(t *testing.T) {
 		sp.grant(t, B, "user", sp.person(t, f.Member))
@@ -500,6 +525,52 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 			_, err := sp.transfer(t, r.capability, r.actor, r.id, r.from, r.to)
 			t.Run(name, func(t *testing.T) { refused(t, err, r.code, r.reason) })
 		}
+		// The row "to a principal the capability is not through" changes one
+		// thing: the principal. The same transfer to the principal the
+		// capability is through is authorized here and now, so that one is
+		// refused for where it goes and for nothing an earlier step left.
+		t.Run("to a principal the capability is not through, and to nothing else wrong", func(t *testing.T) {
+			// The administrator holds write on the other principal's data
+			// too, for the length of this step: without it a transfer there
+			// is refused for that, whatever the capability was issued
+			// through, and the row above passes on a host that never looks.
+			sp.grant(t, B, "admin", sp.person(t, f.Administrator))
+			defer sp.revoke(t, B, "admin", sp.person(t, f.Administrator))
+			throughA := sp.must(t)(sp.through(t, f.Administrator, A, "store"))
+			// Resources nobody transferred yet: one that already joined a
+			// principal has one owner, and is refused any other for that.
+			here, there, elsewhere := "store-"+uuid.NewString(), "store-"+uuid.NewString(), "store-"+uuid.NewString()
+			if _, err := sp.transfer(t, throughA, f.StoreCredential, here, f.Organization, U(t)); err != nil {
+				t.Fatalf("the transfer to the principal the capability is through is refused: %v: the refusal of the other principal would be for something else", err)
+			}
+			// The same person's capability through the other solution moves
+			// one there: the only thing wrong below is which solution the
+			// capability came through.
+			if _, err := sp.transfer(t, sp.must(t)(sp.through(t, f.Administrator, B, "store")), f.StoreCredential, there, f.Organization, V(t)); err != nil {
+				t.Fatalf("the transfer to the other principal, on a capability through its solution, is refused: %v", err)
+			}
+			_, err := sp.transfer(t, throughA, f.StoreCredential, elsewhere, f.Organization, V(t))
+			refused(t, err, codes.PermissionDenied, "to a principal the capability was not issued through")
+		})
+		// An installation's capability is its own solution's to ask for.
+		// Both solutions declare the same binding to the store, so the one
+		// thing wrong with A's workload asking for B's installation is whose
+		// workload it is.
+		t.Run("an installation's capability is issued to its own solution's workload, and to no other solution's", func(t *testing.T) {
+			installation := func(s SolutionUnderTest) string { return str(sp.ensure(t, f.Organization, s), "id") }
+			ask := func(of, by SolutionUnderTest) error {
+				_, err := sp.issue(map[string]any{"installation": map[string]any{"installation_id": installation(of)},
+					"actor": map[string]any{"credential": by.Credential}, "audience": f.Store, "operation_binding_id": "store"})
+				return err
+			}
+			for name, own := range map[string]SolutionUnderTest{"A": A, "B": B} {
+				if err := ask(own, own); err != nil {
+					t.Fatalf("%s's workload asking for %s's installation is refused: %v", name, name, err)
+				}
+			}
+			refused(t, ask(B, A), codes.PermissionDenied, "A's workload asking for B's installation")
+			refused(t, ask(A, B), codes.PermissionDenied, "B's workload asking for A's installation")
+		})
 	})
 	t.Run("revoking a person's role stops their access at once, theirs alone; their old capabilities stay dead after a re-grant", func(t *testing.T) {
 		sp.grant(t, A, "user", sp.person(t, f.UserHolder))

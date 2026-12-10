@@ -98,14 +98,12 @@ func TestEveryReasonAHostIsHeldToIsStatedByTheContract(t *testing.T) {
 	}
 	section = section[start:]
 	section = section[:strings.Index(section[3:], "\n## ")+3]
-	for reason, document := range contractReasons {
-		stated, err := os.ReadFile(filepath.Join(root, document))
-		if err != nil {
-			t.Fatal(err)
-		}
-		// As the contract writes it: its words, whatever the line breaks.
-		if !strings.Contains(strings.Join(strings.Fields(strings.ReplaceAll(string(stated), "//", " ")), " "), strings.TrimSpace(string(reason))) {
-			t.Errorf("the suite holds a host to the reason %q, and %s does not state it", reason, document)
+	for reason, where := range contractReasons {
+		// As the element states it: the words of its own comment (and, for
+		// a message, of its body), whatever the line breaks.
+		element := protoElement(t, filepath.Join(root, where.document), where.element)
+		if !strings.Contains(strings.Join(strings.Fields(strings.ReplaceAll(element, "//", " ")), " "), strings.TrimSpace(string(reason))) {
+			t.Errorf("the suite holds a host to the reason %q, and %q of %s does not state it", reason, strings.TrimSpace(where.element), where.document)
 		}
 		if !strings.Contains(section, "`"+string(reason)+"`") {
 			t.Errorf("the suite holds a host to the reason %q, and the README's list of reason texts does not name it", reason)
@@ -144,5 +142,53 @@ func TestEveryReasonAHostIsHeldToIsStatedByTheContract(t *testing.T) {
 		if _, known := reads[file]; !known && text.Match(source) {
 			t.Errorf("%s reads the text of a refusal, and is not one of the files known to: a case holds a host to a status code, and to a reason only through refusedNaming (reasons.go)", file)
 		}
+	}
+}
+
+// protoElement is one element of a proto file: the comment directly above
+// the line that declares it and, for a message, its body. It fails the test
+// when the file declares no such element.
+func protoElement(t *testing.T, path, declared string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	for at, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), declared) {
+			continue
+		}
+		first := at
+		for first > 0 && strings.HasPrefix(strings.TrimSpace(lines[first-1]), "//") {
+			first--
+		}
+		last := at
+		if strings.HasPrefix(strings.TrimSpace(line), "message ") {
+			for last < len(lines)-1 && lines[last] != "}" {
+				last++
+			}
+		}
+		return strings.Join(lines[first:last+1], "\n")
+	}
+	t.Fatalf("%s declares no element starting %q", path, declared)
+	return ""
+}
+
+// A reason text stated somewhere else in a proto file is not stated by the
+// element the suite names for it: the check reads the element, not the file.
+func TestAReasonIsHeldToTheElementThatStatesItNotToTheFile(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	suspend := protoElement(t, filepath.Join(root, authorityProto), "rpc Suspend(")
+	if !strings.Contains(suspend, string(reasonSuspended)) {
+		t.Fatal("the comment of Suspend does not state the suspension's reason")
+	}
+	// The same file states it; another of its elements does not.
+	if keys := protoElement(t, filepath.Join(root, authorityProto), "rpc Keys("); strings.Contains(keys, string(reasonSuspended)) {
+		t.Fatal("the element read for Keys holds Suspend's words: the check reads more than the element")
+	}
+	approval := protoElement(t, filepath.Join(root, installationProto), "message ConsentApproval ")
+	if !strings.Contains(approval, string(reasonApproval)) || !strings.Contains(approval, "reach_digest") {
+		t.Fatal("a message's element does not hold its body")
 	}
 }

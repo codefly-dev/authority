@@ -230,89 +230,77 @@ Approvals were already kept, in the authority's store.
   host's state package can make one, and `solutionhost.VerifyDelivered`
   stays the only constructor of a `Delivered`. The signature the delivery
   arrived under is kept beside its bytes, so it can be verified again on
-  demand or for an audit. It is not verified again when the host starts: a
-  release key unpinned since would then un-admit, at a restart, what was
-  admitted while it was pinned. So the trust in a restored admission is the
-  trust in the store: whoever can write `authority_state` can write an
-  admission.
+  demand or for an audit. A start with its delivery trust verifies it
+  again, under a release key it pins, before it reads the delivery again;
+  one that verifies under no key still pinned is not read, and its module
+  is not served. Nothing is un-admitted by an unpinned key: the record
+  stays, and a start that pins such a key serves the module. Release keys
+  are pinned for an **ownership domain**, not for a module, so any pinned
+  key of the delivery's domain vouches for identical bytes: that is what
+  lets a delivery be signed again under a new key when one is rotated.
+  (Until 2026-12-10 the delivery's own signature was not verified again at
+  a start, only its authority document's, so a delivery with no authority
+  document, signed under a key since unpinned, was served at every start.)
 
-  **A start reads its kept deliveries again, or does not serve them.** What
-  the store holds was composed by the binary that ran before. Each module a
-  kept delivery composed is read again as this binary reads one and re-read
-  in the core (`composition.Plugin.RereadKept`): a declaration this reader
-  reads more narrowly is narrowed at once, and nothing widens without an
-  approval. What is read is the delivery at the generation the core holds,
-  whichever kept record composes it.
+  **A start serves nothing of an earlier one that it has not read again.**
+  The invariant, held by construction (`state/unread.go`): when a process
+  opens its store, every module the core already holds is *unread*, and an
+  unread module is not served. It stops being unread in one way: the core,
+  in this process, composes or re-reads it, from a composition this start
+  reads (the fixture, the run's composition document), from a kept delivery
+  this start reads again with its delivery trust
+  (`composition.Plugin.RereadKept`), or from a delivery this process
+  verified. Nothing else ends it.
 
-  A start accounts for every record the store kept (`State.KeptDeliveries`),
-  not for the deliveries the host counts as held. A delivery is three
-  commits: the admission kept as still to apply, the core's, and the
-  admission marked applied. A process that dies before the third leaves a
-  module composed in the core and a kept record that still says unapplied,
-  which is not "held"; a start that read only its held deliveries served that
-  module unread. Cut at each of the three commits, a first delivery and the
-  generation after one each leave the next start a module it read again or
-  refuses, or no module
-  (`TestADeliveryCutShortAtAnyCommitIsNeverServedUnreadByAStartWithNoTrust`,
-  `TestADeliveryCutShortAtAnyCommitIsReadAgainOrRefusedByAStartWithItsTrust`).
+  So what a start serves is decided from what the **core** holds, and never
+  from what the host kept of its deliveries. The kept records are an input
+  to reading again and to nothing else: a record lost, dropped, marked
+  wrongly, or kept for another generation than the core holds leaves its
+  module unread, which is refused. Three earlier attempts decided it from
+  the records ("the deliveries held", "every kept record", "a record the
+  core still holds"), and each was got past by a sequence of deliveries cut
+  between commits and replays the core refused, because the records can
+  disagree with the core in more ways than anyone listed.
 
-  A module whose delivery a start did not read again is refused by name
-  (`State.RefusedModule`), and every other module, every organisation and
-  the kill switches are served. Refused means, here and for a module held
-  under an in-process profile the run does not state:
+  Not served means, here and for a module held under an in-process profile
+  the run does not state, and the shared core applies it
+  (`authority.Config.Unserved`, `authority/unserved.go`):
 
   - nothing is issued at it, checked or advised at it, and no resources are
-    listed at it (`Issue`, `Check`, `Advise`, `ListResources`), and its
-    workloads are not verified, so it makes no hop;
-  - what it obtained before, for any other audience, is refused there too:
-    its own capability, an installation's, a hop it made, a synthetic
-    identity it minted (`authority.SourceModules`;
-    `TestWhatARefusedModuleObtainedIsRefusedAtEveryAudience`). Until
-    2026-12-10 the gate was on the audience alone, and those went on
-    checking elsewhere until they expired;
-  - one shape is not refused: a capability a signed-in person was issued
-    for another audience, with no hop made on it. It names no module,
-    because none obtained it; it is its person's until it expires, at most
-    15 minutes (`authority.DefaultMaxTTL`).
+    listed at it, and its workloads are not verified, so it makes no hop;
+  - what it obtained before, for any other audience, is refused there too,
+    wherever a capability is presented: `Check`, advised or enforced,
+    `ListResources`, the access service's questions, an attachment, a
+    transfer, an artifact approval, an issue on it as parent. It is decided
+    in the one verification every entry point passes through;
+  - one shape is beyond it: a capability a signed-in person was issued for
+    another audience, with no hop made on it. It names no module, because
+    none obtained it; it is its person's until it expires, at most 15
+    minutes (`authority.DefaultMaxTTL`).
 
-  The kept record of a delivered module is never dropped while the core
-  holds the module. A replay the core refuses (the profile it declares is
-  no longer stated, say) used to delete the record of an admission still
-  marked unapplied, which is right only when the core never took it; cut at
-  its last commit, the core holds it, and with the record gone no later
-  start knew the module had been delivered. The record is now kept and the
-  module refused; a module's workloads are listed from the admission at the
-  generation the core holds; and a re-read on demand reads what a re-read
-  at a start does (`TestAReplayTheCoreRefusesKeepsTheRecordOfAModuleTheCoreHolds`,
-  `TestAModulesWorkloadsAreThoseOfTheGenerationTheCoreHolds`).
+  Every other module, every organisation, sign-in, the kill switches and
+  revocations are served. A module held unread is always withdrawable: a
+  withdrawal is decided against what the core holds, record or no record,
+  and is admitted when it comes after the generation the core holds.
 
-  That is one rule on both starts:
+  With no delivery trust directory a start reads no delivery again, so
+  every module a delivery composed is refused until the host starts with its
+  trust directory or the module is delivered again. With one, each kept
+  delivery is verified again under a release key the start pins, read, and
+  re-read in the core, where a narrowing applies at once and nothing widens
+  without an approval; a module whose delivery does not verify or read
+  stays unread. The start names what it holds unread
+  (`State.UnreadModules`).
 
-  - **With no delivery trust directory** the start has nothing to read a
-    delivery with, so every module a kept record names is refused
-    (`State.RefuseUnreadDeliveries`) until the host starts with its trust
-    directory or the module is delivered again
-    (`TestTheDurableLocalAuthorityStartedWithoutDeliveryTrustRefusesTheModulesOfItsKeptDeliveries`).
-    A kept record that does not read fails the start: a module that cannot
-    be named cannot be refused.
-  - **With its trust directory**, a module whose delivery does not read
-    again is refused the same way (`State.RefuseUnreadDelivery`): the
-    delivery no longer reads as this binary reads one, its authority
-    document no longer verifies against the keys pinned, the core refuses
-    the reading, or no kept record composes the generation the core holds
-    (`TestAStartThatCannotReadOneKeptDeliveryAgainRefusesItsModuleAndServesTheRest`;
-    and the service itself, started on its Postgres store with a trust
-    directory one release key was taken out of:
-    `TestTheDurableLocalAuthorityStartedWithTrustRefusesTheOneModuleWhoseKeptDeliveryItCannotReadAgain`).
-    Until 2026-12-09 such a module "stayed as it was composed" and was
-    served, which was the earlier binary's reading on its word, the thing a
-    start with no trust refuses. Refusing it does not un-admit it: the
-    delivery's own signature is still not verified again at a start, the
-    record stays, and a start that pins the key again serves the module.
-    So does the delivery delivered again and verified by this process, once
-    the core holds this process's reading of it: a new generation as it is
-    composed, and a replay of the generation held by being re-read in the
-    core, never on the replay's word alone.
+  Held by: a state machine over deliveries, deliveries again, withdrawals,
+  each whole or cut at any commit, profile changes and restarts with and
+  without trust, with the sequences review found as fixed cases
+  (`TestNoStartServesAModuleTheCoreHoldsUnlessThisProcessReadItAgain`); the
+  cut-at-each-commit cases; the service started on Postgres with and
+  without a trust directory
+  (`TestTheDurableLocalAuthorityStartedWithoutDeliveryTrustRefusesTheModulesOfItsKeptDeliveries`,
+  `TestTheDurableLocalAuthorityStartedWithTrustRefusesTheOneModuleWhoseKeptDeliveryItCannotReadAgain`);
+  and the core's own test of what an unserved module obtained.
 
   **Rotating a release key.** A kept delivery is read again at every start
   with the keys pinned then, so the order matters:

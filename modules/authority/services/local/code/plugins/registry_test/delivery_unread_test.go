@@ -596,3 +596,37 @@ func TestADeliveryDeliveredAgainUnderANewKeyOutlivesTheOldKeysUnpinning(t *testi
 		t.Fatalf("the start after a redelivery that ended the refusal refuses the module again: %v", err)
 	}
 }
+
+// A kept delivery is verified again, under a release key the start pins,
+// before it is read again: its own signature, whether or not an authority
+// document was delivered beside it. A start read a kept delivery again by
+// verifying its authority document alone, so one delivered with none, under
+// a key unpinned since, was read under no signature and served at every
+// start. Its record stays: a start that pins the key again serves it.
+func TestAKeptDeliveryWithNoAuthorityDocumentIsNotServedUnderAKeyNoLongerPinned(t *testing.T) {
+	const module = "conformance-production-late"
+	o := testkit.NewOutliving(t)
+	retiring, next := testkit.NewReleaseKey(t, "release-retiring"), testkit.NewReleaseKey(t, "release-next")
+	both, bothKeys := testkit.Pinning(t, "local", retiring, next)
+	onlyNext, nextKeys := testkit.Pinning(t, "local", next)
+	host := servePinning(t, o, both, bothKeys)
+	if err := deliver(t, host, retiring, module, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	host.stop()
+
+	host = servePinning(t, o, onlyNext, nextKeys)
+	refusedOrAbsent(t, host.kit, module)
+	if _, composed := host.kit.State.Module(module); !composed {
+		t.Fatal("the delivered module's records are gone: the case would prove nothing")
+	}
+	if _, generation := heldOf(host, module); generation != 1 {
+		t.Fatalf("the refusal un-admitted the delivery: held at generation %d", generation)
+	}
+	host.stop()
+
+	host = servePinning(t, o, both, bothKeys)
+	if err := host.kit.State.RefusedModule(module); err != nil {
+		t.Fatalf("a start that pins the key again refuses the module: %v", err)
+	}
+}
