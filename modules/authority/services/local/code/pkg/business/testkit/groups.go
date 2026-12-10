@@ -129,49 +129,39 @@ func GroupSyncEndsOnePersonsCapabilities(t *testing.T, k *Kit) {
 // a host's own membership path to (INV-101), on the group path: a removal
 // by the provider racing issuance leaves no capability standing.
 //
-// It is a race, run for real: eight callers are issued capabilities through
-// the team's role, over and over, while the provider removes the person,
-// thirty rounds. The removal starts only once every caller has been issued one,
-// and the callers keep asking until after it has returned. Then every
-// capability any of them was issued, before the removal or during it, is
-// refused, and a fresh ask holds no role. Every other round the removal is
-// also held between its two steps (State.WidenMembershipChange: the store's
-// commit, and this host's copy of the person, which a sign-in reads) while
-// the callers go on asking.
+// Eight callers, each on a session it opened before the round, are issued
+// capabilities through the team's role over and over while the provider
+// removes the person, thirty rounds. The removal starts only once every
+// caller has been issued one, and the callers keep asking until after it
+// has returned. Then every capability any of them was issued, before the
+// removal or during it, is refused, and a fresh ask holds no role.
 //
 // What it catches is a removal that is not one step of the store: with the
 // person's epoch moved in a transaction of its own before the one that
 // writes the membership, an issuance between the two reads the old
 // membership and is sealed to the new epoch, and stands after the removal.
-// The callers are what finds that window; the hook does not open it, since
-// it holds the removal after its commit. So the case is probabilistic, as
-// the suite's own is on a host that names no hook: measured with that fault
-// put into the core (ApplyVerifiedGroups moving the epoch in a transaction
-// before the one that writes the membership), it failed 18 of 20 runs on the
-// store in memory and 20 of 20 on a journaled store and on Postgres.
 //
-// It fails, too, if the race issued nothing: a case whose callers were all
-// refused would pass on any host.
+// Finding that window is the scheduler's doing, so the case is a
+// probabilistic check, as the suite's own is on a host that names no hook.
+// Measured with that fault put into the core, 20 runs each: at eight CPUs
+// it failed 20 of 20 on the store in memory, on a journaled store and on
+// Postgres; at one CPU (-cpu 1), where a removal's two commits are seldom
+// interleaved with anything, 16 of 20 in memory, 13 of 20 on a journaled
+// store and 20 of 20 on Postgres, whose commits yield. A hook that holds a
+// removal cannot make it deterministic here: this host's removal is one
+// commit, so there is no step of its own to hold it between, and the hook
+// it has holds after that commit.
+//
+// It fails where it raced nothing: where no issuance overlapped a removal
+// (WidenMembershipChange holds every other round's removal after its commit
+// while every caller asks twice more, so some always do), and where the
+// callers are never issued anything, which it does not wait on for ever.
 func GroupChangeRacingIssuance(t *testing.T, k *Kit) {
 	t.Helper()
 	groupSynced(t, k)
 	ctx := context.Background()
 	svc := k.State.Service()
 	const callers, rounds = 8, 30
-	// issue asks for sync-gus at the wiki, as PersonIssue does, and fails
-	// nothing itself: it runs on the callers' goroutines.
-	issue := func() (string, error) {
-		sess, err := k.State.SignIn("fixture-sync-gus")
-		if err != nil {
-			return "", err
-		}
-		issued, err := k.Issuer.Issue(issuer.WithSession(ctx, sess.ID), &authorityv1.IssueRequest{
-			As: &authorityv1.IssueRequest_Person{Person: &authorityv1.PersonSession{}}, Audience: "wiki"})
-		if err != nil {
-			return "", err
-		}
-		return issued.GetToken(), nil
-	}
 	other, err := k.PersonIssue(t, "sync-gia", "wiki")
 	if err != nil {
 		t.Fatal(err)
@@ -188,21 +178,28 @@ func GroupChangeRacingIssuance(t *testing.T, k *Kit) {
 			runtime.Gosched()
 		}
 	}
-	var before, during int
+	var issuedBefore, issuedDuring, overlapped int
 	var all []string
 	for round := range rounds {
 		var (
 			mu       sync.Mutex
 			tokens   []string
 			asked    atomic.Int64
-			removing atomic.Bool
-			inRace   atomic.Int64
-			started  sync.WaitGroup
+			removals atomic.Int64 // 1 while the removal runs, 2 once it returned
+			duringN  atomic.Int64 // capabilities issued by an ask that overlapped the removal
+			overlapN atomic.Int64 // asks that overlapped the removal, issued or refused
+			started  atomic.Int64
 			running  sync.WaitGroup
 		)
 		stop := make(chan struct{})
+		// Each caller asks on a session opened before the round: the
+		// membership is the store's to answer at each ask, not the session's.
 		for range callers {
-			started.Add(1)
+			sess, err := k.State.SignIn("fixture-sync-gus")
+			if err != nil {
+				t.Fatal(err)
+			}
+			session := issuer.WithSession(ctx, sess.ID)
 			running.Add(1)
 			go func() {
 				defer running.Done()
@@ -210,33 +207,50 @@ func GroupChangeRacingIssuance(t *testing.T, k *Kit) {
 				for {
 					select {
 					case <-stop:
-						if first {
-							started.Done()
-						}
 						return
 					default:
 					}
-					raced := removing.Load()
-					token, err := issue()
+					before := removals.Load()
+					issued, err := k.Issuer.Issue(session, &authorityv1.IssueRequest{
+						As: &authorityv1.IssueRequest_Person{Person: &authorityv1.PersonSession{}}, Audience: "wiki"})
 					asked.Add(1)
+					// It overlapped the removal if the removal was running
+					// when it began or when it ended, and had not returned
+					// before it began.
+					raced := before == 1 || (before == 0 && removals.Load() >= 1)
+					if raced {
+						overlapN.Add(1)
+					}
 					if err != nil {
 						continue
 					}
 					mu.Lock()
-					tokens = append(tokens, token)
+					tokens = append(tokens, issued.GetToken())
 					mu.Unlock()
 					if raced {
-						inRace.Add(1)
+						duringN.Add(1)
 					}
 					if first {
 						first = false
-						started.Done()
+						started.Add(1)
 					}
 				}
 			}()
 		}
-		// Every caller holds a capability before the removal begins.
-		started.Wait()
+		halt := func() {
+			close(stop)
+			running.Wait()
+		}
+		// Every caller holds a capability before the removal begins; a host
+		// that never issues one fails here, and does not hang.
+		func() {
+			defer func() {
+				if t.Failed() {
+					halt()
+				}
+			}()
+			until("every caller being issued a capability before the removal", func() bool { return started.Load() == callers })
+		}()
 		further := func(n int64) func() bool {
 			from := asked.Load()
 			return func() bool { return asked.Load() >= from+n }
@@ -244,34 +258,31 @@ func GroupChangeRacingIssuance(t *testing.T, k *Kit) {
 		restore := func() {}
 		if round%2 == 1 {
 			// Held between the store's commit and the host's copy of the
-			// person until the callers have each asked again.
+			// person until the callers have each asked twice more: asks
+			// that overlap the removal whatever the scheduler does.
 			restore = k.State.WidenMembershipChange(func() { until("the callers asking while the removal is held", further(2*callers)) })
 		}
-		removing.Store(true)
+		removals.Store(1)
 		err := k.State.SetGroupMember(ctx, "acme", "idp-sync-readers", "sync-gus", false)
+		removals.Store(2)
 		restore()
 		if err != nil {
-			close(stop)
-			running.Wait()
+			halt()
 			t.Fatal(err)
 		}
 		// The callers keep asking after the removal has returned.
 		until("the callers asking after the removal returned", further(2*callers))
-		close(stop)
-		running.Wait()
+		halt()
 
-		if len(tokens) < callers {
-			t.Fatalf("round %d: the callers were issued %d capabilities, fewer than one each: the race raced nothing", round, len(tokens))
-		}
 		for i, token := range tokens {
 			if _, _, err := svc.Check(ctx, token, "wiki"); err == nil {
-				t.Fatalf("round %d: capability %d of the %d issued through the team's role before the removal returned (%d of them after it began) still checks after it", round, i, len(tokens), inRace.Load())
+				t.Fatalf("round %d: capability %d of the %d issued through the team's role before the removal returned (%d of them by an ask that overlapped it) still checks after it", round, i, len(tokens), duringN.Load())
 			}
 		}
-		if _, err := issue(); err == nil || !strings.Contains(err.Error(), "holds no role") {
+		if _, err := k.PersonIssue(t, "sync-gus", "wiki"); err == nil || !strings.Contains(err.Error(), "holds no role") {
 			t.Fatalf("round %d: a fresh ask after the removal: %v", round, err)
 		}
-		before, during = before+len(tokens)-int(inRace.Load()), during+int(inRace.Load())
+		issuedBefore, issuedDuring, overlapped = issuedBefore+len(tokens)-int(duringN.Load()), issuedDuring+int(duringN.Load()), overlapped+int(overlapN.Load())
 		all = append(all, tokens...)
 		// The provider puts them back for the next round; nothing from
 		// before is revived.
@@ -287,5 +298,11 @@ func GroupChangeRacingIssuance(t *testing.T, k *Kit) {
 	if _, _, err := svc.Check(ctx, other.GetToken(), "wiki"); err != nil {
 		t.Fatalf("the other member's capability ended with %d removals of somebody else: %v", rounds, err)
 	}
-	t.Logf("%d rounds: %d capabilities issued before a removal began and %d while one ran or was held; none checks after it", rounds, before, during)
+	t.Logf("%d rounds: %d capabilities issued before a removal began, %d by an ask that overlapped one; %d asks overlapped a removal in all; none of what was issued checks after it", rounds, issuedBefore, issuedDuring, overlapped)
+	// A race that raced nothing proves nothing. Every other round holds the
+	// removal while each caller asks twice more, so at least that many asks
+	// overlapped one.
+	if least := (rounds / 2) * 2 * callers; overlapped < least {
+		t.Fatalf("%d asks overlapped a removal in %d rounds, fewer than the %d the held rounds alone make: the race raced nothing", overlapped, rounds, least)
+	}
 }
