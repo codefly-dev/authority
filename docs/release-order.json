@@ -48,14 +48,14 @@
       "directory": "libraries/authority-core/go",
       "released": "v0.5.0",
       "next": "v0.6.0",
-      "carries": "new API: the access journal hook (access.Config.Journal, EndInstallationGrants, JournalRecording, JournaledGrantsLimit) and authority.SourceModules; storetest holds a store to listing expired grants by subject"
+      "carries": "new API: the access journal hook and what it is handed (Config.Journal, EndInstallationGrants, GrantIDsDigest, Event.Ended), the unserved-module rule (Config.Unserved, SourceModules); storetest lists expired grants by subject"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
       "released": "v0.2.0",
       "next": "v0.3.0",
-      "carries": "new required cases (per-person revocation, four team-membership cases); a refusal is held to its code and to a reason only where the contract states one; the production second-process case admits replicas (Restart.Replica)"
+      "carries": "new required cases (per-person revocation, team membership, an unserved module); a refusal is held to its code and to a reason only where the contract states one; the production second-process case admits replicas"
     }
   ]
 }
