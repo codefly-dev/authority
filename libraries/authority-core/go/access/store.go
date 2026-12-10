@@ -90,12 +90,14 @@ const JournaledGrantsLimit = 256
 // what was ended. An error from record aborts the uninstall. Nothing ended
 // is nothing journaled; a nil record journals nothing.
 //
-// Where it ended at most JournaledGrantsLimit grants, the record names each,
-// by id ("grant_ids") and by reference ("references"). Where it ended more,
-// the record names none: it says how many ("grants") and carries
-// "grant_ids_sha256" (GrantIDsDigest) in place of both lists. The ids are
-// still answered to the caller, who may keep them elsewhere, and anyone
-// holding the ids, in any order, can hold them to the digest.
+// Where it ended at most JournaledGrantsLimit grants, the record's detail
+// names each, by id ("grant_ids") and by reference ("references"). Where it
+// ended more, the detail names none: it says how many ("grants") and carries
+// "grant_ids_sha256" (GrantIDsDigest) in place of both lists. Either way the
+// hook is handed every grant ended, whole (domain.Event.Ended), so which
+// grants ended is never lost to the limit: the detail is the compact record
+// the core vouches for, the list is the host's to store as it chooses, and
+// anyone holding the ids, in any order, can hold them to the digest.
 //
 // It refuses, and the uninstall with it, when the store deleted another
 // number of grants than it listed. That is a store that does not keep its
@@ -130,7 +132,7 @@ func EndInstallationGrants(ctx context.Context, tx Tx, record func(context.Conte
 		}
 		return "references", reference
 	})
-	return ended, record(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: organization, Actor: actor, Subject: installationID, Detail: detail})
+	return ended, record(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: organization, Actor: actor, Subject: installationID, Detail: detail, Ended: ended})
 }
 
 // GrantIDsDigest is what a journal record carries of the grants a change

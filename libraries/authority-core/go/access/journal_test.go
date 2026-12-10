@@ -322,6 +322,12 @@ func TestAnUninstallThatEndsManyGrantsRecordsTheirCountAndADigest(t *testing.T) 
 			if len(ended) != held || len(recorded) != 1 {
 				t.Fatalf("%d grants answered as ended and %d records, want %d and one", len(ended), len(recorded), held)
 			}
+			// The standard wrapper (JournalRecording) discards what
+			// EndInstallationGrants answers, so the hook is handed the
+			// grants itself, every one, whatever the detail names.
+			if len(recorded[0].Ended) != held || recorded[0].Ended[held-1].ID != ended[held-1].ID {
+				t.Fatalf("the hook is handed %d grants ended, want each of %d", len(recorded[0].Ended), held)
+			}
 			detail := recorded[0].Detail
 			size := 0
 			for k, v := range detail {
@@ -383,6 +389,18 @@ func TestAForgetThatEndsManyGrantsRecordsTheirCountAndADigest(t *testing.T) {
 		t.Fatalf("forgot %d, %v; want %d", n, err, held)
 	}
 	e := events[len(events)-1]
+	// The hook is handed every grant ended, whole: past the limit the detail
+	// names none, and whose they were is still not lost.
+	if len(e.Ended) != held || e.Ended[0].Subject.ID == "" || e.Ended[0].GrantedBy != "dana" {
+		t.Fatalf("a forget past the limit hands the hook %d grants ended, want each of %d with whom it was made to", len(e.Ended), held)
+	}
+	handed := make([]string, len(e.Ended))
+	for i, g := range e.Ended {
+		handed[i] = g.ID
+	}
+	if e.Detail["grant_ids_sha256"] != access.GrantIDsDigest(handed) {
+		t.Fatal("the digest the record carries is not that of the grants handed to the hook")
+	}
 	if _, named := e.Detail["grant_ids"]; named || e.Detail["subjects"] != "" || e.Detail["grants"] != strconv.Itoa(held) || e.Detail["grant_ids_sha256"] != access.GrantIDsDigest(ids) {
 		t.Fatalf("a forget past the limit records ids=%v subjects=%d bytes grants=%s digest=%q", named, len(e.Detail["subjects"]), e.Detail["grants"], e.Detail["grant_ids_sha256"])
 	}

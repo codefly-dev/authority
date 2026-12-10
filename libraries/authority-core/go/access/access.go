@@ -465,7 +465,7 @@ func (s *Service) Forget(ctx context.Context, r ForgetRequest) (int, Revision, e
 		namedEnded(detail, ended, func(g domain.AccessGrant) (string, string) {
 			return "subjects", string(g.Subject.Kind) + ":" + g.Subject.ID
 		})
-		return s.journal(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: caller.Organization, Actor: caller.Server.Name, Subject: r.Target.ResourceID, Detail: detail})
+		return s.journal(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: caller.Organization, Actor: caller.Server.Name, Subject: r.Target.ResourceID, Detail: detail, Ended: ended})
 	})
 	if err != nil {
 		return 0, Revision{}, err

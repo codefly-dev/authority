@@ -1331,7 +1331,15 @@ it, whatever host wrote the record (`access.GrantIDsDigest`): the SHA-256,
 in lower-case hex, of the grant ids sorted bytewise ascending (by their
 UTF-8 bytes), each followed by one line feed (`0x0A`), concatenated. It does
 not depend on the order a store lists grants in, which the contract does
-not fix. Nothing is
+not fix. Past the limit or not, the hook is also handed every grant
+ended, whole (`domain.Event.Ended`, outside the event's encoding): the
+detail is the compact record the core vouches for, and the list is the
+host's to store as it chooses, so which grants ended, and whose, is never
+lost to the limit. The local authority does not store that list: its
+journal lives in an image rewritten at every commit, keeps each change in
+at most 704 bytes of JSON (`state.AccessChangeMaxBytes`), and a change
+larger than that as its kind, organization, actor and subject, its size
+and the SHA-256 of the whole record. Nothing is
 journaled for a change that changed nothing. Until 2026-12-10 `granted_by`
 was in no record, and a module's forget recorded a count alone.
 

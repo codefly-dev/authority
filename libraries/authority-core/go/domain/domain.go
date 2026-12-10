@@ -484,4 +484,13 @@ type Event struct {
 	// Subject is what changed: an installation, a delegation, a module.
 	Subject string
 	Detail  map[string]string
+	// Ended is every access grant a change of the access grants ended, as
+	// it stood: set on an access.forgotten event (a module forgetting a
+	// reference, an uninstall), whatever Detail names. Detail is the
+	// record's compact form and names no grant past
+	// access.JournaledGrantsLimit; Ended is handed to the host's hook
+	// whole, so which grants ended, and whose, is never lost: the host
+	// stores them as it chooses (rows, a page of records). It is not part
+	// of the event's encoding.
+	Ended []AccessGrant `json:"-"`
 }
