@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
@@ -160,9 +159,15 @@ func (s *State) readKept() error {
 // keptDelivery is one admitted delivery in deliveriesRecord.
 type keptDelivery struct {
 	// Payload is the manifest's attested bytes and Signer who signed them,
-	// as the verifier answered both (solutionhost.Delivered).
-	Payload []byte
-	Signer  solutionhost.SignerIdentity
+	// as the verifier answered both (solutionhost.Delivered); Signature is
+	// the envelope it verified, kept for a later audit.
+	Payload   []byte
+	Signer    solutionhost.SignerIdentity
+	Signature []byte `json:",omitempty"`
+	// Unapplied says the core has not applied this admission yet, and
+	// Replaced is the admission it took the place of until it has.
+	Unapplied bool          `json:",omitempty"`
+	Replaced  *keptDelivery `json:",omitempty"`
 	// Sidecar says an authority document was delivered beside it.
 	Sidecar            bool
 	Document, Envelope []byte
@@ -176,19 +181,57 @@ type keptPending struct {
 	Done         bool
 }
 
+// keptOf is record as it is journaled.
+func keptOf(record *appliedDelivery) keptDelivery {
+	k := keptDelivery{Payload: record.carrier.Payload(), Signer: record.carrier.Signer(), Signature: record.envelope,
+		IDs: slices.Clone(record.ids), Unapplied: record.unapplied}
+	if record.sidecar != nil {
+		k.Sidecar, k.Document, k.Envelope = true, record.sidecar.Document, record.sidecar.Envelope
+	}
+	for _, p := range record.pending {
+		k.Pending = append(k.Pending, keptPending{Installation: p.FixtureInstallation, Revision: p.revision, Done: p.done})
+	}
+	if record.replaced != nil {
+		replaced := keptOf(record.replaced)
+		replaced.Replaced = nil
+		k.Replaced = &replaced
+	}
+	return k
+}
+
+// restoredOf is a kept delivery as this process holds it: restored, never
+// verified by it (RestoredDelivery).
+func restoredOf(k keptDelivery) (*appliedDelivery, error) {
+	carrier := &RestoredDelivery{payload: k.Payload, signer: k.Signer, envelope: k.Signature}
+	if _, err := carrier.Manifest(); err != nil {
+		return nil, err
+	}
+	record := &appliedDelivery{carrier: carrier, envelope: k.Signature, ids: k.IDs, unapplied: k.Unapplied, completion: make(chan struct{}, 1)}
+	if k.Sidecar {
+		record.sidecar = &SignedDocument{Document: k.Document, Envelope: k.Envelope}
+		if record.sidecar.Document == nil {
+			record.sidecar.Document = []byte{}
+		}
+	}
+	for _, p := range k.Pending {
+		record.pending = append(record.pending, &pendingInstallation{FixtureInstallation: p.Installation, revision: p.Revision, done: p.Done})
+	}
+	if k.Replaced != nil {
+		replaced, err := restoredOf(*k.Replaced)
+		if err != nil {
+			return nil, err
+		}
+		record.replaced = replaced
+	}
+	return record, nil
+}
+
 // keepDeliveriesLocked journals the deliveries admitted as they stand.
 // Caller holds mu.
 func (s *State) keepDeliveriesLocked() error {
 	kept := map[string]keptDelivery{}
 	for binding, record := range s.deliveries {
-		k := keptDelivery{Payload: record.carrier.Payload(), Signer: record.carrier.Signer(), IDs: slices.Clone(record.ids)}
-		if record.sidecar != nil {
-			k.Sidecar, k.Document, k.Envelope = true, record.sidecar.Document, record.sidecar.Envelope
-		}
-		for _, p := range record.pending {
-			k.Pending = append(k.Pending, keptPending{Installation: p.FixtureInstallation, Revision: p.revision, Done: p.done})
-		}
-		kept[binding] = k
+		kept[binding] = keptOf(record)
 	}
 	data, err := json.Marshal(kept)
 	if err != nil {
@@ -204,9 +247,12 @@ func (s *State) keepDeliveriesLocked() error {
 	})
 }
 
-// readDeliveries takes the deliveries an earlier process admitted, and
-// finishes every withdrawal it admitted and did not apply: a module whose
-// binding was withdrawn is withdrawn now, before anything is served.
+// readDeliveries takes the deliveries an earlier process admitted, each as
+// a RestoredDelivery, and finishes every withdrawal it admitted and did not
+// apply: a module whose binding was withdrawn is withdrawn now, before
+// anything is served. An admission of a generation the core had not applied
+// is left to its replay, which applies it or, where the core refuses it,
+// puts the binding back to the admission before it.
 func (s *State) readDeliveries() error {
 	data := s.store.Record(deliveriesRecord)
 	if data == nil {
@@ -216,33 +262,31 @@ func (s *State) readDeliveries() error {
 	if err := json.Unmarshal(data, &kept); err != nil {
 		return fmt.Errorf("state: the kept deliveries do not read: %w", err)
 	}
+	finished := false
 	for binding, k := range kept {
-		carrier, err := solutionhost.HeldDelivered(k.Payload, k.Signer)
+		record, err := restoredOf(k)
 		if err != nil {
 			return fmt.Errorf("state: the kept delivery of binding %s does not read: %w", binding, err)
 		}
-		record := &appliedDelivery{carrier: carrier, ids: k.IDs, completion: make(chan struct{}, 1)}
-		if k.Sidecar {
-			record.sidecar = &SignedDocument{Document: k.Document, Envelope: k.Envelope}
-			if record.sidecar.Document == nil {
-				record.sidecar.Document = []byte{}
-			}
-		}
-		for _, p := range k.Pending {
-			record.pending = append(record.pending, &pendingInstallation{FixtureInstallation: p.Installation, revision: p.Revision, done: p.Done})
-		}
 		s.deliveries[binding] = record
-		manifest, err := carrier.Manifest()
+		manifest, err := record.carrier.Manifest()
 		if err != nil {
 			return err
 		}
-		if manifest.Removed {
-			if _, standing := s.Module(manifest.Alias); standing {
-				if err := s.svc.WithdrawModule(context.Background(), manifest.Alias); err != nil {
-					return fmt.Errorf("state: finishing the withdrawal of %s: %w", manifest.Alias, err)
-				}
+		if !manifest.Removed {
+			continue
+		}
+		if _, standing := s.Module(manifest.Alias); standing {
+			if err := s.svc.WithdrawModule(context.Background(), manifest.Alias); err != nil {
+				return fmt.Errorf("state: finishing the withdrawal of %s: %w", manifest.Alias, err)
 			}
 		}
+		if record.unapplied {
+			record.unapplied, record.replaced, finished = false, nil, true
+		}
+	}
+	if finished {
+		return s.keepDeliveriesLocked()
 	}
 	return nil
 }
@@ -350,13 +394,10 @@ func (s *State) Start(ctx context.Context, load func() error) error {
 		// module. A module it holds under the in-process profile, which
 		// trusts the module's own process to run the check, that this run's
 		// composition no longer states so, is not served on the last run's
-		// word: the start is refused, by the module's name.
-		unpermitted, err := s.svc.UnpermittedInProcess(ctx)
-		if err != nil {
+		// word. That module is refused (refuseUnpermitted); every other
+		// module, every organisation and the kill switches are served.
+		if err := s.refuseUnpermitted(ctx); err != nil {
 			return err
-		}
-		if len(unpermitted) > 0 {
-			return fmt.Errorf("%w: the store holds %s under the in-process enforcement profile, and this run's composition does not state it: state the profile for each in the composition (enforcement), or deliver each behind the hop on a new store", ErrForbidden, strings.Join(unpermitted, ", "))
 		}
 		if !s.seeded {
 			digests, err := json.Marshal(s.fixtures)
@@ -376,6 +417,55 @@ func (s *State) Start(ctx context.Context, load func() error) error {
 	s.started = true
 	s.mu.Unlock()
 	return err
+}
+
+// refuseUnpermitted finds the composed modules held under the in-process
+// enforcement profile that this run's composition does not state it for
+// (authority.Service.UnpermittedInProcess), and refuses each from now on,
+// by name and by principal: no capability is issued or checked at it, and
+// no workload of it is verified, so it calls nothing and nothing is
+// admitted to it. Its records stay as they are, and the core refuses its
+// next delivery under that profile. The host goes on serving everything
+// else: refusing to start would take every organisation, and the kill
+// switches, down with one module, and keep them down at each restart.
+func (s *State) refuseUnpermitted(ctx context.Context) error {
+	unpermitted, err := s.svc.UnpermittedInProcess(ctx)
+	if err != nil {
+		return err
+	}
+	refused := map[string]string{}
+	for _, name := range unpermitted {
+		refused[name] = name
+		if m, ok := s.Module(name); ok {
+			refused[m.Principal] = name
+		}
+	}
+	s.profilesMu.Lock()
+	s.unpermitted = refused
+	s.profilesMu.Unlock()
+	return nil
+}
+
+// RefusedModules names the composed modules this host refuses to serve
+// because the store holds them under the in-process enforcement profile and
+// this run's composition does not state it: what an operator reads to know
+// why a module answers nothing. Empty on a host that refuses none.
+func (s *State) RefusedModules() []string {
+	s.profilesMu.RLock()
+	defer s.profilesMu.RUnlock()
+	return slices.Compact(slices.Sorted(maps.Values(s.unpermitted)))
+}
+
+// RefusedModule is the refusal of a module this host does not serve
+// (RefusedModules), named by its name or its principal; nil for any other.
+func (s *State) RefusedModule(module string) error {
+	s.profilesMu.RLock()
+	name, refused := s.unpermitted[module]
+	s.profilesMu.RUnlock()
+	if !refused {
+		return nil
+	}
+	return fmt.Errorf("%w: %s is held under the in-process enforcement profile, which this run's composition does not state for it: it is not served until the composition states the profile for it, or it is delivered behind the hop", ErrForbidden, name)
 }
 
 // fixtureDigest names one fixture document by its content.

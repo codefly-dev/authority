@@ -140,6 +140,11 @@ func (j *Journal) Hold(ctx context.Context, lost func(error)) error {
 	if j.session != nil {
 		return fmt.Errorf("%w: the %s image is held by this process already", memstore.ErrJournalHeld, j.name)
 	}
+	// The lease must have run out before a successor serves, or the two
+	// answer at once: a configuration that does not say so is refused.
+	if j.lease() >= j.takeover() {
+		return fmt.Errorf("postgres: the %s image would be served for %s after a confirmation (two and a half heartbeats of %s) and taken over after %s: the takeover wait must be longer than the lease, so a process that lost the image has stopped answering before the next one answers", j.name, j.lease(), j.heartbeat(), j.takeover())
+	}
 	pooled, err := j.pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("postgres: a connection to hold the %s image: %w", j.name, err)
@@ -335,6 +340,12 @@ func (j *Journal) Commit(ctx context.Context, sequence uint64, image []byte) err
 	}
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("%w: the %s image does not stand at %d", memstore.ErrJournalMoved, j.name, sequence-1)
+	}
+	// A commit taken on the session that holds the image is the session
+	// answering: it confirms the hold as a heartbeat does. A heartbeat that
+	// waited behind a slow commit does not leave reads refused after it.
+	if j.session != nil {
+		j.confirmNow()
 	}
 	return nil
 }

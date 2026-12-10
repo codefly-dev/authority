@@ -502,7 +502,11 @@ and ends its process, so the supervisor's next start opens on the store
 again. It serves only while its hold on the store was confirmed within 2.5
 seconds; a start after one that did not end in order waits 5. It needs a
 session of its own on PostgreSQL and refuses to start behind a pooler in
-transaction mode. A start is one commit of the store; a fixture that differs
+transaction mode. A start reads the deliveries it kept again, so a
+declaration this binary reads more narrowly is narrowed at once; a module
+the store holds in-process that the composition no longer states so is
+refused alone, named at boot, and everything else is served. A start is one
+commit of the store; a fixture that differs
 from what the store was seeded from is named at boot and not applied.
 [docs/production-profile.md](../../../../docs/production-profile.md) lists
 what survives a restart and what does not.

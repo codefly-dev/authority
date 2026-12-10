@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -241,7 +242,7 @@ func TestAProcessWhoseSessionIsGoneCommitsNothing(t *testing.T) {
 	owner, runtime := database(t)
 	ctx := context.Background()
 	slow := held(runtime)
-	slow.Heartbeat = time.Hour // nothing notices but the commit itself
+	slow.Heartbeat, slow.Takeover = time.Hour, 3*time.Hour // nothing notices but the commit itself
 	first, err := memstore.Open(ctx, slow)
 	if err != nil {
 		t.Fatal(err)
@@ -391,7 +392,7 @@ func TestAStaleWriterCommitsNothingEvenBeforeItsSuccessorWrites(t *testing.T) {
 	owner, runtime := database(t)
 	ctx := context.Background()
 	slow := held(runtime)
-	slow.Heartbeat = time.Hour // nothing notices but the commit itself
+	slow.Heartbeat, slow.Takeover = time.Hour, 3*time.Hour // nothing notices but the commit itself
 	first, err := memstore.Open(ctx, slow)
 	if err != nil {
 		t.Fatal(err)
@@ -464,23 +465,87 @@ func TestACancelledCallerDoesNotStopTheStoreOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	for range 20 {
-		gone, cancel := context.WithCancel(context.Background())
-		go cancel()
-		_ = s.Write(gone, func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") })
-		cancel()
+	bump := func(ctx context.Context) error {
+		return s.Write(ctx, func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") })
+	}
+	// Callers that leave at every moment of a write: before it begins it is
+	// shed, in its transaction or in its commit it is made. Either way the
+	// store goes on.
+	made := uint64(0)
+	for range 40 {
+		leaving, leave := context.WithCancel(context.Background())
+		go leave()
+		if err := bump(leaving); err == nil {
+			made++
+		} else if !errors.Is(err, context.Canceled) {
+			t.Fatalf("a write whose caller left: %v", err)
+		}
+		leave()
 	}
 	already, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := s.Write(already, func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") }); err != nil {
-		t.Fatalf("a write whose caller had walked away was not committed: %v", err)
+	if err := bump(already); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a write whose caller had left before it began: %v", err)
 	}
 	select {
 	case err := <-stopped:
 		t.Fatalf("a caller that walked away stopped the store: %v", err)
 	default:
 	}
-	if got, err := epoch(t, s, "maya"); err != nil || got != 22 {
-		t.Fatalf("after 21 writes whose callers walked away: epoch %d, %v", got, err)
+	if err := bump(context.Background()); err != nil {
+		t.Fatalf("the write after them: %v", err)
 	}
+	if got, err := epoch(t, s, "maya"); err != nil || got != made+2 {
+		t.Fatalf("after %d writes made and one more: epoch %d, %v", made, got, err)
+	}
+}
+
+// The heartbeat asks the server whether the backend it runs on still holds
+// the lock, not only whether the session answers. A session that lives and
+// holds no lock (a pooler handed the statement to another backend, an
+// operator released the lock) is a hold that is lost: the store is told and
+// stops. Asked only whether it answers, it would serve for ever beside
+// whoever took the lock.
+func TestALiveSessionThatNoLongerHoldsTheLockIsALostHold(t *testing.T) {
+	_, runtime := database(t)
+	ctx := context.Background()
+	journal := held(runtime)
+	stopped := make(chan error, 1)
+	s, err := memstore.OpenWith(ctx, journal, func(err error) { stopped <- err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	if err := journal.ExecOnSession(ctx, `SELECT pg_advisory_unlock_all()`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, memstore.ErrStopped) {
+			t.Fatalf("the store was told: %v", err)
+		}
+	case <-time.After(testTakeover):
+		t.Fatalf("a store whose session lives and holds no lock was not told within %s", testTakeover)
+	}
+	if _, err := epoch(t, s, "maya"); !errors.Is(err, memstore.ErrStopped) {
+		t.Fatalf("a store that holds no lock reads from its memory: %v", err)
+	}
+}
+
+// The lease runs out before a successor serves, or the two answer at once: a
+// heartbeat and a takeover wait that do not say so are refused when the
+// store opens.
+func TestAHeartbeatWhoseLeaseOutlastsTheTakeoverWaitIsRefused(t *testing.T) {
+	_, runtime := database(t)
+	journal := postgres.NewJournal(runtime, postgres.StoreImage)
+	journal.Heartbeat = 2 * time.Second // a lease of 5s, against the default wait of 5s
+	if _, err := memstore.Open(context.Background(), journal); err == nil || !strings.Contains(err.Error(), "takeover wait must be longer than the lease") {
+		t.Fatalf("a lease as long as the takeover wait: %v", err)
+	}
+	journal.Takeover = 6 * time.Second
+	s, err := memstore.Open(context.Background(), journal)
+	if err != nil {
+		t.Fatalf("a lease shorter than the takeover wait: %v", err)
+	}
+	s.Close()
 }

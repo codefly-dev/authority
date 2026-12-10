@@ -209,6 +209,9 @@ type State struct {
 	// asks PermitsInProcess while a delivery holds mu.
 	profilesMu sync.RWMutex
 	profiles   map[string]string
+	// unpermitted are the modules this host refuses to serve, by name and
+	// by principal, each to its name (durable.go refuseUnpermitted).
+	unpermitted map[string]string
 
 	mu         sync.RWMutex
 	store      *memstore.Store
@@ -1187,6 +1190,9 @@ func (s *State) VerifyWorkload(ctx context.Context, credential string) (Manifest
 	m, ok := s.Module(attestation.Workload.Module)
 	if !ok {
 		return Manifest{}, fmt.Errorf("%w: module %q is not composed", ErrUnknown, attestation.Workload.Module)
+	}
+	if err := s.RefusedModule(m.Name); err != nil {
+		return Manifest{}, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()

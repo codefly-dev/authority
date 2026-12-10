@@ -821,10 +821,13 @@ func protected(name, profile string, seconds uint32) state.Manifest {
 // the store's across a restart: a module composed behind the hop is behind
 // the hop after it and one composed in-process is in-process, each with the
 // freshness it declared. The profile a module is held under is no longer
-// only this run's word, so a start whose composition does not state the
-// in-process profile for a module the store holds under it is refused, by
-// the module's name, where it would have served it on the last run's word.
-func TestARestartKeepsWhatProtectsAModuleAndRefusesAnInProcessProfileNobodyStates(t *testing.T) {
+// only this run's word, so over a start whose composition does not state the
+// in-process profile for a module the store holds under it, that module is
+// refused, alone and by name: nothing is issued or checked at it and its
+// workloads are not verified, while every other module, the people of every
+// organisation and the kill switches are served as before. The host does not
+// refuse to start: that would take them all down, at every restart.
+func TestARestartKeepsWhatProtectsAModuleAndRefusesAloneAnInProcessModuleNobodyStates(t *testing.T) {
 	o := testkit.NewOutliving(t)
 	o.Enforcement = map[string]string{"checked": domain.EnforcementInProcess}
 	k := o.Boot(t)
@@ -833,7 +836,7 @@ func TestARestartKeepsWhatProtectsAModuleAndRefusesAnInProcessProfileNobodyState
 			t.Fatal(err)
 		}
 	}
-	held := func(k *testkit.Kit) string {
+	held2 := func(k *testkit.Kit) string {
 		t.Helper()
 		var out []string
 		for _, name := range []string{"behind", "checked"} {
@@ -846,24 +849,47 @@ func TestARestartKeepsWhatProtectsAModuleAndRefusesAnInProcessProfileNobodyState
 		return strings.Join(out, "; ")
 	}
 	const want = "behind hop 10; checked in-process 30"
-	if got := held(k); got != want {
+	if got := held2(k); got != want {
 		t.Fatalf("as composed: %s", got)
 	}
-	if got := held(o.Boot(t)); got != want {
+	if got := held2(o.Boot(t)); got != want {
 		t.Fatalf("after the restart: %s, want %s", got, want)
 	}
 
 	// The next run's composition no longer states the in-process profile.
-	o.Stop()
 	o.Enforcement = nil
-	if _, err := o.BootBeside(t); err == nil || !strings.Contains(err.Error(), "checked") || !errors.Is(err, state.ErrForbidden) {
-		t.Fatalf("a start whose composition states no in-process profile for a module the store holds under it: %v", err)
+	k = o.Boot(t)
+	if got := k.State.RefusedModules(); !slices.Equal(got, []string{"checked"}) {
+		t.Fatalf("a start whose composition states no in-process profile for a module the store holds under it refuses %v, want that module alone", got)
 	}
-	// Stated again, the host starts, on the store as it was.
-	journalOf(o).Lose(errors.New("the refused start ended"))
-	o.Admissions.(*memstore.MemoryJournal).Lose(errors.New("the refused start ended"))
+	ctx := context.Background()
+	if _, err := k.Issuer.Check(ctx, "any-token", "checked", ""); !errors.Is(err, state.ErrForbidden) || !strings.Contains(err.Error(), "checked") {
+		t.Fatalf("a check at the refused module: %v", err)
+	}
+	if _, err := k.PersonIssue(t, "maya", "checked"); !errors.Is(err, state.ErrForbidden) {
+		t.Fatalf("an issue at the refused module: %v", err)
+	}
+	if _, err := k.State.VerifyWorkload(ctx, k.Credential(t, "records")); err != nil {
+		t.Fatalf("another module's workload is refused with it: %v", err)
+	}
+	// Everything else is served: a person is issued and checked elsewhere,
+	// and an administrator still stops and starts a subject.
+	held, err := k.PersonIssue(t, "maya", "records")
+	if err != nil {
+		t.Fatalf("with one module refused, a person is issued nothing at another: %v", err)
+	}
+	if err := checks(k, held); err != nil {
+		t.Fatalf("with one module refused, a capability at another is refused: %v", err)
+	}
+	for _, act := range []func(context.Context, authority.Person, authority.SuspendRequest) (domain.Suspension, error){k.State.Service().Suspend, k.State.Service().Resume} {
+		if _, err := act(ctx, administrator(t, k), authority.SuspendRequest{Kind: domain.SubjectPerson, Subject: "remi", Reason: "the kill switches are served"}); err != nil {
+			t.Fatalf("with one module refused, a kill switch is not served: %v", err)
+		}
+	}
+	// Stated again, the module is served again, on the store as it was.
 	o.Enforcement = map[string]string{"checked": domain.EnforcementInProcess}
-	if got := held(o.Boot(t)); got != want {
-		t.Fatalf("after the refused start: %s, want %s", got, want)
+	k = o.Boot(t)
+	if got := held2(k); got != want || len(k.State.RefusedModules()) != 0 {
+		t.Fatalf("after a start that states the profile again: %s, refusing %v", got, k.State.RefusedModules())
 	}
 }

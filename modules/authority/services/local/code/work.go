@@ -31,6 +31,7 @@ import (
 	"gateway/pkg/business/state"
 	"gateway/pkg/infra/postgres"
 	"gateway/pkg/wiring"
+	"gateway/plugins/composition"
 )
 
 // The fixtures this service can be run on: who exists, what they hold, what is
@@ -346,6 +347,11 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	}); err != nil {
 		return nil, err
 	}
+	// A module the store holds in-process that this run's composition does
+	// not state so is refused alone, and said: the rest is served.
+	for _, module := range st.RefusedModules() {
+		w.Error("module " + module + " is held under the in-process enforcement profile, which this run's composition does not state for it: it is refused (nothing is issued or checked at it, and its workloads are not verified) until the composition states the profile for it or it is delivered behind the hop; every other module is served")
+	}
 	// The store is the state and the fixture only its first seed: one
 	// edited since changes nothing, and that is said, not left to be found.
 	for _, digest := range st.FixtureDrift() {
@@ -409,6 +415,18 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 		attester, err := native.NewAttester(anchor)
 		if err != nil {
 			return nil, err
+		}
+		// The deliveries this store kept were composed by the binary that
+		// ran before. Each is read again as this one reads a delivery, and
+		// re-read in the core: a declaration this reader reads more narrowly
+		// is narrowed now, without waiting for the module's next release,
+		// and nothing widens without an approval. A delivery that no longer
+		// reads stays as it was composed, and is named.
+		if profile.durable {
+			reader := &composition.Plugin{State: st, Coordinate: coordinate, Verifier: verifier, Keys: keys}
+			for _, problem := range reader.RereadKept(ctx) {
+				w.Warn("a delivery kept from an earlier start was not read again, and stays as it was composed: " + problem)
+			}
 		}
 		wiring.SetDelivery(verifier, keys, func(ctx context.Context, credential, module string) error {
 			attested, err := attester.Attest(ctx, credential, Audience)

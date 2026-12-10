@@ -50,13 +50,24 @@ type served struct {
 	conn   *grpc.ClientConn
 }
 
+// skipRereadAtStart is set by no test: it is what the re-read at start is
+// proven against (delivery_restart_test.go names it).
+var skipRereadAtStart = false
+
 func serve(t *testing.T, o *testkit.Outliving, signer *solutionhost.InMemorySigner, verifier *solutionhost.Verifier) *served {
 	t.Helper()
 	k := o.Boot(t)
+	composed := &composition.Plugin{State: k.State, Coordinate: "local", Verifier: verifier, Carrier: k.CarrierAuthority, Keys: map[string]crypto.PublicKey{signer.KeyID(): signer.Public()}}
+	// A start over deliveries an earlier process kept reads each again, as
+	// the service does when it starts on its store (work.go).
+	if !skipRereadAtStart {
+		for _, problem := range composed.RereadKept(context.Background()) {
+			t.Logf("re-read at start: %s", problem)
+		}
+	}
 	server := grpc.NewServer()
 	for _, p := range []framework.Plugin{
-		&authority.Plugin{Issuer: k.Issuer},
-		&composition.Plugin{State: k.State, Coordinate: "local", Verifier: verifier, Carrier: k.CarrierAuthority, Keys: map[string]crypto.PublicKey{signer.KeyID(): signer.Public()}},
+		&authority.Plugin{Issuer: k.Issuer}, composed,
 		&installation.Plugin{State: k.State}, &session.Plugin{State: k.State, Fixture: true},
 	} {
 		p.RegisterGRPC(server)

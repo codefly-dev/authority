@@ -198,9 +198,17 @@ Approvals were already kept, in the authority's store.
   consent's. A restart turns no module in-process and lengthens no
   freshness: one delivered since and approved by nobody is still not served.
   Because the store now outlives the composition that stated the profiles,
-  a start whose composition does not state the in-process profile for a
-  module the store holds under it is refused, by the module's name
-  (`Service.UnpermittedInProcess`, asked in `State.Start`);
+  a module the store holds in-process that this run's composition does not
+  state so is **refused, alone**: nothing is issued or checked at it, its
+  workloads are not verified, and the core refuses its next delivery under
+  that profile. It is named at boot, as an error, and by
+  `State.RefusedModules`. Every other module, every organisation and the
+  kill switches are served. The host does not refuse to start: that would
+  take them all down with one module, at every restart, and a host whose
+  kill switches are down is worse off than one with a module refused.
+  Nothing here fails fast: in the default profile (memory) the store does
+  not outlive the composition, so no module can be held under a profile the
+  run does not state;
 - **what was delivered.** Every delivery admitted is kept by binding: the
   attested bytes of its manifest, who signed them, the authority's document
   delivered beside it. Admission decides from that, so across a restart a
@@ -212,6 +220,29 @@ Approvals were already kept, in the authority's store.
   record of admitting. A deploy rolled back to an earlier generation is
   refused, before a restart and after it, as a lower generation always is:
   rolling back is delivering the older release as a new generation.
+
+  **What a restored admission is.** The process that admits a delivery
+  holds a `*solutionhost.Delivered`, which only the verifier makes: it
+  verified the signature. The process that starts next holds a
+  `state.RestoredDelivery` for the same delivery: the journal's word that an
+  earlier process of this host verified and admitted it. It is not a
+  verification by this process, and the type says so; nothing outside the
+  host's state package can make one, and `solutionhost.VerifyDelivered`
+  stays the only constructor of a `Delivered`. The signature the delivery
+  arrived under is kept beside its bytes, so it can be verified again on
+  demand or for an audit. It is not verified again when the host starts: a
+  release key unpinned since would then un-admit, at a restart, what was
+  admitted while it was pinned. So the trust in a restored admission is the
+  trust in the store: whoever can write `authority_state` can write an
+  admission.
+
+  **A start reads its kept deliveries again.** What the store holds was
+  composed by the binary that ran before. Each kept delivery is read again
+  as this binary reads one and re-read in the core
+  (`composition.Plugin.RereadKept`): a declaration this reader reads more
+  narrowly is narrowed at once, and nothing widens without an approval. One
+  that no longer reads (its authority document's key was unpinned) stays as
+  it was composed and is named at boot.
 
 **The state after a restart is the state before it.** The fixture seeds an
 empty store, once. The process that starts next loads the fixture and the
@@ -247,23 +278,30 @@ itself to that:
 - every commit and every read of the image goes through that one session,
   and a commit replaces the image only over the sequence before it. A process
   whose session is gone commits nothing, even while the sequence is still
-  where it left it; one that released the store commits nothing either;
+  where it left it; one that released the store commits nothing either. That
+  is the whole fence of a write, so a write does not wait on the lease
+  below: a revocation queued behind a slow commit is made when its turn
+  comes;
 - the holder asks the server every second that the backend it runs on still
-  holds the lock, and each answer is a confirmation. The store serves, reads
-  included, only within **2.5 seconds** of the last one
-  (`memstore.ErrUnconfirmed` past that, until the next confirmation). When
+  holds the lock, and each answer is a confirmation, as is each commit the
+  session takes. The store answers a read only within **2.5 seconds** of
+  the last one (`memstore.ErrUnconfirmed` past that, until the next
+  confirmation). When
   the answer is no, or the session is gone, it stops for good
   (`memstore.ErrStopped`) and the process ends, so the one its supervisor
   starts next opens on the store again;
 - a process that finds the store was not given up in order waits **5
   seconds** before it serves, twice the lease. So a process whose session was
   ended, or that was frozen, has stopped answering from its memory before
-  the next one answers at all. The bound on a stale answer is therefore one
+  the next one answers at all. A heartbeat and a takeover wait configured so
+  that the lease is not strictly shorter than the wait are refused when the
+  store opens. The bound on a stale answer is therefore one
   request: a process frozen after it checked its lease and before it
   replied, for more than 2.5 seconds, while its session was ended and
   another process started;
-- a commit runs on a context of its own, with its own timeout: a caller that
-  hangs up in the middle of a write never ends the store. A commit whose
+- a caller that has already left starts no write; a commit, once begun,
+  runs on a context of its own, with its own timeout: a caller that hangs up
+  in the middle of a write never ends the store. A commit whose
   acknowledgement was lost is read back before anything else is served:
   applied, it stands; not applied, it did not happen; unreadable, the process
   stops and ends as above. So a revocation is never the write that stays
@@ -276,7 +314,11 @@ Behind a pooler that gives each transaction another server session
 statement runs on another. The store checks, when it opens and at every
 heartbeat, that the backend it is on holds the lock, and refuses to start
 when it does not: connect directly, or through a pooler in session mode. The
-check has not been run against a real pooler.
+check has not been run against a real pooler, and it can be fooled: a pooler
+that happens to put this client and another on one server session answers
+"held" to both. What is left then is the holder's row (`authority_holds`),
+which each process re-reads at every heartbeat and stops on when it is not
+the holder recorded, and the lease.
 
 A host that needs more than one process runs replicas over a store they
 share and holds it to `storetest`, as Accounts does; this store makes the
@@ -336,7 +378,9 @@ The port is in the core (`libraries/authority-core/go/authority/groups.go`):
   people a feeding group holds; a team no group feeds is the directory's own
   and is never touched. A group that feeds a team the directory does not
   hold feeds nothing and is named in the answer (`GroupChange.Dangling`): one
-  stale mapping never stops what the other groups decide;
+  stale mapping never stops what the other groups decide. Such a group seats
+  nobody, and its team is still group-fed: a member record that names it
+  loses it, with what was issued through it;
 - `Service.ApplyVerifiedGroups` decides a person's teams
   (`TeamsFromGroups`), has the host's directory record them with the answer
   applied (`MemberDirectory`) and moves the person's epoch, journaled
@@ -350,7 +394,11 @@ The port is in the core (`libraries/authority-core/go/authority/groups.go`):
   the ones applied for ever. An administrator of the organisation, or the
   host's operator, moves the organisation to the provider's new **baseline**,
   with a reason, journaled (`team.groups_rebaselined`); a host that journals
-  nothing is refused. Answers carry their baseline, and one of any other
+  nothing is refused. The administrator is authenticated as any caller of
+  the authority is. The operator is not: `RebaselineGroupsAsHost` takes a
+  name the host supplies, for the journal, and trusts the host to have
+  authenticated whoever it names, as `SuspendAsHost` does. Nothing in this
+  repository exposes either over the wire. Answers carry their baseline, and one of any other
   baseline than the organisation's changes nothing, however high its
   version.
 
