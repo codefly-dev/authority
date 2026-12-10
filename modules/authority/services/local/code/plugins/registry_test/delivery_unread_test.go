@@ -278,3 +278,240 @@ func TestAStartThatCannotReadOneKeptDeliveryAgainRefusesItsModuleAndServesTheRes
 		t.Fatalf("a start that pins the key again and reads the kept delivery refuses its module: %v", err)
 	}
 }
+
+// refusedReplay is the store a refused replay leaves: a first delivery of
+// module, under the in-process profile, died at its last commit (composed
+// at generation 1, its kept record unapplied, and an older binary's reading
+// held for it); the next run's composition no longer states the profile, so
+// the module is refused, and its delivery, delivered again, is refused by
+// the core. It answers what outlives that run, stopped.
+func refusedReplay(t *testing.T, module string) cutShort {
+	t.Helper()
+	c := cutShort{o: testkit.NewOutliving(t)}
+	c.o.Enforcement = map[string]string{module: domain.EnforcementInProcess}
+	c.signer, c.verifier = testkit.NewRelease(t, "local")
+	host := serve(t, c.o, c.signer, c.verifier)
+	journal := c.o.Journal.(*memstore.MemoryJournal)
+	down := errors.New("the process died here")
+	journal.FailOn = func(n int) error {
+		if n >= 3 {
+			return down
+		}
+		return nil
+	}
+	err := deliverInProcess(t, host, c.signer, module, 1)
+	journal.FailOn = nil
+	composed, ok := host.kit.State.Module(module)
+	if err == nil || !ok || composed.Generation != 1 || !strings.Contains(string(host.kit.State.Store().Record("host/deliveries")), `"Unapplied":true`) {
+		t.Fatalf("the delivery cut at its last commit left (%v, composed %v at generation %d): the case would prove nothing", err, ok, composed.Generation)
+	}
+	composed.ResourceKinds = append(composed.ResourceKinds, testkit.Scope(olderReading, "read"))
+	if err := host.kit.State.HoldComposed(composed); err != nil {
+		t.Fatal(err)
+	}
+	host.stop()
+
+	// The next run's composition does not state the in-process profile.
+	c.o.Enforcement = nil
+	host = serve(t, c.o, c.signer, c.verifier)
+	if err := host.kit.State.RefusedModule(module); err == nil {
+		t.Fatal("the module is served under a profile this run does not state: the case would prove nothing")
+	}
+	if err := deliverInProcess(t, host, c.signer, module, 1); err == nil {
+		t.Fatal("the core applied a delivery under a profile the host no longer permits")
+	}
+	if _, composed := host.kit.State.Module(module); !composed {
+		t.Fatal("the core no longer holds the module: the case would prove nothing")
+	}
+	host.stop()
+	// A later run states the profile again.
+	c.o.Enforcement = map[string]string{module: domain.EnforcementInProcess}
+	return c
+}
+
+// A replay the core refuses does not take the kept record of a module the
+// core holds. The host dropped the record of an admission it had kept as
+// unapplied whenever the core refused its replay, which is right only when
+// the core never took the admission. A delivery cut at its last commit is
+// held by the core and still marked unapplied: with its record dropped, no
+// later start knew the module had been delivered. A start with no trust
+// refused nothing; a start with its trust read nothing again and served the
+// older reading; a workload the delivery never listed was verified, since
+// nothing listed any; and the publisher's withdrawal was refused as naming
+// no admitted binding.
+func TestAReplayTheCoreRefusesKeepsTheRecordOfAModuleTheCoreHolds(t *testing.T) {
+	const module = "conformance-production-narrowed"
+	t.Run("the next start with no trust refuses the module", func(t *testing.T) {
+		c := refusedReplay(t, module)
+		k := c.o.Boot(t)
+		refused, err := k.State.RefuseUnreadDeliveries()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(refused) != 1 || refused[0] != module {
+			t.Fatalf("a start with no trust, over a module whose replay the core refused, refuses %v: the kept record of the module is gone", refused)
+		}
+		refusedOrAbsent(t, k, module)
+	})
+	t.Run("the next start with its trust reads it again, verifies only its listed workloads and takes its withdrawal", func(t *testing.T) {
+		c := refusedReplay(t, module)
+		host := serve(t, c.o, c.signer, c.verifier)
+		k := host.kit
+		composed, ok := k.State.Module(module)
+		if !ok {
+			t.Fatal("the module is gone")
+		}
+		if err := k.State.RefusedModule(module); err != nil {
+			t.Fatalf("a start that states the profile and reads the kept delivery again refuses the module: %v", err)
+		}
+		for _, kind := range composed.ResourceKinds {
+			if kind.GetResourceKind() == olderReading {
+				t.Fatal("the start with its trust serves the module as the older binary read it: nothing told it the module had been delivered")
+			}
+		}
+		if _, generation := heldOf(host, module); generation != 0 {
+			// Still to be marked applied; its replay does that below.
+			t.Fatalf("the host counts generation %d as held before its replay finished the admission", generation)
+		}
+		if _, err := k.State.VerifyWorkload(context.Background(), k.Credential(t, module)); err != nil {
+			t.Fatalf("the workload the delivery lists is not verified: %v", err)
+		}
+		if _, err := k.State.VerifyWorkload(context.Background(), k.ServiceCredential(t, module, "probe")); err == nil {
+			t.Fatal("a service the delivery does not list is verified as the module's workload: nothing the host kept lists the module's workloads")
+		}
+		// Delivered again under the profile stated, the admission is finished.
+		if err := deliverInProcess(t, host, c.signer, module, 1); err != nil {
+			t.Fatalf("the delivery delivered again under the profile it declares: %v", err)
+		}
+		if _, generation := heldOf(host, module); generation != 1 {
+			t.Fatalf("after its replay the host holds generation %d", generation)
+		}
+		// And the publisher withdraws it.
+		if err := deliver(t, host, c.signer, module, 2, true); err != nil {
+			t.Fatalf("the withdrawal of a module whose replay the core once refused: %v", err)
+		}
+		if _, composed := k.State.Module(module); composed {
+			t.Fatal("the withdrawn module is still composed")
+		}
+	})
+	t.Run("its withdrawal is taken by the run that refused its replay", func(t *testing.T) {
+		c := refusedReplay(t, module)
+		c.o.Enforcement = nil
+		host := serve(t, c.o, c.signer, c.verifier)
+		if err := deliverInProcess(t, host, c.signer, module, 1); err == nil {
+			t.Fatal("the core applied a delivery under a profile the host no longer permits")
+		}
+		if err := deliver(t, host, c.signer, module, 2, true); err != nil {
+			t.Fatalf("the withdrawal of a module whose replay the core refused: %v", err)
+		}
+		if _, composed := host.kit.State.Module(module); composed {
+			t.Fatal("the withdrawn module is still composed")
+		}
+	})
+}
+
+// deliverListing delivers generation of module listing these services as
+// its workloads, beside the module's own.
+func deliverListing(t *testing.T, host *served, signer *solutionhost.InMemorySigner, module string, generation uint64, services ...string) error {
+	t.Helper()
+	m := &solutionhost.ModuleManifest{
+		Schema: solutionhost.SchemaModuleManifestV1, Binding: module, Alias: module, Kind: solutionhost.Kind("module"), Generation: generation,
+		Host:      solutionhost.HostTarget{Coordinate: "local", Domain: "local"},
+		Release:   solutionhost.Release{Publisher: "conformance", Name: module, Version: "0.1.0"},
+		Workloads: []solutionhost.Workload{{Service: module, Container: "app"}},
+		Authority: &solutionhost.Authority{Principal: module, ResourceKinds: []string{"conformance.production-withdrawn"}},
+	}
+	for _, service := range services {
+		m.Workloads = append(m.Workloads, solutionhost.Workload{Service: service, Container: "app"})
+	}
+	payload, err := solutionhost.SignedPayload(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := solutionhost.SignEnvelope(payload, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = compositionv1.NewCompositionServiceClient(host.conn).ApplyManifest(context.Background(), &compositionv1.ApplyManifestRequest{
+		Carrier: &compositionv1.SignedManifestV1{Document: payload, Envelope: envelope}, Credential: host.kit.Credential(t, module)})
+	return err
+}
+
+// A module's workloads are those the generation the core holds lists. A
+// record still to apply does not say which generation that is, so the
+// generation composed decides: a service only the generation after lists is
+// not verified while the core holds the one before (the host read the last
+// record kept, whatever the core had made of it), and is verified once the
+// core holds the one that lists it, marked applied or not.
+func TestAModulesWorkloadsAreThoseOfTheGenerationTheCoreHolds(t *testing.T) {
+	const module, added = "conformance-production-narrowed", "probe"
+	for name, tc := range map[string]struct {
+		commit int
+		holds  uint64
+	}{
+		"cut before the core took the generation that adds a service": {2, 1},
+		"cut after the core took it, before it was marked applied":    {3, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := testkit.NewOutliving(t)
+			signer, verifier := testkit.NewRelease(t, "local")
+			host := serve(t, o, signer, verifier)
+			if err := deliverListing(t, host, signer, module, 1); err != nil {
+				t.Fatal(err)
+			}
+			journal := o.Journal.(*memstore.MemoryJournal)
+			down := errors.New("the process died here")
+			journal.FailOn = func(n int) error {
+				if n >= tc.commit {
+					return down
+				}
+				return nil
+			}
+			err := deliverListing(t, host, signer, module, 2, added)
+			journal.FailOn = nil
+			composed, _ := host.kit.State.Module(module)
+			if err == nil || composed.Generation != tc.holds || !strings.Contains(string(host.kit.State.Store().Record("host/deliveries")), `"Unapplied":true`) {
+				t.Fatalf("the cut left (%v, the core at generation %d): the case would prove nothing", err, composed.Generation)
+			}
+			for _, k := range []*testkit.Kit{host.kit, o.Boot(t)} {
+				if _, err := k.State.VerifyWorkload(context.Background(), k.Credential(t, module)); err != nil {
+					t.Fatalf("the module's own workload, listed by both generations, is not verified: %v", err)
+				}
+				_, err := k.State.VerifyWorkload(context.Background(), k.ServiceCredential(t, module, added))
+				if tc.holds == 1 && err == nil {
+					t.Fatal("a service only generation 2 lists is verified while the core holds generation 1")
+				}
+				if tc.holds == 2 && err != nil {
+					t.Fatalf("a service the generation the core holds lists is not verified: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// A re-read on demand accounts for what the core holds as the re-read at a
+// start does: the module of an admission cut at its last commit is read
+// again, where the on-demand re-read read the deliveries counted as held,
+// found none for it, and left the older binary's reading in service.
+func TestAReReadOnDemandReadsTheModuleOfAnAdmissionCutAtItsLastCommit(t *testing.T) {
+	const module = "conformance-production-late"
+	c := cutDelivery(t, module, 0, 1, 3)
+	if !c.third {
+		t.Fatal("the cut did not leave the module composed and its record unapplied: the case would prove nothing")
+	}
+	k := c.o.Boot(t)
+	reader := &composition.Plugin{State: k.State, Coordinate: "local", Verifier: c.verifier, Carrier: k.CarrierAuthority,
+		Keys: map[string]crypto.PublicKey{c.signer.KeyID(): c.signer.Public()}}
+	if err := reader.Reread(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	composed, _ := k.State.Module(module)
+	for _, kind := range composed.ResourceKinds {
+		if kind.GetResourceKind() == olderReading {
+			t.Fatal("after a re-read on demand the module still serves what only the older binary read out of its delivery")
+		}
+	}
+	if err := k.State.RefusedModule(module); err != nil {
+		t.Fatalf("a re-read on demand refused the module: %v", err)
+	}
+}

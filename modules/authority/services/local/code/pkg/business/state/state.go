@@ -1247,6 +1247,23 @@ func (s *State) VerifyWorkload(ctx context.Context, credential string) (Manifest
 		if manifest.Alias != m.Name {
 			continue
 		}
+		// The workloads are those of the generation the core holds. A
+		// record still to apply does not say which that is (the core may
+		// hold it, or the admission it replaces), so the generation
+		// composed decides. A withdrawal admitted ends every workload at
+		// once, applied or not; and where no admission kept composes what
+		// the core holds, nothing lists its workloads and none is verified.
+		if record.unapplied && !manifest.Removed && manifest.Generation != m.Generation {
+			manifest = nil
+			if record.replaced != nil {
+				if manifest, err = record.replaced.carrier.Manifest(); err != nil {
+					return Manifest{}, err
+				}
+			}
+			if manifest == nil || manifest.Generation != m.Generation {
+				return Manifest{}, fmt.Errorf("%w: no delivery kept for %s composes the generation %d the core holds, so none lists its workloads", ErrForbidden, m.Name, m.Generation)
+			}
+		}
 		if _, listed := manifest.WorkloadNamed(attestation.Workload.Service); !listed || manifest.Removed {
 			return Manifest{}, fmt.Errorf("%w: service %q is not a live workload of %s", ErrForbidden, attestation.Workload.Service, m.Name)
 		}

@@ -114,10 +114,16 @@ type HeldDelivery struct {
 	Authority *SignedDocument
 }
 
-// HeldDeliveries are the deliveries the host holds, withdrawals left out: for
-// each binding the admission the core applied. One kept and not applied yet
-// (the process died before the core took it) is not held; the admission it
-// would replace is.
+// HeldDeliveries are the deliveries the host counts as held, withdrawals
+// left out: for each binding the admission marked applied. One kept and not
+// marked yet is not counted; the admission it would replace is.
+//
+// That is the record's account, not the core's: a process that died after
+// the core applied an admission and before the record was marked left a
+// composed module this leaves out. Nothing that must account for what the
+// core serves reads this (it reads KeptDeliveries): not the re-read of
+// deliveries, at a start or on demand, not the refusal of unread ones, not
+// the check of a module's listed workloads.
 func (s *State) HeldDeliveries() []HeldDelivery {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -324,12 +330,14 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 			return nil, fmt.Errorf("%w: binding %s rewrote its authority document at generation %d", ErrStale, candidate.Binding, candidate.Generation)
 		}
 		// The admission is kept before it is applied (below), so a process
-		// may have died between the two: a replay finishes what it left. A
-		// withdrawal is applied. A generation is applied, or, where the core
-		// refuses it (it would have refused it then, or the host's rules
-		// changed since), the binding goes back to the admission before it:
-		// an admission the core never took does not stand in the way of the
-		// generation that follows, or of a withdrawal.
+		// may have died between the two, or after both and before the
+		// record was marked: a replay finishes what it left. A withdrawal
+		// is applied. A generation is applied, or, where the core refuses
+		// it (it would have refused it then, or the host's rules changed
+		// since) and does not hold it, the binding goes back to the
+		// admission before it: an admission the core never took does not
+		// stand in the way of the generation that follows, or of a
+		// withdrawal.
 		if held.unapplied {
 			if candidate.Removed {
 				if err := s.withdrawLocked(candidate.Alias); err != nil {
@@ -338,6 +346,23 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 			} else {
 				ids, pending, err := s.applyManifestLocked(m)
 				if _, refused := domain.CodeOf(err); refused {
+					// "Unapplied" is what the record says, not what the
+					// core holds: a process that died after the core
+					// applied this admission and before the record was
+					// marked left both. Where the core holds this very
+					// generation the admission stands, whatever the core
+					// says of applying it again, and its record is what
+					// tells every later start the module was delivered,
+					// which workloads it lists, and which binding a
+					// withdrawal names. So the record is kept as it is and
+					// the module is refused: the core holds a reading of
+					// it that this process could not confirm.
+					if composed, ok := s.Module(candidate.Alias); ok && composed.Generation == candidate.Generation {
+						s.RefuseUnreadDelivery(candidate.Alias, err)
+						return nil, err
+					}
+					// The core never took it: the binding goes back to
+					// the admission before it.
 					if held.replaced == nil {
 						delete(s.deliveries, candidate.Binding)
 					} else {

@@ -109,39 +109,32 @@ func (p *Plugin) read(carrier state.Admitted, sidecar *state.SignedDocument) (st
 	return m, err
 }
 
-// Reread reads every delivery the host holds again, as this host reads one
+// Reread reads every delivery the host keeps again, as this host reads one
 // now, its authority document verified again with the pinned keys: the
-// generation each holds, re-read in the core (authority.Service.RereadModule).
-// A host that keeps its deliveries across a start runs this when it starts
-// (RereadKept, which goes on past a delivery that no longer reads): what it
-// holds was composed by the binary that ran before, and a reader that reads
-// a declaration more narrowly now must narrow it now, not at the module's
-// next release.
+// generation the core holds of each, re-read in the core
+// (authority.Service.RereadModule). A host that keeps its deliveries across
+// a start runs this when it starts (RereadKept, which refuses the module of
+// a delivery that no longer reads and goes on): what it holds was composed
+// by the binary that ran before, and a reader that reads a declaration more
+// narrowly now must narrow it now, not at the module's next release. It
+// stops at the first delivery it cannot read again, and refuses nothing.
 func (p *Plugin) Reread(ctx context.Context) error {
-	for _, held := range p.State.HeldDeliveries() {
-		m, err := p.read(held.Carrier, held.Authority)
-		if err != nil {
-			return err
+	var first error
+	err := p.reread(ctx, func(_ string, err error) {
+		if first == nil {
+			first = err
 		}
-		if _, err := p.State.Reread(ctx, m); err != nil {
-			return err
-		}
+	})
+	if err != nil {
+		return err
 	}
-	return nil
+	return first
 }
 
 // RereadKept is Reread at a start over deliveries an earlier process
 // admitted: each is read again as this binary reads one, and re-read in the
 // core, where a narrowing applies at once and nothing widens without an
 // approval.
-//
-// It accounts for every module a kept record names that the core holds
-// (state.KeptDeliveries), not for the deliveries the host counts as held:
-// the record of a process that died between the core applying an admission
-// and the host marking it applied says unapplied, and its module is
-// composed and served. For each such module the admission read again is the
-// one at the generation the core holds, the record's last or the one it
-// replaces.
 //
 // A module whose delivery it could not read again is refused, by name
 // (state.RefuseUnreadDelivery), and RereadKept goes on: a start does not
@@ -153,9 +146,26 @@ func (p *Plugin) Reread(ctx context.Context) error {
 // unpinned since does not un-admit it: the record stays, and the module is
 // served again once a start reads it or it is delivered again.
 func (p *Plugin) RereadKept(ctx context.Context) (problems []string, err error) {
+	err = p.reread(ctx, func(module string, err error) {
+		p.State.RefuseUnreadDelivery(module, err)
+		problems = append(problems, fmt.Sprintf("%s: %v", module, err))
+	})
+	return problems, err
+}
+
+// reread reads again the delivery of every module a kept record names that
+// the core holds, and tells unread each one it could not.
+//
+// It accounts for every record the store kept (state.KeptDeliveries), not
+// for the deliveries the host counts as held: the record of a process that
+// died between the core applying an admission and the host marking it
+// applied says unapplied, and its module is composed and served. For each
+// such module the admission read again is the one at the generation the
+// core holds, the record's last or the one it replaces.
+func (p *Plugin) reread(ctx context.Context, unread func(module string, err error)) error {
 	kept, err := p.State.KeptDeliveries()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, k := range kept {
 		for _, module := range k.Modules {
@@ -173,12 +183,11 @@ func (p *Plugin) RereadKept(ctx context.Context) (problems []string, err error) 
 				}
 			}
 			if err != nil {
-				p.State.RefuseUnreadDelivery(module, err)
-				problems = append(problems, fmt.Sprintf("%s: %v", module, err))
+				unread(module, err)
 			}
 		}
 	}
-	return problems, nil
+	return nil
 }
 
 // verified reads the manifest from the carrier's verified document and admits
