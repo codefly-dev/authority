@@ -159,7 +159,7 @@ func (c *client) reachConsent(t *testing.T, ctx context.Context, f Fixture) {
 			refused(t, agentCall(reachPurge), codes.PermissionDenied, "approved")
 			_, err := c.call(adminCtx, "host.installation.v1.InstallationService", "Install", map[string]any{"organization_id": f.Organization, "target": reachSolution,
 				"owner_person_id": str(admin, "person_id"), "approval": approval})
-			refused(t, err, codes.FailedPrecondition, "INSTALLATION_APPROVAL_")
+			refusedNaming(t, err, codes.FailedPrecondition, reasonApproval)
 		})
 		t.Run("a fresh review and Install approve the wider reach on the same installation", func(t *testing.T) {
 			if got := str(install(t), "id"); got != id {

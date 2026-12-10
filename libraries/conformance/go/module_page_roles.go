@@ -124,7 +124,7 @@ func (c *client) modulePageRoles(t *testing.T, ctx context.Context, f Fixture) {
 				_, err = c.call(adminCtx, "host.installation.v1.InstallationService", "Install", map[string]any{"organization_id": f.Organization, "target": target, "owner_person_id": str(admin, "person_id"),
 					"approval": map[string]any{"target_id": target, "generation": uint64(1), "digest": "sha256:made-up", "operation_id": "00000000-0000-4000-8000-000000000000"}})
 				if page {
-					refused(t, err, codes.FailedPrecondition, "INSTALLATION_APPROVAL_")
+					refusedNaming(t, err, codes.FailedPrecondition, reasonApproval)
 				} else {
 					refused(t, err, codes.NotFound, "installed by composition")
 				}

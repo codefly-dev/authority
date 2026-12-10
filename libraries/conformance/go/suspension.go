@@ -33,7 +33,9 @@ type SuspensionCase struct {
 
 const (
 	authorityService = "host.authority.v1.AuthorityService"
-	suspendedReason  = "suspended: "
+	// suspendedReason is the reason the contract states for a suspension's
+	// refusal (reasonSuspended).
+	suspendedReason = string(reasonSuspended)
 	// suspensionWhy is the reason the cases suspend for: journaled and
 	// listed, and never told to the refused caller.
 	suspensionWhy = "conformance: the reason is the operator's, never the refused caller's"

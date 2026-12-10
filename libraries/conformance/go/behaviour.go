@@ -2,26 +2,10 @@ package conformance
 
 import (
 	"context"
-	"strings"
 	"testing"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
-
-// refused checks the public code and named reason, logging the actual reason
-// verbatim so the host comparison can report evidence without tokens.
-func refused(t *testing.T, err error, code codes.Code, reason string) {
-	t.Helper()
-	message := status.Convert(err).Message()
-	if status.Code(err) != code || !strings.Contains(message, reason) || (code != codes.OK && message == "") {
-		t.Fatalf("want %s with reason %q; got %v", code, reason, err)
-	}
-	if err != nil {
-		t.Logf("refusal: %s: %s", code, message)
-	}
-}
 
 func (c *client) sessionDisplayNames(t *testing.T, ctx context.Context, f Fixture) {
 	c.run(t, f, "Current names the person and organization for display", func(t *testing.T, c *client, f Fixture) {

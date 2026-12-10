@@ -47,9 +47,6 @@ func (c *client) unsignedDelivery(t *testing.T, ctx context.Context, f Fixture) 
 			if code := status.Code(err); code != codes.PermissionDenied && code != codes.InvalidArgument && code != codes.Unauthenticated {
 				t.Fatalf("a delivery with %s must be refused PermissionDenied, InvalidArgument or Unauthenticated, got %v", name, err)
 			}
-			if status.Convert(err).Message() == "" {
-				t.Fatalf("a delivery with %s is refused with no reason", name)
-			}
 			t.Logf("refusal: %s: %s", status.Code(err), status.Convert(err).Message())
 		}
 		sess := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.AdminToken})

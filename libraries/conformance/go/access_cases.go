@@ -100,7 +100,7 @@ func (as *accessSuite) cases(t *testing.T) {
 		as.wait(t, window+time.Second)
 		as.denied(t, as.token(t, carol, A), da)
 		_, err = as.unshare(as.token(t, dana, A), da, person(t, carol))
-		refused(t, err, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, err, codes.NotFound, reasonNothingRevoked)
 	})
 	t.Run("H5 a grant on a collection covers what sits under it, and ends when the document moves", func(t *testing.T) {
 		seated(t)
@@ -145,16 +145,16 @@ func (as *accessSuite) cases(t *testing.T) {
 		seated(t)
 		da := as.document(t, "h8-da", "", dana)
 		_, err := as.unshare(as.token(t, dana, A), da, person(t, carol))
-		refused(t, err, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, err, codes.NotFound, reasonNothingRevoked)
 		as.shared(t, as.token(t, dana, A), da, person(t, carol))
 		// The pinned grant is not the one that stands.
 		_, err = as.unshare(as.token(t, dana, A), atVersion(da, "v1"), person(t, carol))
-		refused(t, err, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, err, codes.NotFound, reasonNothingRevoked)
 		if _, err := as.unshare(as.token(t, dana, A), da, person(t, carol)); err != nil {
 			t.Fatalf("Revoke: %v", err)
 		}
 		_, err = as.unshare(as.token(t, dana, A), da, person(t, carol))
-		refused(t, err, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, err, codes.NotFound, reasonNothingRevoked)
 	})
 	t.Run("H9 a person who neither owns nor administers revokes nothing, and learns nothing of whether the grant exists", func(t *testing.T) {
 		seated(t)
@@ -460,7 +460,7 @@ func (as *accessSuite) cases(t *testing.T) {
 			t.Fatalf("Revoke: %v", err)
 		}
 		_, err = page(str(first, "next_page_token"))
-		refused(t, err, codes.Aborted, "stale_revision")
+		refusedNaming(t, err, codes.Aborted, reasonStaleRevision)
 		if got, want := mine(all()), []string{"h19-a", "h19-a@v1", "h19-b"}; !slices.Equal(got, want) {
 			t.Fatalf("after the restart the viewer's grants are %v, want %v", got, want)
 		}
@@ -522,7 +522,7 @@ func (as *accessSuite) cases(t *testing.T) {
 		as.shared(t, as.token(t, dana, A), da, person(t, tom))
 		_, owners := as.unshare(as.token(t, carol, A), da, person(t, tom))
 		_, absent := as.unshare(as.token(t, carol, A), da, person(t, f.AdminHolder))
-		refused(t, owners, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, owners, codes.NotFound, reasonNothingRevoked)
 		if status.Convert(owners).Message() != status.Convert(absent).Message() || status.Code(absent) != codes.NotFound {
 			t.Fatalf("revoking the owner's grant answers %v, an absent one %v", owners, absent)
 		}
@@ -609,7 +609,7 @@ func (as *accessSuite) cases(t *testing.T) {
 		below("Carol's share revoked")
 		// What stopped standing is nothing to revoke, and shares nothing on.
 		_, err := as.unshare(as.token(t, dana, A), da, person(t, bob))
-		refused(t, err, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, err, codes.NotFound, reasonNothingRevoked)
 		_, err = as.share(as.token(t, bob, A), da, person(t, tom), 0, "read")
 		refused(t, err, codes.PermissionDenied, "")
 		// Restored, Carol's share is another grant: nothing that rested on

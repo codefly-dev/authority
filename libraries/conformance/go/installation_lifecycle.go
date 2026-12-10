@@ -103,12 +103,12 @@ func (c *client) installationLifecycle(t *testing.T, ctx context.Context, f Fixt
 			approval[tc.field] = tc.value
 			bad["approval"] = approval
 			_, err := c.call(adminCtx, "host.installation.v1.InstallationService", "Install", bad)
-			refused(t, err, codes.FailedPrecondition, "INSTALLATION_APPROVAL_"+tc.reason)
+			refusedNaming(t, err, codes.FailedPrecondition, reasonApproval, tc.reason)
 		}
 		missing := clone(request)
 		delete(missing, "approval")
 		_, err := c.call(adminCtx, "host.installation.v1.InstallationService", "Install", missing)
-		refused(t, err, codes.FailedPrecondition, "INSTALLATION_APPROVAL_REQUIRED")
+		refusedNaming(t, err, codes.FailedPrecondition, reasonApproval, "REQUIRED")
 		go func() {
 			inst, err := c.call(installCtx, "host.installation.v1.InstallationService", "Install", request)
 			resultCh <- result{inst, err}
@@ -207,7 +207,7 @@ func (c *client) installationLifecycle(t *testing.T, ctx context.Context, f Fixt
 				t.Fatal(err)
 			}
 			_, err := c.call(adminCtx, "host.installation.v1.InstallationService", "Install", request)
-			refused(t, err, codes.FailedPrecondition, "INSTALLATION_APPROVAL_REVISION_CHANGED")
+			refusedNaming(t, err, codes.FailedPrecondition, reasonApproval, "REVISION_CHANGED")
 			_, err = issue()
 			refused(t, err, codes.FailedPrecondition, "revoked")
 			_, err = c.call(ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": str(out, "token"), "audience": l.Target})

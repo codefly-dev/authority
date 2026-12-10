@@ -263,6 +263,48 @@ shared core proves them over its own stores
 (`libraries/authority-core/go/access/revision_test.go`), R14 under the race
 detector.
 
+## Reason texts a host is held to
+
+The contract specifies a refusal by its status code. What a host writes
+beside the code is its own wording, and the suite holds no host to it: a
+case requires the code, and that the call failed (an ask is refused, never
+trimmed and served). Where this document says a call is refused with a
+quoted word ("revoked", "holds no role", "widens") it names the refusal the
+case expects, for the reader; the text is not matched.
+
+Until 2026-12-10 the suite matched some sixty such texts, the widening
+ask's among them: `authority.proto` says a widening ask is
+`PermissionDenied` and nothing of its wording, the shared core itself words
+it three ways, and a host with its own decision text failed cases for its
+prose while one built on the core passed by construction.
+
+The reason texts a host **is** held to are the ones the contract states,
+and no other (`reasons.go`; `TestEveryReasonAHostIsHeldToIsStatedByTheContract`
+holds that list to the documents below, and this table to the list):
+
+| Reason text | Code | Where the contract states it | Held by |
+| --- | --- | --- | --- |
+| `suspended: ` (the reason contains it, followed by the subject and the suspension, never why it was placed) | `PermissionDenied` | `authority.proto`, `Suspend` | the kill-switch cases; the production profile's suspension case |
+| `nothing was resumed` | `NotFound` | `authority.proto`, `Resume` | stated, and required by no case yet |
+| `nothing was revoked` | `NotFound` | `access.proto`, `Revoke` | H8 and the access cases that revoke what is not there |
+| `revision_foreign` | `InvalidArgument` | `access.proto`, `AccessRevision` | R10 |
+| `revision_unknown` | `FailedPrecondition` | `access.proto`, `AccessRevision` | R11 |
+| `stale_revision` | `Aborted` (a grant moved past the token), `Unavailable` (a state the host cannot reach) | `access.proto`, `Grant` and `AccessRevision` | the access case that checks a stale revision |
+| `INSTALLATION_APPROVAL_` and the name that follows it (`REQUIRED`, `GENERATION_CHANGED`, `REVISION_CHANGED`, `DIGEST_CHANGED`, `REACH_CHANGED`) | `FailedPrecondition` | `installation.proto`, `ConsentApproval`, which names `REACH_CHANGED`; the four others are named here and by "Reviewed installation consent" below, and by no proto comment yet | the reviewed-consent cases |
+
+Three things the suite does with a refusal's text that are not a wording it
+requires: two refusals that must not tell a caller whether something exists
+are compared with each other (the access cases' non-disclosure); a refusal
+must not contain a name it would disclose, or the reason a suspension was
+placed for; and the suite's own enforcer and client libraries
+(`libraries/authority-client/go`, not the host) are held to what they say.
+
+A case cannot, today, tell two refusals of one code apart: a capability
+refused as revoked and one refused for holding no role are both
+`PermissionDenied`. If cases come to need that, the fix is a structured
+reason on the wire (a status detail or an enum), proposed in the handbook as
+any contract change is; it is not in this change.
+
 ## Fixture rule: a person reaches a module through a role on an installation
 
 Organisation roles decide administration only. A person's own session holds
@@ -383,9 +425,9 @@ a member back, each naming the missing fixture).
 | Case | What a host must do to pass |
 | --- | --- |
 | a member put back in a team is issued afresh, and nothing issued before they left is revived | Putting a member back makes them a member from the next `Issue`, and revives nothing: their call through the team's role, the store's hop on it and the call made as the team (a cast) stay refused at `Check`, at the store's methods and at a hop, before and after the fresh issuance; leaving again ends the fresh capability too. Needs `AddToTeam` (or the wire call) |
-| a membership change racing issuance leaves no capability standing | Eight callers are issued capabilities through the team's role while the member is removed, six rounds. The removal starts only once every caller has been issued one, and the callers keep asking until after it has returned. Then every capability any of them was issued is refused `PermissionDenied` at `Check`, no hop is issued on any, and a fresh ask "holds no role". A host must make the read of membership and the read of what a capability is sealed to one consistent step (or move what it is sealed to after the membership write commits), so an issuance that read the old membership never signs a capability that outlives the removal. An issuance that fails during the race must fail `PermissionDenied`, `Aborted` or `Unavailable`; `ResourceExhausted` is waited out; any other code fails the case, named. Needs `AddToTeam`. **Probabilistic unless the host names the optional `WidenMembershipChange`** (below) |
-| a role held through a team is the team's role and no more, for its members and nobody else | A member holds exactly the team's role on the installation it was granted on (`ListHeld`, `Check` at the store and its methods); an ask beyond it is refused "widens", never trimmed, at the solution's hop and the store's; the member grants, revokes and lists no role (`PermissionDenied`) and the grants are unchanged; they hold no role on another installation; a person outside the team holds nothing through it and is not offered it to act as. No membership change |
-| a team reaches nobody outside its organisation, and a membership change in one organisation ends nothing in another | Another organisation's administrator granting this organisation's team a role on their own installation is refused "not a team of" and lists no such grant, cannot be cast onto the team and is not offered it; a capability of the other organisation, issued first, still checks and is hopped on after a member is put in the team here, removed from it, and after the team's role is revoked and granted again. Needs `AddToTeam` |
+| a membership change racing issuance leaves no capability standing | Eight callers are issued capabilities through the team's role while the member is removed, six rounds. The removal starts only once every caller has been issued one, and the callers keep asking until after it has returned. Then every capability any of them was issued is refused `PermissionDenied` at `Check`, no hop is issued on any, and a fresh ask is refused `PermissionDenied` (they hold no role). A host must make the read of membership and the read of what a capability is sealed to one consistent step (or move what it is sealed to after the membership write commits), so an issuance that read the old membership never signs a capability that outlives the removal. An issuance that fails during the race must fail `PermissionDenied`, `Aborted` or `Unavailable`; `ResourceExhausted` is waited out; any other code fails the case, named. Needs `AddToTeam`. **Probabilistic unless the host names the optional `WidenMembershipChange`** (below) |
+| a role held through a team is the team's role and no more, for its members and nobody else | A member holds exactly the team's role on the installation it was granted on (`ListHeld`, `Check` at the store and its methods); an ask beyond it is refused `PermissionDenied`, never trimmed and served, at the solution's hop and the store's (the code is what the contract specifies for a widening ask; what the host says beside it is its own wording); the member grants, revokes and lists no role (`PermissionDenied`) and the grants are unchanged; they hold no role on another installation; a person outside the team holds nothing through it and is not offered it to act as. No membership change |
+| a team reaches nobody outside its organisation, and a membership change in one organisation ends nothing in another | Another organisation's administrator granting this organisation's team a role on their own installation is refused `PermissionDenied` and lists no such grant, cannot be cast onto the team and is not offered it; a capability of the other organisation, issued first, still checks and is hopped on after a member is put in the team here, removed from it, and after the team's role is revoked and granted again. Needs `AddToTeam` |
 
 **The race case and `WidenMembershipChange`.** The fault the race case hunts
 (what a capability is sealed to is moved before the membership is written,
