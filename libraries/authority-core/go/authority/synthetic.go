@@ -378,3 +378,49 @@ func (s *Service) ForgetSyntheticIdentity(ctx context.Context, id string) (int, 
 	})
 	return removed, err
 }
+
+// SourceModules names every composed module a capability says it came
+// through, by the name or the principal its claims carry: what a host that
+// has stopped serving a module reads to refuse what that module obtained,
+// at any audience, and not only what is addressed to it.
+//
+// A capability names a module in four ways, and this answers each:
+//
+//   - a module's own capability (IssueForWorkload): its owner is the
+//     module's principal, of kind "service";
+//   - an installation's (IssueForInstallation): its owner is the
+//     installation's principal, of kind "agent", and its agent id is the
+//     solution installed;
+//   - a hop (IssueChild, IssueForDelegation): each module that acted is an
+//     entry of the actor chain, of kind "service";
+//   - a synthetic identity's (IssueForSynthetic): its root session names the
+//     module whose workload minted it.
+//
+// One shape names none: a capability a signed-in person was issued for an
+// audience (IssueForPerson, IssueForPage), with no hop made on it. No module
+// obtained it; it is refused where its audience is, and is otherwise its
+// person's until it expires.
+func SourceModules(wc *basev1.WorkContextV1) []string {
+	var out []string
+	add := func(module string) {
+		if module != "" && !slices.Contains(out, module) {
+			out = append(out, module)
+		}
+	}
+	switch wc.GetOwnerPrincipalKind() {
+	case "service":
+		add(wc.GetOwnerPrincipalId())
+	case "agent":
+		add(wc.GetOwnerAgentId())
+		add(wc.GetOwnerPrincipalId())
+	}
+	for _, actor := range wc.GetActorChain() {
+		if actor.GetPrincipalKind() != "human" {
+			add(actor.GetPrincipalId())
+		}
+	}
+	if minter, _ := syntheticMinter(wc); minter != "" {
+		add(minter)
+	}
+	return out
+}

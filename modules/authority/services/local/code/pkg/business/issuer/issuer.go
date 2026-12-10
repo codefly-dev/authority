@@ -181,7 +181,48 @@ func (i *Issuer) listResources(ctx context.Context, token, audience, kind, actio
 	if audience == "" || kind == "" || action == "" {
 		return nil, fmt.Errorf("%w: a resource question names the audience, a kind and an action", ErrRefused)
 	}
+	// A module this host does not serve is answered nothing, as at Check;
+	// and neither is a capability that came through one.
+	if err := i.state.RefusedModule(audience); err != nil {
+		return nil, err
+	}
+	if err := i.cameThroughRefused(token); err != nil {
+		return nil, err
+	}
 	return i.svc.ListResources(ctx, token, audience, kind, action)
+}
+
+// refusedSource refuses a capability that came through a module this host
+// does not serve (state.RefusedModule), whatever audience it is addressed
+// to: a module's own capability, an installation's, a hop it made, or a
+// synthetic identity it minted (authority.SourceModules). Refusing a module
+// at its own audience alone left everything it had obtained for other
+// audiences good there until it expired.
+//
+// A person's own capability, with no hop on it, names no module and is not
+// refused here: no module obtained it. It is refused where its audience is
+// the module, and is otherwise its person's until it expires, at most the
+// host's longest capability lifetime (authority.DefaultMaxTTL, 15 minutes).
+func (i *Issuer) refusedSource(wc *basev1.WorkContextV1) error {
+	for _, module := range authority.SourceModules(wc) {
+		if err := i.state.RefusedModule(module); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cameThroughRefused is refusedSource for a capability not verified yet,
+// read from the claims it carries. Unverified claims decide nothing but a
+// refusal here: whoever asked goes on to the core, which verifies the
+// capability before anything is answered, so a forged claim earns a refusal
+// and nothing else. A token that does not decode is the core's to refuse.
+func (i *Issuer) cameThroughRefused(token string) error {
+	decoded, err := workcontext.Decode(token)
+	if err != nil {
+		return nil
+	}
+	return i.refusedSource(decoded.Context())
 }
 
 // Check verifies a capability for the audience the caller is and, when method
@@ -216,6 +257,11 @@ func (i *Issuer) checked(ctx context.Context, token, audience, method string, ad
 	decision := uuid.NewString()
 	verified, revision, denied, err := i.svc.CheckMethod(authority.WithDecisionID(ctx, decision), token, audience, method, advisory)
 	if err != nil {
+		return nil, err
+	}
+	// A capability that came through a module this host does not serve is
+	// refused at every audience, advised or enforced.
+	if err := i.refusedSource(verified.Context()); err != nil {
 		return nil, err
 	}
 	refusal := ""
