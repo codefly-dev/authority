@@ -2,9 +2,12 @@ package state
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/access"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
@@ -18,6 +21,21 @@ import (
 // each commit; a deployed host writes each record as a row, with the SQL
 // transaction it is handed.
 const AccessChangesKept = 1024
+
+// AccessChangeMaxBytes is the most one journaled change takes, as the JSON
+// this host keeps of it. With AccessChangesKept it bounds what the journal
+// adds to the store's image, which a journaled store writes whole at every
+// commit: under 1 MiB, whatever is journaled
+// (TestAFullAccessJournalAddsLessThanItsBudgetToEveryCommit). A change of
+// ordinary shape is about 430 bytes. One that is larger (a grant on a
+// reference hundreds of characters long, an uninstall naming many grants)
+// is kept in short: its kind, organization, actor and subject, each cut to
+// accessChangeFieldBytes, its size, and the SHA-256 of the whole record, so
+// the full record a deployed host or a log holds can be held to it.
+const AccessChangeMaxBytes = 704
+
+// accessChangeFieldBytes is what a change kept in short keeps of each name.
+const accessChangeFieldBytes = 96
 
 // accessChangesRecord is the journal's head in the store (the sequence of
 // the oldest change kept and of the next one), and the prefix of each
@@ -66,6 +84,14 @@ func recordAccessChange(_ context.Context, tx access.Tx, e domain.Event) error {
 	data, err := json.Marshal(e)
 	if err != nil {
 		return err
+	}
+	if len(data) > AccessChangeMaxBytes {
+		whole := sha256.Sum256(data)
+		clip := func(name string) string { return name[:min(len(name), accessChangeFieldBytes)] }
+		if data, err = json.Marshal(domain.Event{Kind: e.Kind, Organization: clip(e.Organization), Actor: clip(e.Actor), Subject: clip(e.Subject),
+			Detail: map[string]string{"kept_in_short": "true", "bytes": strconv.Itoa(len(data)), "sha256": hex.EncodeToString(whole[:])}}); err != nil {
+			return err
+		}
 	}
 	records.PutRecord(accessChangeKey(head.Next), data)
 	head.Next++

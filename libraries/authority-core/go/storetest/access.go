@@ -216,6 +216,19 @@ func RunAccess(t *testing.T, open OpenAccess) {
 			if none, err := tx.AccessGrantsTo(org, nil, now); err != nil || len(none) != 0 {
 				t.Errorf("no subject lists %v, %v", none, err)
 			}
+			// With no instant the listing by subject holds the expired
+			// grants too, as the listing by reference does: it is what an
+			// uninstall names the grants it ends by
+			// (access.EndInstallationGrants), and a store that left an
+			// expired grant out of it and still deleted it would have that
+			// uninstall refused.
+			held, err := tx.AccessGrantsTo(org, []domain.AccessSubject{person}, time.Time{})
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(held, func(g domain.AccessGrant) bool { return g.AccessKey == expired.AccessKey }) {
+				t.Errorf("listed to the subject with no instant %v, which leaves out the expired grant %v", keys(held), expired.AccessKey)
+			}
 			after, err := tx.AccessGrantsOn(org, []access.Ref{{Kind: kind, ResourceID: "listed-a"}}, now.Add(time.Second))
 			if err != nil {
 				return err
@@ -228,8 +241,12 @@ func RunAccess(t *testing.T, open OpenAccess) {
 	})
 	t.Run("every grant of one subject is deleted at once, and counted; another organization's and another subject's stand", func(t *testing.T) {
 		subject := domain.AccessSubject{Kind: domain.AccessInstallation, ID: "installation-" + uuid.NewString()}
+		// One of the subject's grants expired long ago: it is the subject's
+		// all the same, listed with no instant and deleted with the rest.
+		lapsed := grant(org, kind, "forgotten-b", "v1", subject, "read")
+		lapsed.ExpiresAt = now.Add(-time.Hour)
 		write(t, func(tx access.Tx) error {
-			for _, g := range []domain.AccessGrant{grant(org, kind, "forgotten-a", "", subject, "read"), grant(org, kind, "forgotten-b", "v1", subject, "read"),
+			for _, g := range []domain.AccessGrant{grant(org, kind, "forgotten-a", "", subject, "read"), lapsed,
 				grant(other, kind, "forgotten-a", "", subject, "read"), grant(org, kind, "forgotten-a", "", team, "read")} {
 				if err := tx.PutAccessGrant(g); err != nil {
 					return err
@@ -238,6 +255,12 @@ func RunAccess(t *testing.T, open OpenAccess) {
 			return nil
 		})
 		write(t, func(tx access.Tx) error {
+			// What is listed with no instant is what is deleted, grant for
+			// grant: an uninstall that journals the grants it ends
+			// (access.EndInstallationGrants) refuses to go on otherwise.
+			if listed, err := tx.AccessGrantsTo(org, []domain.AccessSubject{subject}, time.Time{}); err != nil || len(listed) != 2 {
+				t.Errorf("the subject's grants, one of them expired, listed with no instant: %v, %v; want both", keys(listed), err)
+			}
 			if n, err := access.ForgetInstallation(tx, org, subject.ID); err != nil || n != 2 {
 				t.Errorf("forgot %d grants, %v; want 2", n, err)
 			}

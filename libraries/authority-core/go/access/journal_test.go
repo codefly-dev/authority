@@ -2,7 +2,11 @@ package access_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +14,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-core/go/access"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 )
 
 // A change of the grants and its journal record are one transaction
@@ -273,5 +278,66 @@ func TestAnUninstallJournalsTheGrantsItEndsOrDoesNotHappen(t *testing.T) {
 	}
 	if len(events) != journaled {
 		t.Fatalf("uninstalling an installation that held no grant journaled %+v", events[journaled:])
+	}
+}
+
+// One journal record names at most JournaledGrantsLimit grants. An uninstall
+// that ends more records how many and a digest of their ids, which the ids
+// it answers reproduce; one that ends as many as the limit names each. A
+// record that named every grant grew without bound: an installation holding
+// a hundred thousand grants wrote megabytes into whatever kept the journal.
+func TestAnUninstallThatEndsManyGrantsRecordsTheirCountAndADigest(t *testing.T) {
+	for name, held := range map[string]int{"as many as one record names": access.JournaledGrantsLimit, "one more": access.JournaledGrantsLimit + 1, "a hundred thousand": 100_000} {
+		t.Run(name, func(t *testing.T) {
+			store := memstore.New()
+			ctx := context.Background()
+			const installation = "acme/holder"
+			subject := domain.AccessSubject{Kind: domain.AccessInstallation, ID: installation}
+			var recorded []domain.Event
+			var ended []domain.AccessGrant
+			if err := store.WriteAccess(ctx, func(tx access.Tx) error {
+				for n := range held {
+					g := domain.AccessGrant{ID: fmt.Sprintf("grant-%06d", n), AccessKey: domain.AccessKey{Organization: acme, Kind: "doc", ResourceID: fmt.Sprintf("resource-%06d", n), Subject: subject}, Actions: []string{"read"}}
+					if err := tx.PutAccessGrant(g); err != nil {
+						return err
+					}
+				}
+				var err error
+				ended, err = access.EndInstallationGrants(ctx, tx, func(_ context.Context, _ access.Tx, e domain.Event) error {
+					recorded = append(recorded, e)
+					return nil
+				}, acme, installation, "alex")
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if len(ended) != held || len(recorded) != 1 {
+				t.Fatalf("%d grants answered as ended and %d records, want %d and one", len(ended), len(recorded), held)
+			}
+			detail := recorded[0].Detail
+			size := 0
+			for k, v := range detail {
+				size += len(k) + len(v)
+			}
+			if detail["grants"] != strconv.Itoa(held) {
+				t.Fatalf("the record counts %q grants, want %d", detail["grants"], held)
+			}
+			if held <= access.JournaledGrantsLimit {
+				if got := strings.Split(detail["grant_ids"], ","); len(got) != held || got[0] != ended[0].ID || detail["grant_ids_sha256"] != "" {
+					t.Fatalf("a record within the limit names %d ids (digest %q), want each of %d", len(got), detail["grant_ids_sha256"], held)
+				}
+				return
+			}
+			digest := sha256.New()
+			for _, g := range ended {
+				digest.Write([]byte(g.ID + "\n"))
+			}
+			if _, named := detail["grant_ids"]; named || detail["references"] != "" || detail["grant_ids_sha256"] != hex.EncodeToString(digest.Sum(nil)) {
+				t.Fatalf("a record past the limit carries ids=%v references=%d bytes digest=%q, want the count and the digest of the ids answered", named, len(detail["references"]), detail["grant_ids_sha256"])
+			}
+			if size > 512 {
+				t.Fatalf("the record of an uninstall that ended %d grants is %d bytes of detail", held, size)
+			}
+		})
 	}
 }

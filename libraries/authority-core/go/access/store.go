@@ -2,6 +2,8 @@ package access
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -71,13 +73,37 @@ func ForgetInstallation(tx Tx, organization, installationID string) (int, error)
 	return tx.DeleteAccessGrantsTo(organization, domain.AccessSubject{Kind: domain.AccessInstallation, ID: installationID})
 }
 
+// JournaledGrantsLimit is how many grants one journal record names. An
+// uninstall that ends more records how many, and a digest of their ids, in
+// place of each id and reference (EndInstallationGrants): a record that
+// named every grant of an installation holding a hundred thousand would be
+// megabytes, in every store that keeps it.
+const JournaledGrantsLimit = 256
+
 // EndInstallationGrants is ForgetInstallation for a host that journals the
 // grants: it ends every grant made to the installation, expired ones too,
 // answers the grants it ended, and records them through record (the host's
 // access.Config.Journal) in the same transaction, as one
-// domain.AccessForgotten naming the installation, who uninstalled it and each
-// grant ended. An error from record aborts the uninstall. Nothing ended is
-// nothing journaled; a nil record journals nothing.
+// domain.AccessForgotten naming the installation, who uninstalled it and
+// what was ended. An error from record aborts the uninstall. Nothing ended
+// is nothing journaled; a nil record journals nothing.
+//
+// The record names each grant ended, by id ("grant_ids") and by reference
+// ("references"), up to JournaledGrantsLimit of them. Past that it says how
+// many ("grants") and carries "grant_ids_sha256" instead: the SHA-256, in
+// hex, of the ids in the store's listing order, each followed by a newline.
+// The ids are still answered to the caller, who may keep them elsewhere, and
+// anyone holding a list of ids can hold it to the digest.
+//
+// It refuses, and the uninstall with it, when the store deleted another
+// number of grants than it listed. That is a store that does not keep its
+// contract (AccessGrantsTo with no instant lists expired grants too, which
+// storetest holds a store to), and the alternatives are both worse: a
+// record that names fewer grants than ended says something false in the one
+// place an auditor reads, and no record at all is the thing the journal
+// exists to prevent. A refused uninstall is loud, leaves everything as it
+// was, and is retried once the store is fixed; a host that must uninstall
+// meanwhile calls ForgetInstallation, which journals nothing and says so.
 func EndInstallationGrants(ctx context.Context, tx Tx, record func(context.Context, Tx, domain.Event) error, organization, installationID, actor string) ([]domain.AccessGrant, error) {
 	subject := domain.AccessSubject{Kind: domain.AccessInstallation, ID: installationID}
 	ended, err := tx.AccessGrantsTo(organization, []domain.AccessSubject{subject}, time.Time{})
@@ -89,22 +115,31 @@ func EndInstallationGrants(ctx context.Context, tx Tx, record func(context.Conte
 		return nil, err
 	}
 	if n != len(ended) {
-		return nil, fmt.Errorf("access: %d grants of installation %s were listed and %d ended: the uninstall is not journaled as it happened", len(ended), installationID, n)
+		return nil, fmt.Errorf("access: %d grants of installation %s were listed and %d ended: the uninstall is not journaled as it happened (the store's AccessGrantsTo with no instant must list every grant DeleteAccessGrantsTo removes, expired ones too)", len(ended), installationID, n)
 	}
 	if len(ended) == 0 || record == nil {
 		return ended, nil
 	}
-	ids, references := make([]string, len(ended)), make([]string, len(ended))
-	for i, g := range ended {
-		ids[i] = g.ID
-		references[i] = g.Kind + "/" + g.ResourceID
-		if g.Version != "" {
-			references[i] += "@" + g.Version
+	detail := map[string]string{"reason": string(domain.InstallationUninstalled), "subject_kind": string(subject.Kind), "subject_id": installationID,
+		"grants": strconv.Itoa(len(ended))}
+	if len(ended) > JournaledGrantsLimit {
+		digest := sha256.New()
+		for _, g := range ended {
+			digest.Write([]byte(g.ID + "\n"))
 		}
+		detail["grant_ids_sha256"] = hex.EncodeToString(digest.Sum(nil))
+	} else {
+		ids, references := make([]string, len(ended)), make([]string, len(ended))
+		for i, g := range ended {
+			ids[i] = g.ID
+			references[i] = g.Kind + "/" + g.ResourceID
+			if g.Version != "" {
+				references[i] += "@" + g.Version
+			}
+		}
+		detail["grant_ids"], detail["references"] = strings.Join(ids, ","), strings.Join(references, ",")
 	}
-	return ended, record(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: organization, Actor: actor, Subject: installationID,
-		Detail: map[string]string{"reason": string(domain.InstallationUninstalled), "subject_kind": string(subject.Kind), "subject_id": installationID,
-			"grants": strconv.Itoa(len(ended)), "grant_ids": strings.Join(ids, ","), "references": strings.Join(references, ",")}})
+	return ended, record(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: organization, Actor: actor, Subject: installationID, Detail: detail})
 }
 
 // Journal wraps a host's authority journal (authority.Config.Journal) so an

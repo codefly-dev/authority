@@ -1300,15 +1300,39 @@ with its own stores; `access.forgotten` with reason
 `installation.uninstalled`), with the transaction the host's store opened, so a host writes
 its audit record with the change and no longer wraps the store's transaction
 to do it. A journal that fails aborts the change; nil journals nothing.
+A host that journals an uninstall's grants
+(`access.EndInstallationGrants`, or `access.JournalRecording` on its
+authority journal) takes on two things with `authority-core` v0.6.0:
+
+- **its store lists expired grants when asked with no instant.**
+  `EndInstallationGrants` lists the installation's grants
+  (`AccessGrantsTo` with a zero time), deletes them, and refuses the
+  uninstall when the two counts differ. A store that leaves expired grants
+  out of that listing and still deletes them would have every uninstall of
+  an installation holding an expired grant refused. The contract always
+  said a zero instant lists expired grants; `storetest` now holds a store to
+  it for the listing by subject, so such a store fails its own suite and not
+  an uninstall in production. Refusing is deliberate: a record naming fewer
+  grants than ended is false where an auditor reads, and committing with no
+  record is what the journal exists to prevent. A refused uninstall leaves
+  everything as it was and is retried; a host that must uninstall meanwhile
+  calls `ForgetInstallation`, which journals nothing and says so;
+- **the record of a large uninstall carries a digest, not the ids.** Up to
+  `access.JournaledGrantsLimit` (256) grants are named, by id and by
+  reference. Past that the record says how many and carries
+  `grant_ids_sha256`: the SHA-256, in hex, of the ids in the store's listing
+  order, each followed by a newline. The ids are still answered to the
+  caller.
+
 `TestAGrantAndItsJournalRecordCommitOrFailTogether`
 and `TestAnUninstallJournalsTheGrantsItEndsOrDoesNotHappen`
 (`libraries/authority-core/go/access/journal_test.go`) hold both halves:
 the record the journal wrote is rolled back with a refused change, and
 committed with an accepted one. The local authority records through it,
-bounded (`State.AccessChanges`, the newest 1024, which full add 0.62 MiB
-to the image its durable store writes at every commit:
-`docs/production-profile.md`), as its own record in the
-store the change is written to: its access suite run checks each kind was
+bounded (`State.AccessChanges`, the newest 1024, each kept in at most 704
+bytes, which full add 0.62 MiB and never 1 MiB to the image its durable
+store writes at every commit: `docs/production-profile.md`), as its own
+record in the store the change is written to: its access suite run checks each kind was
 journaled, a commit the store's journal refuses leaves no record
 (`TestTheAccessJournalCommitsWithTheStoreAndOutlivesTheProcessWithIt`), and
 on a store that outlives the process the journal is read back change for

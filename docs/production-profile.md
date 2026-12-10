@@ -22,7 +22,7 @@ signing key and its open sessions are a run's own.
 |---|---|
 | **Survives** | modules and their generations, the enforcement profile each was composed under, and each method's declared freshness and the freshness an administrator approved; installations, what each owns and the dependencies approved with them; role grants and every revocation of one; revisions and epochs; delegations and their revocations; suspensions, standing and lifted; role views; access grants; organisations, people and their teams as they were last changed; what was delivered and withdrawn, by binding, with the workloads each generation lists; the sessions *ended*, for the longest capability lifetime plus five minutes; synthetic identities, agent tool declarations and the bounds mode; the fixture provider's groups, the answer applied to each person and each organisation's baseline; spent single-use capabilities; the hop's registered admission keys and pins; approvals of artifacts |
 | **Does not survive** | the Work Context signing key (every capability issued before the restart is refused after it, which fails closed); open sessions (people sign in again; a capability issued to a session nobody ended lives out its own minutes); the decisions, audit events and notifications the host recorded |
-| **Not provided at all** | replicas; sign-in by a real identity provider; a key service; a limit on the image's size or a commit that writes less than the whole image (the access journal alone, full, is 0.62 MiB of every commit: see below) |
+| **Not provided at all** | replicas; sign-in by a real identity provider; a key service; a limit on the image's size or a commit that writes less than the whole image (the access journal alone, full, is 0.62 MiB of every commit and never 1 MiB: see below) |
 
 | A production host must | Where it is stated | Case |
 |---|---|---|
@@ -313,15 +313,27 @@ Approvals were already kept, in the authority's store.
 the newest 1024 changes of the access grants (`state.AccessChangesKept`) as
 records of its store, so they outlive the process with the grants they
 describe. The store is one image, written whole at each commit, so a full
-journal rides in every commit of anything. Measured
-(`TestAFullAccessJournalAddsLessThanItsBudgetToEveryCommit`): 1024 changes
-of ordinary shape (identifiers the length of a UUID, two actions, an expiry)
-add 649,609 bytes to the image, 0.62 MiB, 635 bytes a change; the test fails
-the build above 1 MiB, and holds that a full journal stops growing. One
-record is not bounded: an uninstall names every grant it ended, by id and
-reference, in a single change. A deployed host does not pay this: it writes
-each change as a row in the SQL transaction it is handed, and nothing is
-rewritten.
+journal rides in every commit of anything. It is bounded, whatever is
+journaled: under 1 MiB
+(`TestAFullAccessJournalAddsLessThanItsBudgetToEveryCommit`, which fails the
+build above it and holds that a full journal stops growing).
+
+| A journal of 1024 | adds to every commit |
+|---|---|
+| changes of ordinary shape (identifiers the length of a UUID, two actions, an expiry) | 650,297 bytes, 0.62 MiB, 635 a change |
+| the largest changes kept whole | 1,014,841 bytes, 0.97 MiB |
+| changes too large to keep whole | 715,833 bytes, 0.68 MiB |
+
+Two limits make the bound. A change is kept in at most
+`state.AccessChangeMaxBytes` (704 bytes of JSON): a larger one is kept in
+short, as its kind, organization, actor and subject, its size, and the
+SHA-256 of the whole record. And the core's record of an uninstall names at
+most `access.JournaledGrantsLimit` (256) grants: past that it records how
+many and the SHA-256 of their ids, where it named every one. Before, an
+uninstall of an installation holding 100,000 grants was one record of about
+12 MB, in each of the 1024 commits that followed it. A deployed host does
+not pay the image's cost at all: it writes each change as a row in the SQL
+transaction it is handed, and nothing is rewritten.
 
 **The state after a restart is the state before it.** The fixture seeds an
 empty store, once. The process that starts next loads the fixture and the

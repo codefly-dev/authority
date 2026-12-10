@@ -2,8 +2,12 @@ package state
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -109,21 +113,16 @@ func TestTheAccessJournalKeepsTheNewestChangesAndNoRecordOfTheRest(t *testing.T)
 	}
 }
 
-// AccessJournalImageBudget is what a full access journal may add to the
+// accessJournalImageBudget is what a full access journal may add to the
 // store's image, which a journaled store writes whole at every commit: the
 // figure docs/production-profile.md states, held here so the document cannot
-// drift from the code. Measured below: 1024 changes of ordinary shape
-// (identifiers the length of a UUID, two actions, an expiry) add about
-// 0.62 MiB, 635 bytes a change.
+// drift from the code.
 const accessJournalImageBudget = 1 << 20
 
-// What a full access journal costs every commit. The store is journaled as
-// one image, rewritten whole at each commit, so the journal's 1024 records
-// ride in every commit of anything, a check's included where it writes.
-// This measures the image with the journal empty and full, on changes shaped
-// as the access core journals a grant, and holds the growth under the
-// budget the profile's document states.
-func TestAFullAccessJournalAddsLessThanItsBudgetToEveryCommit(t *testing.T) {
+// imageWith is the size of a journaled store's image once it holds the
+// changes journaled into a fresh store, and how much of it they added.
+func imageWith(t *testing.T, changes int, change func(n int) domain.Event) (added int) {
+	t.Helper()
 	ctx := context.Background()
 	journal := &memstore.MemoryJournal{}
 	store, err := memstore.Open(ctx, journal)
@@ -138,37 +137,99 @@ func TestAFullAccessJournalAddsLessThanItsBudgetToEveryCommit(t *testing.T) {
 		}
 		return len(image)
 	}
-	// One change first, so the image exists; then the journal filled.
-	change := func(n int) domain.Event {
+	// A first write of something else, so the image exists.
+	if err := store.WriteAccess(ctx, func(tx access.Tx) error {
+		tx.(memstore.RecordWriter).PutRecord("host/else", []byte("{}"))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	empty := size()
+	for n := range changes {
+		if err := journalAccessChange(store, change(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return size() - empty
+}
+
+// What a full access journal costs every commit, and the most it can. The
+// store is journaled as one image, rewritten whole at each commit, so the
+// journal's 1024 records ride in every commit of anything.
+//
+// The bound is real: whatever is journaled, a change is kept in at most
+// AccessChangeMaxBytes, so the journal full of the largest changes it keeps
+// whole, of changes far too large to keep whole (an uninstall that names a
+// hundred thousand grants, which added megabytes a record), or of ordinary
+// ones, adds less than the budget the profile's document states. And full
+// stays full: the journal drops its oldest, and the image stops growing.
+func TestAFullAccessJournalAddsLessThanItsBudgetToEveryCommit(t *testing.T) {
+	ordinary := func(n int) domain.Event {
 		id := func(kind string) string { return fmt.Sprintf("%s-0000-4000-8000-%012d", kind, n) }
 		return domain.Event{Kind: domain.AccessGranted, Organization: "11111111-2222-4333-8444-555555555555", Actor: id("9a3b1c2d"), Subject: id("5e6f7a8b"),
 			Detail: map[string]string{"module": "documents", "kind": "documents.collection", "resource_id": id("c0ffee00"), "version": "",
 				"subject_kind": "person", "subject_id": id("0badf00d"), "actions": "read,write", "expires_at": "2027-01-31T00:00:00Z"}}
 	}
-	if err := journalAccessChange(store, change(0)); err != nil {
-		t.Fatal(err)
+	// The largest change kept whole: padded to the limit exactly.
+	largest := func(n int) domain.Event {
+		e := ordinary(n)
+		data, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Detail["resource_id"] += strings.Repeat("x", AccessChangeMaxBytes-len(data))
+		if data, _ = json.Marshal(e); len(data) != AccessChangeMaxBytes {
+			t.Fatalf("the padded change is %d bytes, want the limit %d", len(data), AccessChangeMaxBytes)
+		}
+		return e
 	}
-	one := size()
-	for n := 1; n < AccessChangesKept; n++ {
-		if err := journalAccessChange(store, change(n)); err != nil {
+	// An uninstall as a host that names every grant would journal it: a
+	// hundred thousand ids and references, and names as long as they come.
+	huge := func(n int) domain.Event {
+		long := strings.Repeat("n", 4096)
+		return domain.Event{Kind: domain.AccessForgotten, Organization: long, Actor: long, Subject: fmt.Sprintf("%s-%d", long, n),
+			Detail: map[string]string{"grants": "100000", "grant_ids": strings.Repeat("0badf00d-0000-4000-8000-000000000000,", 100_000)}}
+	}
+	for name, change := range map[string]func(int) domain.Event{"ordinary changes": ordinary, "the largest changes kept whole": largest, "changes far too large to keep whole": huge} {
+		t.Run(name, func(t *testing.T) {
+			full := imageWith(t, AccessChangesKept, change)
+			later := imageWith(t, AccessChangesKept+64, change)
+			t.Logf("a journal of %d %s adds %d bytes (%.2f MiB, %d a change) to every commit", AccessChangesKept, name, full, float64(full)/(1<<20), full/AccessChangesKept)
+			if full > accessJournalImageBudget {
+				t.Fatalf("a full access journal of %s adds %d bytes to every commit of the store's image, over the %d docs/production-profile.md states", name, full, accessJournalImageBudget)
+			}
+			if grown := later - full; grown > 4096 {
+				t.Fatalf("a full access journal went on growing the image, by %d bytes over 64 changes: it is not bounded", grown)
+			}
+		})
+	}
+}
+
+// A change too large to keep whole is kept in short, and says so: its kind
+// and who and what it names, its size, and the digest of the whole record.
+// A change within the limit is kept as it is.
+func TestAChangeTooLargeToKeepWholeIsKeptInShortWithItsDigest(t *testing.T) {
+	store := memstore.New()
+	whole := accessChange(1)
+	large := domain.Event{Kind: domain.AccessForgotten, Organization: "acme", Actor: "alex", Subject: "acme/holder",
+		Detail: map[string]string{"grants": "300", "grant_ids": strings.Repeat("0badf00d-0000-4000-8000-000000000000,", 300)}}
+	for _, e := range []domain.Event{whole, large} {
+		if err := journalAccessChange(store, e); err != nil {
 			t.Fatal(err)
 		}
 	}
-	full := size()
-	// Full stays full: the journal drops its oldest, and the image stops growing.
-	for n := AccessChangesKept; n < AccessChangesKept+64; n++ {
-		if err := journalAccessChange(store, change(n)); err != nil {
-			t.Fatal(err)
-		}
+	changes, err := (&State{store: store}).AccessChanges()
+	if err != nil || len(changes) != 2 {
+		t.Fatalf("%d changes, %v", len(changes), err)
 	}
-	after := size()
-	added := full - one
-	t.Logf("the image with one access change: %d bytes; with %d: %d bytes; the journal adds %d bytes (%.2f MiB, %d per change) to every commit; 64 changes later: %d bytes",
-		one, AccessChangesKept, full, added, float64(added)/(1<<20), added/(AccessChangesKept-1), after)
-	if added > accessJournalImageBudget {
-		t.Fatalf("a full access journal adds %d bytes to every commit of the store's image, over the %d docs/production-profile.md states", added, accessJournalImageBudget)
+	if changes[0].Detail["kept_in_short"] != "" || changes[0].Detail["resource_id"] != whole.Detail["resource_id"] {
+		t.Fatalf("a change within the limit was not kept as it is: %+v", changes[0])
 	}
-	if grown := after - full; grown > 4096 {
-		t.Fatalf("a full access journal went on growing the image, by %d bytes over 64 changes: it is not bounded", grown)
+	data, _ := json.Marshal(large)
+	digest := sha256.Sum256(data)
+	got := changes[1]
+	if got.Kind != large.Kind || got.Organization != "acme" || got.Actor != "alex" || got.Subject != "acme/holder" ||
+		got.Detail["kept_in_short"] != "true" || got.Detail["bytes"] != strconv.Itoa(len(data)) || got.Detail["sha256"] != hex.EncodeToString(digest[:]) || got.Detail["grant_ids"] != "" {
+		t.Fatalf("a change of %d bytes is kept as %+v", len(data), got)
 	}
 }
