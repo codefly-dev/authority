@@ -515,3 +515,87 @@ func TestAReReadOnDemandReadsTheModuleOfAnAdmissionCutAtItsLastCommit(t *testing
 		t.Fatalf("a re-read on demand refused the module: %v", err)
 	}
 }
+
+// Rotating a release key. A host pins the new key beside the old, the
+// module is delivered again under the new one, at the generation held, and
+// the old key is unpinned: the module is served at that start and at every
+// start after it. The kept delivery took the signatures it was delivered
+// again under; before, a replay left the record and its old signatures as
+// they were, so the redelivery ended the refusal for the life of one
+// process and the next start refused the module again.
+//
+// Only a delivery that is the one held is taken: the same manifest and the
+// same authority document, verified by this process and re-read by the
+// core. One that differs at the generation held is refused as it always
+// was, and the record keeps the signatures it had.
+func TestADeliveryDeliveredAgainUnderANewKeyOutlivesTheOldKeysUnpinning(t *testing.T) {
+	const module = "conformance-production-narrowed"
+	o := testkit.NewOutliving(t)
+	o.Enforcement = map[string]string{module: domain.EnforcementInProcess}
+	retiring, next := testkit.NewReleaseKey(t, "release-retiring"), testkit.NewReleaseKey(t, "release-next")
+	both, bothKeys := testkit.Pinning(t, "local", retiring, next)
+	onlyNext, nextKeys := testkit.Pinning(t, "local", next)
+	signedBy := func(host *served) string {
+		held, _ := heldOf(host, module)
+		return held.Carrier.Signer().KeyID
+	}
+
+	host := servePinning(t, o, both, bothKeys)
+	if err := deliverInProcess(t, host, retiring, module, 1); err != nil {
+		t.Fatal(err)
+	}
+	// A delivery that differs, at the generation held, is no rotation.
+	if err := deliver(t, host, next, module, 1, false); err == nil {
+		t.Fatal("another delivery at the generation held was taken")
+	}
+	if got := signedBy(host); got != retiring.KeyID() {
+		t.Fatalf("a refused delivery changed the signatures kept: the record is signed by %s", got)
+	}
+	// The same delivery, signed again under the new key.
+	if err := deliverInProcess(t, host, next, module, 1); err != nil {
+		t.Fatalf("the delivery delivered again under the new key: %v", err)
+	}
+	if got := signedBy(host); got != next.KeyID() {
+		t.Fatalf("delivered again under the new key, the kept delivery is still signed by %s", got)
+	}
+	host.stop()
+
+	// The old key is unpinned; two starts.
+	for start := 1; start <= 2; start++ {
+		host = servePinning(t, o, onlyNext, nextKeys)
+		if err := host.kit.State.RefusedModule(module); err != nil {
+			t.Fatalf("start %d after the old key was unpinned refuses the module delivered again under the new one: %v", start, err)
+		}
+		if got := signedBy(host); got != next.KeyID() {
+			t.Fatalf("start %d holds the delivery as signed by %s", start, got)
+		}
+		restored, _ := heldOf(host, module)
+		if _, err := solutionhost.VerifyDelivered(context.Background(), &solutionhost.Signed{Document: restored.Carrier.Payload(), Envelope: restored.Envelope}, onlyNext); err != nil {
+			t.Fatalf("start %d: the kept delivery does not verify under the key still pinned: %v", start, err)
+		}
+		host.stop()
+	}
+
+	// Unpinned before anything was delivered again, the module is refused at
+	// each start until it is; then it is served at the start after, too.
+	other := testkit.NewOutliving(t)
+	other.Enforcement = o.Enforcement
+	host = servePinning(t, other, both, bothKeys)
+	if err := deliverInProcess(t, host, retiring, module, 1); err != nil {
+		t.Fatal(err)
+	}
+	host.stop()
+	host = servePinning(t, other, onlyNext, nextKeys)
+	refusedOrAbsent(t, host.kit, module)
+	if err := deliverInProcess(t, host, next, module, 1); err != nil {
+		t.Fatalf("the refused module, delivered again under the key pinned: %v", err)
+	}
+	if err := host.kit.State.RefusedModule(module); err != nil {
+		t.Fatal(err)
+	}
+	host.stop()
+	host = servePinning(t, other, onlyNext, nextKeys)
+	if err := host.kit.State.RefusedModule(module); err != nil {
+		t.Fatalf("the start after a redelivery that ended the refusal refuses the module again: %v", err)
+	}
+}

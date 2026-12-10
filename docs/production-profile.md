@@ -287,6 +287,28 @@ Approvals were already kept, in the authority's store.
     composed, and a replay of the generation held by being re-read in the
     core, never on the replay's word alone.
 
+  **Rotating a release key.** A kept delivery is read again at every start
+  with the keys pinned then, so the order matters:
+
+  1. pin the new key beside the old one, and start the host;
+  2. deliver each module again under the new key. The generation held is
+     enough: a delivery that is the one held (the same manifest and the same
+     authority document, byte for byte), verified by this process under a
+     key pinned now and re-read by the core, replaces the signatures the
+     host keeps for it (`State.keepSignaturesLocked`). A new generation
+     under the new key does the same by being admitted;
+  3. unpin the old key.
+
+  Every start after that serves the modules
+  (`TestADeliveryDeliveredAgainUnderANewKeyOutlivesTheOldKeysUnpinning`).
+  Until 2026-12-10 step 2 at the generation held did not survive a restart:
+  the replay left the record and its old signatures, so the module was
+  served for the life of that process and refused again at the next start.
+  Unpinning first (step 3 before step 2) refuses each such module at the
+  next start, and step 2 then ends the refusal, for that process and the
+  ones after it. A delivery that differs from the one held, at its
+  generation, is refused and replaces nothing.
+
 **What the access journal costs every commit.** The local authority keeps
 the newest 1024 changes of the access grants (`state.AccessChangesKept`) as
 records of its store, so they outlive the process with the grants they

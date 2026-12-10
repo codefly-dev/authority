@@ -261,6 +261,9 @@ func (s *State) ApplyDelivered(ctx context.Context, coordinate string, carrier *
 	if err == nil {
 		err = s.deliveredAgainLocked(ctx, candidate, m)
 	}
+	if err == nil {
+		err = s.keepSignaturesLocked(ctx, record, carrier, envelope, sidecar, candidate, m)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -295,6 +298,52 @@ func (s *State) deliveredAgainLocked(ctx context.Context, candidate *solutionhos
 		}
 	}
 	s.readAgain(candidate.Alias)
+	return nil
+}
+
+// keepSignaturesLocked keeps the signatures a delivery arrived under now,
+// where it is a replay of the admission held and was signed again: the same
+// manifest, byte for byte, and the same authority document, under another
+// envelope. That is how a release key is rotated. The kept delivery is read
+// again at every start with the keys pinned then, so a module delivered
+// under a key since unpinned is refused at each start; delivered again under
+// a key that is pinned, it was served for the life of that process alone,
+// because a replay left the record, and the old signatures, as they were.
+//
+// The record takes the new signatures only when all of this holds: the
+// carrier is one this process verified (the type says so, and the plugin
+// verified the authority document under the same key before calling); its
+// bytes are the bytes held, and so is the document; and the core, asked to
+// read this process's reading of it again, holds the same generation from
+// the same source (RereadModule refuses any other). Where the core refuses,
+// nothing is replaced and the replay answers as it always did. Caller holds
+// mu.
+func (s *State) keepSignaturesLocked(ctx context.Context, record *appliedDelivery, carrier *solutionhost.Delivered, envelope []byte, sidecar *SignedDocument, candidate *solutionhost.ModuleManifest, m Manifest) error {
+	if record.carrier == Admitted(carrier) || record.unapplied {
+		return nil // admitted just now, under these signatures
+	}
+	resigned := !bytes.Equal(record.envelope, envelope) ||
+		(sidecar != nil && record.sidecar != nil && !bytes.Equal(record.sidecar.Envelope, sidecar.Envelope))
+	if !resigned || !bytes.Equal(record.carrier.Payload(), carrier.Payload()) {
+		return nil
+	}
+	if (sidecar == nil) != (record.sidecar == nil) || (sidecar != nil && !bytes.Equal(record.sidecar.Document, sidecar.Document)) {
+		return nil
+	}
+	if !candidate.Removed {
+		if _, err := s.svc.RereadModule(ctx, s.enforced(m)); err != nil {
+			return nil
+		}
+	}
+	before := *record
+	record.carrier, record.envelope = carrier, bytes.Clone(envelope)
+	if sidecar != nil {
+		record.sidecar = &SignedDocument{Document: bytes.Clone(sidecar.Document), Envelope: bytes.Clone(sidecar.Envelope)}
+	}
+	if err := s.keepDeliveriesLocked(); err != nil {
+		record.carrier, record.envelope, record.sidecar = before.carrier, before.envelope, before.sidecar
+		return fmt.Errorf("the delivery's new signatures were not kept: %w", err)
+	}
 	return nil
 }
 
