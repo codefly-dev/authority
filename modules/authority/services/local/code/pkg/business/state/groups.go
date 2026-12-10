@@ -322,7 +322,7 @@ func (s *State) SetGroupMember(ctx context.Context, organization, group, person 
 	s.groupVersions[person] = max(1, versionBefore) + 1
 	provider := s.groupsKeptLocked()
 	s.mu.Unlock()
-	change, err := s.svc.ApplyVerifiedGroups(ctx, s.groupSync(&provider), organization, person)
+	_, err := s.svc.ApplyVerifiedGroups(ctx, s.groupSync(&provider), organization, person)
 	if err != nil {
 		// Nothing was applied or journaled: the provider did not change.
 		s.mu.Lock()
@@ -346,11 +346,6 @@ func (s *State) SetGroupMember(ctx context.Context, organization, group, person 
 	if between != nil {
 		between()
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if p, ok := s.people[person]; ok {
-		p.Teams = slices.Clone(change.Teams)
-		s.people[person] = p
-	}
+	s.followStoredTeams(organization, person)
 	return nil
 }

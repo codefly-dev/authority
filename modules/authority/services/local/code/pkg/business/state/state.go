@@ -802,7 +802,6 @@ func (s *State) LeaveTeam(ctx context.Context, person, team string) error {
 // both stand or neither does, whatever fails and wherever the process dies.
 // This host's own copy of the person follows once it committed.
 func (s *State) changeTeams(ctx context.Context, organization, person string, change func(teams []string) []string) error {
-	var after []string
 	err := s.svc.PeopleChangedWith(ctx, func(tx authority.Tx) ([]string, error) {
 		directory, ok := tx.(memstore.MemberWriter)
 		if !ok {
@@ -813,7 +812,6 @@ func (s *State) changeTeams(ctx context.Context, organization, person string, ch
 			return nil, fmt.Errorf("%w: person %q of %s", ErrUnknown, person, organization)
 		}
 		member.Teams = change(slices.Clone(member.Teams))
-		after = slices.Clone(member.Teams)
 		directory.PutMember(member)
 		return []string{person}, nil
 	})
@@ -829,13 +827,38 @@ func (s *State) changeTeams(ctx context.Context, organization, person string, ch
 	if between != nil {
 		between()
 	}
+	s.followStoredTeams(organization, person)
+	return nil
+}
+
+// followStoredTeams brings this host's copy of a person's teams to what the
+// store holds for them now, after a change committed. It is read from the
+// store here, under the lock the copy is written under, and not taken from
+// what the change's own transaction computed: two changes of one person
+// finish in either order, and the one that committed first, writing last,
+// would leave the copy at teams the store no longer holds.
+func (s *State) followStoredTeams(organization, person string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if p, ok := s.people[person]; ok && p.Organization == organization {
-		p.Teams = after
+	p, ok := s.people[person]
+	if !ok || p.Organization != organization {
+		return
+	}
+	if teams, ok := s.storedTeams(organization, person); ok {
+		p.Teams = teams
 		s.people[person] = p
 	}
-	return nil
+}
+
+// storedTeams is the teams the store holds person in, at organization.
+func (s *State) storedTeams(organization, person string) ([]string, bool) {
+	var teams []string
+	err := s.read(func(tx authority.Tx) error {
+		member, err := tx.Member(organization, person)
+		teams = slices.Clone(member.Teams)
+		return err
+	})
+	return teams, err == nil
 }
 
 // WidenMembershipChange makes every change of a person's teams, this host's
@@ -879,17 +902,12 @@ func (s *State) JoinTeam(ctx context.Context, person, team string) error {
 	if s.groupFed(p.Organization, team) {
 		return fmt.Errorf("%w: team %q is fed by an identity-provider group; its members change in the provider", ErrForbidden, team)
 	}
-	s.mu.Lock()
-	p, ok = s.people[person]
-	if !ok {
-		s.mu.Unlock()
-		return fmt.Errorf("%w: person %q", ErrUnknown, person)
-	}
-	if slices.Contains(p.Teams, team) {
-		s.mu.Unlock()
+	// Already a member, as the store holds them (never as this host's copy
+	// does, which follows the store and may be a change behind): left as
+	// they are, and nothing they were issued ends.
+	if teams, ok := s.storedTeams(p.Organization, person); ok && slices.Contains(teams, team) {
 		return nil
 	}
-	s.mu.Unlock()
 	return s.changeTeams(ctx, p.Organization, person, func(teams []string) []string {
 		if slices.Contains(teams, team) {
 			return teams
