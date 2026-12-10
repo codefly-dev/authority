@@ -402,7 +402,19 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	// A delivery is verified against the policy the run wrote for its host, and
 	// carried only by the module's own delivery workload, attested by the
 	// anchor. With no policy the carrier path refuses by name and says so.
-	if dir := os.Getenv(delivery.TrustAnchorEnvironment); dir != "" {
+	dir := os.Getenv(delivery.TrustAnchorEnvironment)
+	// A durable start reads again every delivery its store kept (below).
+	// With no trust directory it has nothing to read one with, and the
+	// reading an earlier binary composed is not served on its word: each
+	// module a kept delivery composed is refused, by name, and everything
+	// else is served, the kill switches included. Refusing to start would
+	// take every organisation down with the modules that were delivered.
+	if dir == "" && profile.durable {
+		for _, module := range st.RefuseUnreadDeliveries() {
+			w.Error("module " + module + " was delivered to an earlier start, and this start has no delivery trust directory (" + delivery.TrustAnchorEnvironment + ") to read its kept delivery again: it is refused (nothing is issued or checked at it, and its workloads are not verified) until the host starts with its trust directory or the module is delivered again; every other module is served")
+		}
+	}
+	if dir != "" {
 		coordinate, err := codefly.For(ctx).WorkspaceValue("federation", "SOLUTION_HOST_COORDINATE")
 		if err != nil || strings.TrimSpace(coordinate) == "" {
 			return nil, fmt.Errorf("signed delivery requires the host's federation/SOLUTION_HOST_COORDINATE configuration")

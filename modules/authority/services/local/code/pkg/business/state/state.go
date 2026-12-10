@@ -212,6 +212,10 @@ type State struct {
 	// unpermitted are the modules this host refuses to serve, by name and
 	// by principal, each to its name (durable.go refuseUnpermitted).
 	unpermitted map[string]string
+	// unread are the modules this host refuses to serve because it holds
+	// their delivery from an earlier start and could not read it again at
+	// this one (RefuseUnreadDeliveries), by name and by principal.
+	unread map[string]string
 
 	mu         sync.RWMutex
 	store      *memstore.Store

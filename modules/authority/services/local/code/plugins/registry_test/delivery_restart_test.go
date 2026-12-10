@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -289,5 +290,52 @@ func TestAnAdmissionTheCoreRefusesAtItsReplayIsCleared(t *testing.T) {
 	// A withdrawal at that generation is decided against generation 1.
 	if err := deliver(t, host, signer, module, 2, true); err != nil {
 		t.Fatalf("a withdrawal at the generation of the refused admission: %v", err)
+	}
+}
+
+// A start that cannot read its kept deliveries again does not serve them on
+// the earlier reading. With no delivery trust (no verifier, no pinned keys:
+// the service started without its trust directory) nothing tells whether
+// this binary reads a kept delivery as the one before it did, so each module
+// a kept delivery composed is refused by name: nothing is checked at it and
+// its workloads are not verified. Everything else is served. Left as it was,
+// the module went on serving whatever the older binary had read.
+func TestAStartThatCannotReadItsKeptDeliveriesAgainRefusesTheirModulesAndServesTheRest(t *testing.T) {
+	const module = "conformance-production-late"
+	o := testkit.NewOutliving(t)
+	signer, verifier := testkit.NewRelease(t, "local")
+	host := serve(t, o, signer, verifier)
+	if err := deliver(t, host, signer, module, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.kit.State.VerifyWorkload(context.Background(), host.kit.Credential(t, module)); err != nil {
+		t.Fatalf("the delivered module's workload is not verified by the process that admitted it: %v", err)
+	}
+	host.stop()
+
+	// The next process, started with no delivery trust: it reads nothing again.
+	k := o.Boot(t)
+	if got := k.State.RefuseUnreadDeliveries(); !slices.Equal(got, []string{module}) {
+		t.Fatalf("a start that reads no kept delivery again refuses %v, want %s alone", got, module)
+	}
+	if err := k.State.RefusedModule(module); err == nil || !strings.Contains(err.Error(), "delivered to an earlier start") {
+		t.Fatalf("the module of a kept delivery nothing read again: %v", err)
+	}
+	if _, err := k.State.VerifyWorkload(context.Background(), k.Credential(t, module)); err == nil {
+		t.Fatal("a workload of a module whose kept delivery was not read again is verified")
+	}
+	if _, err := k.Issuer.Check(context.Background(), "any", module, ""); err == nil || !strings.Contains(err.Error(), "delivered to an earlier start") {
+		t.Fatalf("a check at the module of a kept delivery nothing read again: %v", err)
+	}
+	// Everything else is served.
+	if err := k.State.RefusedModule("records"); err != nil {
+		t.Fatalf("a module no delivery composed is refused: %v", err)
+	}
+	if _, err := k.PersonIssue(t, "maya", "records"); err != nil {
+		t.Fatalf("a module no delivery composed issues nothing: %v", err)
+	}
+	// The delivery is still held: a start with its trust reads it again.
+	if _, generation := heldOf(&served{kit: k}, module); generation != 1 {
+		t.Fatalf("the refused module's kept delivery is held at generation %d", generation)
 	}
 }

@@ -243,6 +243,14 @@ Approvals were already kept, in the authority's store.
   narrowly is narrowed at once, and nothing widens without an approval. One
   that no longer reads (its authority document's key was unpinned) stays as
   it was composed and is named at boot.
+  A start with no delivery trust directory has nothing to read a kept
+  delivery with, and does not serve it on the earlier binary's reading:
+  each module a kept delivery composed is refused by name
+  (`State.RefuseUnreadDeliveries`: nothing is issued or checked at it, its
+  workloads are not verified) until the host starts with its trust
+  directory or the module is delivered again. Every other module, every
+  organisation and the kill switches are served
+  (`TestTheDurableLocalAuthorityStartedWithoutDeliveryTrustRefusesTheModulesOfItsKeptDeliveries`).
 
 **The state after a restart is the state before it.** The fixture seeds an
 empty store, once. The process that starts next loads the fixture and the

@@ -465,11 +465,45 @@ func (s *State) RefusedModules() []string {
 func (s *State) RefusedModule(module string) error {
 	s.profilesMu.RLock()
 	name, refused := s.unpermitted[module]
+	unread, kept := s.unread[module]
 	s.profilesMu.RUnlock()
+	if kept && !refused {
+		return fmt.Errorf("%w: %s was delivered to an earlier start of this host, and this start has no delivery trust to read that delivery again: it is not served on the earlier reading until the host starts with its trust directory, or it is delivered again", ErrForbidden, unread)
+	}
 	if !refused {
 		return nil
 	}
 	return fmt.Errorf("%w: %s is held under the in-process enforcement profile, which this run's composition does not state for it: it is not served until the composition states the profile for it, or it is delivered behind the hop", ErrForbidden, name)
+}
+
+// RefuseUnreadDeliveries is what a start over a store that outlives it does
+// when it cannot read the kept deliveries again: it has no delivery trust
+// (no verifier, no pinned keys), so it cannot tell whether this binary reads
+// a kept delivery as the one that composed it did, and a declaration this
+// reader reads more narrowly would go on being served as the older one read
+// it. Every module a kept delivery composed is refused from now on, by name
+// and by principal, as a module under an unstated in-process profile is
+// (RefusedModule): nothing is issued or checked at it and no workload of it
+// is verified. Its records stay as they are. Everything else is served:
+// every module the fixture or the composition composed, every organisation,
+// and the kill switches. It answers the modules refused; none on a host that
+// holds no delivery.
+func (s *State) RefuseUnreadDeliveries() []string {
+	refused := map[string]string{}
+	for _, held := range s.HeldDeliveries() {
+		manifest, err := held.Carrier.Manifest()
+		if err != nil {
+			continue
+		}
+		refused[manifest.Alias] = manifest.Alias
+		if m, ok := s.Module(manifest.Alias); ok {
+			refused[m.Principal] = manifest.Alias
+		}
+	}
+	s.profilesMu.Lock()
+	s.unread = refused
+	s.profilesMu.Unlock()
+	return slices.Compact(slices.Sorted(maps.Values(refused)))
 }
 
 // fixtureDigest names one fixture document by its content.

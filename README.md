@@ -1079,24 +1079,28 @@ builds against, for every module of the repository, tagged or not, and
 [`docs/release-order.json`](docs/release-order.json) lists them in the order
 their versions come to exist:
 
-- a module nobody changed since a commit on main (`resources`, `delivery`,
-  `solutionhost`) is required at that commit's pseudo-version, and the file
-  records the digest of its tree: a change to the module fails the build until
-  a version to come is named;
-- a module this change moves is required at the tag to come, pushed after
-  merge and each only once those above it exist:
-  `libraries/authority-client/go/v0.5.0`, `libraries/hop/go/v0.5.0`,
-  `libraries/fixture-composition/go/v0.1.0`,
-  `libraries/authority-core/go/v0.4.0`, `libraries/conformance/go/v0.1.0`.
-  Those five exist (cut on 87b7127e). The production profile's three follow
-  them, cut on 6cf9d41e: `libraries/solutionhost/go/v0.1.0`,
-  `libraries/authority-core/go/v0.5.0` and `libraries/conformance/go/v0.2.0`.
-  The tags to come now, each strictly after those and in this order, are
-  `libraries/authority-client/go/v0.5.1` (a proto comment, regenerated),
-  `libraries/hop/go/v0.5.1` (its `require` of the client alone),
-  `libraries/authority-core/go/v0.5.1` (the access journal hook, kept across
-  a restart by the durable store) and `libraries/conformance/go/v0.2.1` (the
-  team-membership cases).
+- a module that is not tagged (`resources`, `delivery`) is required at the
+  pseudo-version of a commit on main, and the file records the digest of its
+  tree: a change to the module fails the build until a version to come is
+  named;
+- a module whose tree is the one its newest tag carries is required at that
+  tag, and the file records the digest the same way: `solutionhost` at
+  `v0.1.0` and `fixture-composition` at `v0.1.0`;
+- a module this change moves is required at the tag to come (`next` after
+  `released` in the file), pushed after merge and each only once those above
+  it exist.
+
+The tags that exist: `libraries/authority-client/go/v0.5.0`,
+`libraries/hop/go/v0.5.0`, `libraries/fixture-composition/go/v0.1.0`,
+`libraries/authority-core/go/v0.4.0` and `libraries/conformance/go/v0.1.0`
+(cut on 87b7127e), then `libraries/solutionhost/go/v0.1.0`,
+`libraries/authority-core/go/v0.5.0` and `libraries/conformance/go/v0.2.0`
+(the production profile, cut on 6cf9d41e). The tags to come, each strictly
+after those and in this order: `libraries/authority-client/go/v0.5.1` (a
+proto comment, regenerated), `libraries/hop/go/v0.5.1` (its `require` of the
+client alone), `libraries/authority-core/go/v0.5.1` (the access journal
+hook, and the group test of per-person revocation) and
+`libraries/conformance/go/v0.2.1` (the team-membership cases).
 
 `tools/packagegate` holds every `go.mod` to the file
 (`TestEveryModuleNamesTheReleaseThatCarriesWhatItBuildsAgainst`): a module

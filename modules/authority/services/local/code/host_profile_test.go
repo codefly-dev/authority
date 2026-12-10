@@ -15,12 +15,15 @@ import (
 	"gateway/pkg/business/delivery"
 	"gateway/pkg/business/state"
 	"gateway/pkg/business/testkit"
+	compositionv1 "gateway/pkg/gen/host/composition/v1"
 	"gateway/pkg/wiring"
+	"gateway/plugins/composition"
 
 	"github.com/codefly-dev/authority/libraries/authority-client/go/stamp"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
+	solutionhost "github.com/codefly-dev/authority/libraries/solutionhost/go"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity/native"
 	"github.com/codefly-dev/core/configurations"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
@@ -295,6 +298,82 @@ func TestTheDurableLocalAuthorityKeepsItsInstallationsAcrossARestart(t *testing.
 	}
 	if _, err := second.SignIn("dev-alice"); err != nil {
 		t.Fatalf("a person of the fixture does not sign in after the restart: %v", err)
+	}
+}
+
+// The service itself, started durable with no delivery trust directory over
+// a store that kept a delivery: it has nothing to read that delivery again
+// with, so it refuses the module the delivery composed, by name, and serves
+// everything else. It read nothing again and served the module on the
+// earlier process's reading before: the re-read at start sat behind the
+// trust directory, and a start without one skipped it in silence.
+func TestTheDurableLocalAuthorityStartedWithoutDeliveryTrustRefusesTheModulesOfItsKeptDeliveries(t *testing.T) {
+	connection := storeDatabase(t)
+	ctx := context.Background()
+	const module = "conformance-production-late"
+	key, _ := bootEnvironment(t)
+	t.Setenv(key("durability"), "store")
+	t.Setenv(resources.ServiceSecretConfigurationKeyFromUnique(resources.ServiceUnique("authority", "store"), "postgres", "read-write-connection"), connection)
+
+	stop, err := configureLocalAuthority(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A delivery admitted by this process, as one started with its trust
+	// directory admits it: verified against the release key, kept in the store.
+	signer, verifier := testkit.NewRelease(t, "local")
+	m := &solutionhost.ModuleManifest{
+		Schema: solutionhost.SchemaModuleManifestV1, Binding: module, Alias: module, Kind: solutionhost.Kind("module"), Generation: 1,
+		Host:      solutionhost.HostTarget{Coordinate: "local", Domain: "local"},
+		Release:   solutionhost.Release{Publisher: "conformance", Name: module, Version: "0.1.0"},
+		Workloads: []solutionhost.Workload{{Service: module, Container: "app"}},
+		Authority: &solutionhost.Authority{Principal: module, ResourceKinds: []string{"conformance.production-withdrawn"}},
+	}
+	payload, err := solutionhost.SignedPayload(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := solutionhost.SignEnvelope(payload, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admitting := &composition.Plugin{State: wiring.State(), Coordinate: "local", Verifier: verifier,
+		Carrier: func(context.Context, string, string) error { return nil }}
+	if _, err := admitting.ApplyManifest(ctx, &compositionv1.ApplyManifestRequest{
+		Carrier: &compositionv1.SignedManifestV1{Document: payload, Envelope: envelope}, Credential: "the module's delivery workload"}); err != nil {
+		t.Fatalf("delivering %s: %v", module, err)
+	}
+	if err := wiring.State().RefusedModule(module); err != nil {
+		t.Fatalf("the process that admitted the delivery refuses its module: %v", err)
+	}
+	stop()
+
+	// The next start, with no trust directory (bootEnvironment names none).
+	stop, err = configureLocalAuthority(ctx, nil)
+	if err != nil {
+		t.Fatalf("a durable start with no delivery trust did not start: it must serve everything but the delivered modules: %v", err)
+	}
+	defer stop()
+	second := wiring.State()
+	if _, composed := second.Module(module); !composed {
+		t.Fatal("the delivered module's records are gone: the case would prove nothing")
+	}
+	if err := second.RefusedModule(module); err == nil || !strings.Contains(err.Error(), "delivered to an earlier start") {
+		t.Fatalf("a durable start with no delivery trust serves the module of a kept delivery it did not read again: %v", err)
+	}
+	if _, err := wiring.Issuer().Check(ctx, "any", module, ""); err == nil || !strings.Contains(err.Error(), "delivered to an earlier start") {
+		t.Fatalf("a check at that module: %v", err)
+	}
+	// Everything else is served.
+	for _, other := range []string{"wiki", "records"} {
+		if _, composed := second.Module(other); composed {
+			if err := second.RefusedModule(other); err != nil {
+				t.Fatalf("%s, which no delivery composed, is refused: %v", other, err)
+			}
+		}
+	}
+	if _, err := second.SignIn("dev-alice"); err != nil {
+		t.Fatalf("a person of the fixture does not sign in: %v", err)
 	}
 }
 
