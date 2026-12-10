@@ -5,6 +5,10 @@ export GOWORK := off
 # A package that claims conformance profiles fails when its run did not check
 # the claim (a narrowed run): see libraries/conformance/go/README.md.
 export CONFORMANCE_REQUIRE_CLAIM := 1
+# The package gate holds the release order to the repository's history and
+# tags, and fails where the checkout has neither instead of skipping:
+# tools/packagegate/release_test.go.
+export PACKAGEGATE_REQUIRE_HISTORY := 1
 
 .PHONY: verify policy-gate unit role-plan playground-check scenarios
 

@@ -1099,9 +1099,9 @@ What the file records now, written from it and never by hand:
 | 2 | `libraries/delivery/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
 | 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.1.0` | nothing: its tree is the one the released version carries |
 | 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.5.0` | `libraries/authority-client/go/v0.5.1`: two proto comments, regenerated; no wire or API change |
-| 5 | `libraries/hop/go` | `libraries/hop/go/v0.5.0` | `libraries/hop/go/v0.5.1`: a fix: a module that answers before the hop has relayed the request is still the one whose status the caller is told |
+| 5 | `libraries/hop/go` | `libraries/hop/go/v0.5.0` | `libraries/hop/go/v0.5.1`: a fix: a module that answers before the hop has relayed the request is still the one whose status or reply the caller is told |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.5.0` | `libraries/authority-core/go/v0.6.0`: new API: the access journal hook (access.Config.Journal, EndInstallationGrants, JournalRecording) |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.5.0` | `libraries/authority-core/go/v0.6.0`: new API: the access journal hook (access.Config.Journal, EndInstallationGrants, JournalRecording, JournaledGrantsLimit) and authority.SourceModules; storetest holds a store to listing expired grants by subject |
 | 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.2.0` | `libraries/conformance/go/v0.3.0`: new required cases: per-person revocation on a team membership change, and the four team-membership cases with their fixture fields |
 
 Tags to push after the merge, in this order, each only once every one above it exists:
@@ -1122,7 +1122,17 @@ built from the checkout that the file does not list, a `require` that names
 another version than the one that carries the tree, and a tree that moved
 behind its pin each fail the build. Where the history is at hand it also reads
 each recorded tree from its commit (`TestARecordedTreeIsTheOneItsCommitCarries`).
-It holds this account to the file as well
+It holds the file to itself and to the repository: a library is listed
+once; what a version to come `carries` is one line of plain text (it is
+written into this page as it stands, so no line break, control character,
+HTML or table bar); a library recorded as released does not require
+another's version to come; every version recorded as released is a tag, and
+no version recorded as to come is one already
+(`TestTheVersionsTheReleaseOrderNamesAreHeldToTheRepositorysTags`). The two
+checks that read the repository's history and tags fail in CI and under
+`make verify` when the checkout has neither, and anywhere else are skipped,
+never passed, with a line on standard error saying the release order was
+not checked. It holds this account to the file as well
 (`TestTheReadmeStatesTheRecordedReleaseOrder`): the block between the two
 markers is the file rendered (`packagegate.RenderReleaseOrder`), byte for
 byte, and the account names no version anywhere else, in code marks or out

@@ -34,7 +34,7 @@
       "directory": "libraries/hop/go",
       "released": "v0.5.0",
       "next": "v0.5.1",
-      "carries": "a fix: a module that answers before the hop has relayed the request is still the one whose status the caller is told"
+      "carries": "a fix: a module that answers before the hop has relayed the request is still the one whose status or reply the caller is told"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/fixture-composition/go",
@@ -48,7 +48,7 @@
       "directory": "libraries/authority-core/go",
       "released": "v0.5.0",
       "next": "v0.6.0",
-      "carries": "new API: the access journal hook (access.Config.Journal, EndInstallationGrants, JournalRecording)"
+      "carries": "new API: the access journal hook (access.Config.Journal, EndInstallationGrants, JournalRecording, JournaledGrantsLimit) and authority.SourceModules; storetest holds a store to listing expired grants by subject"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
