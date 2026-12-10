@@ -94,6 +94,8 @@ var hostCases = map[string]Profile{
 	caseFreshnessDependency: Installations,
 	caseProfilesRecord:      Installations,
 	caseProfilesDelivery:    Installations,
+	// A module the host stops serving, and what it obtained (unserved.go).
+	caseUnserved: Installations,
 
 	// Installations: inventory, lifecycle, consent, isolation, their own work.
 	"a module tool binding carries the person's solution role":                                                                              Installations,

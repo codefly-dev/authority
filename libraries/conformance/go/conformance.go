@@ -434,6 +434,7 @@ func run(t *testing.T, c *client, f Fixture) {
 	c.unattended(t, ctx, f)
 	c.hostServices(t, ctx, f)
 	c.enforcement(t, ctx, f)
+	c.unserved(t, ctx, f)
 	c.run(t, f, "parent per-kind limits survive audience changes", func(t *testing.T, c *client, f Fixture) {
 		if f.ParentLimits == nil {
 			t.Fatal("fixture supplies no parent-limit round trip")
