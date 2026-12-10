@@ -273,7 +273,10 @@ Approvals were already kept, in the authority's store.
     delivery no longer reads as this binary reads one, its authority
     document no longer verifies against the keys pinned, the core refuses
     the reading, or no kept record composes the generation the core holds
-    (`TestAStartThatCannotReadOneKeptDeliveryAgainRefusesItsModuleAndServesTheRest`).
+    (`TestAStartThatCannotReadOneKeptDeliveryAgainRefusesItsModuleAndServesTheRest`;
+    and the service itself, started on its Postgres store with a trust
+    directory one release key was taken out of:
+    `TestTheDurableLocalAuthorityStartedWithTrustRefusesTheOneModuleWhoseKeptDeliveryItCannotReadAgain`).
     Until 2026-12-09 such a module "stayed as it was composed" and was
     served, which was the earlier binary's reading on its word, the thing a
     start with no trust refuses. Refusing it does not un-admit it: the
