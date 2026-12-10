@@ -137,8 +137,10 @@ func (s *Service) journal(ctx context.Context, tx Tx, e domain.Event) error {
 // grantDetail is what a journaled grant names: the reference, the subject
 // and what it gives.
 func grantDetail(module string, g domain.AccessGrant) map[string]string {
+	// granted_by is who made the grant: on a revoke the row is already gone
+	// when the journal is told, so the record is the only place it is kept.
 	detail := map[string]string{"module": module, "kind": g.Kind, "resource_id": g.ResourceID, "version": g.Version,
-		"subject_kind": string(g.Subject.Kind), "subject_id": g.Subject.ID, "actions": strings.Join(g.Actions, ",")}
+		"subject_kind": string(g.Subject.Kind), "subject_id": g.Subject.ID, "actions": strings.Join(g.Actions, ","), "granted_by": g.GrantedBy}
 	if !g.ExpiresAt.IsZero() {
 		detail["expires_at"] = g.ExpiresAt.UTC().Format(time.RFC3339)
 	}
@@ -431,6 +433,7 @@ func (s *Service) Forget(ctx context.Context, r ForgetRequest) (int, Revision, e
 	revision := Revision{Organization: caller.Organization}
 	err = s.writer().WriteAccess(ctx, func(tx Tx) error {
 		forgotten = 0
+		var ended []domain.AccessGrant
 		// Expired grants too: nothing is left on a reference that is gone.
 		grants, err := tx.AccessGrantsOn(caller.Organization, []Ref{{Kind: r.Target.Kind, ResourceID: r.Target.ResourceID}}, time.Time{})
 		if err != nil {
@@ -446,6 +449,7 @@ func (s *Service) Forget(ctx context.Context, r ForgetRequest) (int, Revision, e
 			}
 			if existed {
 				forgotten++
+				ended = append(ended, g)
 			}
 		}
 		if revision.Sequence, err = tx.AccessSequence(caller.Organization); err != nil || forgotten == 0 {
@@ -453,9 +457,15 @@ func (s *Service) Forget(ctx context.Context, r ForgetRequest) (int, Revision, e
 		}
 		// The module asks for itself: it is the actor, and the reference is
 		// what changed.
-		return s.journal(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: caller.Organization, Actor: caller.Server.Name, Subject: r.Target.ResourceID,
-			Detail: map[string]string{"module": caller.Server.Name, "kind": r.Target.Kind, "resource_id": r.Target.ResourceID, "version": r.Target.Version,
-				"every_version": strconv.FormatBool(r.EveryVersion), "grants": strconv.Itoa(forgotten)}})
+		// Each grant ended is named, with whom it was made to, as an
+		// uninstall names the grants it ends: the rows are gone when the
+		// journal is told, so a count alone left nothing to say whose.
+		detail := map[string]string{"module": caller.Server.Name, "kind": r.Target.Kind, "resource_id": r.Target.ResourceID, "version": r.Target.Version,
+			"every_version": strconv.FormatBool(r.EveryVersion)}
+		namedEnded(detail, ended, func(g domain.AccessGrant) (string, string) {
+			return "subjects", string(g.Subject.Kind) + ":" + g.Subject.ID
+		})
+		return s.journal(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: caller.Organization, Actor: caller.Server.Name, Subject: r.Target.ResourceID, Detail: detail})
 	})
 	if err != nil {
 		return 0, Revision{}, err

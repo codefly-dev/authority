@@ -133,7 +133,7 @@ func TestAGrantAndItsJournalRecordCommitOrFailTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e := last(domain.AccessGranted, "dana", g.ID); e.Detail["subject_kind"] != "person" || e.Detail["subject_id"] != "carol" || e.Detail["actions"] != "read" {
+	if e := last(domain.AccessGranted, "dana", g.ID); e.Detail["subject_kind"] != "person" || e.Detail["subject_id"] != "carol" || e.Detail["actions"] != "read" || e.Detail["granted_by"] != "dana" {
 		t.Fatalf("the grant's record names %v", e.Detail)
 	}
 	if !stored(carol) || !allowed() {
@@ -153,7 +153,11 @@ func TestAGrantAndItsJournalRecordCommitOrFailTogether(t *testing.T) {
 	if err := revoke(); err != nil {
 		t.Fatal(err)
 	}
-	last(domain.AccessRevoked, "dana", g.ID)
+	// The row is gone when the journal is told of a revoke: who made the
+	// grant is in the record, or it is nowhere.
+	if e := last(domain.AccessRevoked, "dana", g.ID); e.Detail["granted_by"] != "dana" || e.Detail["subject_id"] != "carol" {
+		t.Fatalf("the revoke's record says the grant was made by %q to %q; want dana, to carol", e.Detail["granted_by"], e.Detail["subject_id"])
+	}
 	if stored(carol) || allowed() {
 		t.Fatal("a journaled revoke left the grant standing")
 	}
@@ -174,8 +178,11 @@ func TestAGrantAndItsJournalRecordCommitOrFailTogether(t *testing.T) {
 	if n, err := forget(); err != nil || n != 1 {
 		t.Fatalf("forgot %d, %v; want the one grant", n, err)
 	}
-	if e := last(domain.AccessForgotten, "store", "da"); e.Detail["grants"] != "1" || e.Detail["every_version"] != "true" {
-		t.Fatalf("the forget's record names %v", e.Detail)
+	// A forget names each grant it ended and whom it was made to, as an
+	// uninstall does: a count alone says nothing of whose.
+	if e := last(domain.AccessForgotten, "store", "da"); e.Detail["grants"] != "1" || e.Detail["every_version"] != "true" ||
+		e.Detail["grant_ids"] != g.ID || e.Detail["subjects"] != "person:carol" {
+		t.Fatalf("the forget's record names %v; want the one grant %s, made to person:carol", e.Detail, g.ID)
 	}
 	if stored(carol) || allowed() {
 		t.Fatal("a journaled forget left the grant standing")
@@ -339,5 +346,47 @@ func TestAnUninstallThatEndsManyGrantsRecordsTheirCountAndADigest(t *testing.T) 
 				t.Fatalf("the record of an uninstall that ended %d grants is %d bytes of detail", held, size)
 			}
 		})
+	}
+}
+
+// A module forgetting a reference that holds many grants is held to the
+// limit an uninstall is: past it, the count and the digest of the ids.
+func TestAForgetThatEndsManyGrantsRecordsTheirCountAndADigest(t *testing.T) {
+	var events []domain.Event
+	w := newWorldRecording(t, func(_ context.Context, _ access.Tx, e domain.Event) error {
+		events = append(events, e)
+		return nil
+	})
+	da := w.doc("da", "dana")
+	const held = access.JournaledGrantsLimit + 1
+	var ids []string
+	if err := w.store.WriteAccess(w.ctx, func(tx access.Tx) error {
+		for n := range held {
+			g := domain.AccessGrant{ID: fmt.Sprintf("grant-%06d", n), AccessKey: domain.AccessKey{Organization: acme, Kind: docKind, ResourceID: "da",
+				Subject: person(fmt.Sprintf("reader-%06d", n))}, Actions: []string{"read"}, GrantedBy: "dana"}
+			if err := tx.PutAccessGrant(g); err != nil {
+				return err
+			}
+		}
+		listed, err := tx.AccessGrantsOn(acme, []access.Ref{{Kind: docKind, ResourceID: "da"}}, time.Time{})
+		for _, g := range listed {
+			ids = append(ids, g.ID)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = da
+	n, _, err := w.svc.Forget(w.ctx, access.ForgetRequest{Token: w.as("dana", "a"), Actor: serving, Target: access.Target{Kind: docKind, ResourceID: "da"}, EveryVersion: true})
+	if err != nil || n != held {
+		t.Fatalf("forgot %d, %v; want %d", n, err, held)
+	}
+	e := events[len(events)-1]
+	digest := sha256.New()
+	for _, id := range ids {
+		digest.Write([]byte(id + "\n"))
+	}
+	if _, named := e.Detail["grant_ids"]; named || e.Detail["subjects"] != "" || e.Detail["grants"] != strconv.Itoa(held) || e.Detail["grant_ids_sha256"] != hex.EncodeToString(digest.Sum(nil)) {
+		t.Fatalf("a forget past the limit records ids=%v subjects=%d bytes grants=%s digest=%q", named, len(e.Detail["subjects"]), e.Detail["grants"], e.Detail["grant_ids_sha256"])
 	}
 }

@@ -1310,6 +1310,25 @@ with its own stores; `access.forgotten` with reason
 `installation.uninstalled`), with the transaction the host's store opened, so a host writes
 its audit record with the change and no longer wraps the store's transaction
 to do it. A journal that fails aborts the change; nil journals nothing.
+**What the hook guarantees a host.** Every record is handed to the host
+last in the transaction that makes the change, so the host writes it with
+the change or the change does not happen. A record names its kind, the
+organization, the actor and a subject, and in its detail:
+
+| Change | Kind | Subject | Detail |
+|---|---|---|---|
+| a grant made or refreshed | `access.granted` | the grant's id | `module`, `kind`, `resource_id`, `version`, `subject_kind`, `subject_id`, `actions`, `granted_by`, and `expires_at` when it expires |
+| a revoke | `access.revoked` | the grant's id | the same, of the grant as it stood. The row is already deleted when the hook runs, so `granted_by` and the rest are in the record or nowhere |
+| a module forgetting a reference | `access.forgotten` | the resource's id | `module`, `kind`, `resource_id`, `version`, `every_version`, `grants` (how many), `grant_ids` and `subjects` (`kind:id`), one entry a grant, in one order |
+| an uninstall | `access.forgotten` | the installation's id | `reason` (`installation.uninstalled`), `subject_kind`, `subject_id`, `grants`, `grant_ids` and `references` (`kind/id` or `kind/id@version`), one entry a grant, in one order |
+
+A record names at most `access.JournaledGrantsLimit` (256) grants. Past
+that, a forget's and an uninstall's alike say how many (`grants`) and carry
+`grant_ids_sha256` in place of the two lists: the SHA-256, in hex, of the
+ids in the store's listing order, each followed by a newline. Nothing is
+journaled for a change that changed nothing. Until 2026-12-10 `granted_by`
+was in no record, and a module's forget recorded a count alone.
+
 A host that journals an uninstall's grants
 (`access.EndInstallationGrants`, or `access.JournalRecording` on its
 authority journal) takes on two things with `authority-core` v0.6.0:

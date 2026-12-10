@@ -120,26 +120,44 @@ func EndInstallationGrants(ctx context.Context, tx Tx, record func(context.Conte
 	if len(ended) == 0 || record == nil {
 		return ended, nil
 	}
-	detail := map[string]string{"reason": string(domain.InstallationUninstalled), "subject_kind": string(subject.Kind), "subject_id": installationID,
-		"grants": strconv.Itoa(len(ended))}
+	detail := map[string]string{"reason": string(domain.InstallationUninstalled), "subject_kind": string(subject.Kind), "subject_id": installationID}
+	namedEnded(detail, ended, func(g domain.AccessGrant) (string, string) {
+		reference := g.Kind + "/" + g.ResourceID
+		if g.Version != "" {
+			reference += "@" + g.Version
+		}
+		return "references", reference
+	})
+	return ended, record(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: organization, Actor: actor, Subject: installationID, Detail: detail})
+}
+
+// namedEnded writes into a record's detail the grants a change ended: how
+// many ("grants") and, up to JournaledGrantsLimit of them, each by id
+// ("grant_ids") beside what beside names of it under its own key (the
+// reference a grant was on, for an uninstall; whom it was made to, for a
+// module forgetting a reference), in one order. Past the limit it writes
+// "grant_ids_sha256" in their place: the SHA-256, in hex, of the ids in that
+// order, each followed by a newline.
+func namedEnded(detail map[string]string, ended []domain.AccessGrant, beside func(domain.AccessGrant) (key, value string)) {
+	detail["grants"] = strconv.Itoa(len(ended))
 	if len(ended) > JournaledGrantsLimit {
 		digest := sha256.New()
 		for _, g := range ended {
 			digest.Write([]byte(g.ID + "\n"))
 		}
 		detail["grant_ids_sha256"] = hex.EncodeToString(digest.Sum(nil))
-	} else {
-		ids, references := make([]string, len(ended)), make([]string, len(ended))
-		for i, g := range ended {
-			ids[i] = g.ID
-			references[i] = g.Kind + "/" + g.ResourceID
-			if g.Version != "" {
-				references[i] += "@" + g.Version
-			}
-		}
-		detail["grant_ids"], detail["references"] = strings.Join(ids, ","), strings.Join(references, ",")
+		return
 	}
-	return ended, record(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: organization, Actor: actor, Subject: installationID, Detail: detail})
+	ids, others := make([]string, len(ended)), make([]string, len(ended))
+	key := ""
+	for i, g := range ended {
+		ids[i] = g.ID
+		key, others[i] = beside(g)
+	}
+	detail["grant_ids"] = strings.Join(ids, ",")
+	if key != "" {
+		detail[key] = strings.Join(others, ",")
+	}
 }
 
 // Journal wraps a host's authority journal (authority.Config.Journal) so an

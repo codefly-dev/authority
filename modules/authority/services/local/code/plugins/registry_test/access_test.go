@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,7 +40,7 @@ func TestTheLocalAuthorityPassesTheAccessSuite(t *testing.T) {
 	conformance.RunAccess(t, conn, descriptors, f)
 	// The suite's grants, revokes and forgets went through the access core,
 	// whose journal hook this host records them by: each is there, named.
-	seen := map[domain.EventKind]int{}
+	seen, named := map[domain.EventKind]int{}, map[domain.EventKind]int{}
 	changes, err := k.State.AccessChanges()
 	if err != nil {
 		t.Fatal(err)
@@ -53,10 +55,34 @@ func TestTheLocalAuthorityPassesTheAccessSuite(t *testing.T) {
 			t.Fatalf("an access change was journaled without naming where, who or what: %+v", e)
 		}
 		seen[e.Kind]++
+		// What the hook guarantees a host, on the changes this host kept
+		// whole (one too large is kept in short, with its digest): a grant
+		// and a revoke say who made the grant, since the row is gone when a
+		// revoke is journaled; and a module's forget names each grant it
+		// ended and whom it was made to, as an uninstall names its own.
+		if e.Detail["kept_in_short"] != "" {
+			continue
+		}
+		switch {
+		case e.Kind == domain.AccessGranted || e.Kind == domain.AccessRevoked:
+			if e.Detail["granted_by"] == "" || e.Detail["subject_id"] == "" {
+				t.Fatalf("a %s was journaled without who made the grant, or to whom: %+v", e.Kind, e)
+			}
+			named[e.Kind]++
+		case e.Kind == domain.AccessForgotten && !byUninstall:
+			ids, subjects := strings.Split(e.Detail["grant_ids"], ","), strings.Split(e.Detail["subjects"], ",")
+			if e.Detail["grant_ids"] == "" || len(ids) != len(subjects) || strconv.Itoa(len(ids)) != e.Detail["grants"] {
+				t.Fatalf("a module's forget was journaled as a count, without each grant it ended and whom it was made to: %+v", e)
+			}
+			named[e.Kind]++
+		}
 	}
 	for _, kind := range []domain.EventKind{domain.AccessGranted, domain.AccessRevoked, domain.AccessForgotten} {
 		if seen[kind] == 0 {
 			t.Fatalf("the access suite ran and the host journaled no %s: %v", kind, seen)
+		}
+		if named[kind] == 0 {
+			t.Fatalf("the access suite ran and no %s this host kept whole was there to hold to its fields: %v of %v", kind, named, seen)
 		}
 	}
 	// H13 uninstalls an installation that holds a grant: the grants an
