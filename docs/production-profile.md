@@ -354,9 +354,11 @@ build above it and holds that a full journal stops growing).
 Two limits make the bound. A change is kept in at most
 `state.AccessChangeMaxBytes` (704 bytes of JSON): a larger one is kept in
 short, as its kind, organization, actor and subject, its size, and the
-SHA-256 of the whole record. And the core's record of an uninstall names at
-most `access.JournaledGrantsLimit` (256) grants: past that it records how
-many and the SHA-256 of their ids, where it named every one. Before, an
+SHA-256 of the whole record. And the core's record of an uninstall or a
+forget names every grant it ended only where there are at most
+`access.JournaledGrantsLimit` (256): where there are more it names none,
+and records how many and the SHA-256 of their ids sorted bytewise
+(`access.GrantIDsDigest`), where it named every one. Before, an
 uninstall of an installation holding 100,000 grants was one record of about
 12 MB, in each of the 1024 commits that followed it. A deployed host does
 not pay the image's cost at all: it writes each change as a row in the SQL

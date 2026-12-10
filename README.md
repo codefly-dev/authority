@@ -1322,10 +1322,16 @@ organization, the actor and a subject, and in its detail:
 | a module forgetting a reference | `access.forgotten` | the resource's id | `module`, `kind`, `resource_id`, `version`, `every_version`, `grants` (how many), `grant_ids` and `subjects` (`kind:id`), one entry a grant, in one order |
 | an uninstall | `access.forgotten` | the installation's id | `reason` (`installation.uninstalled`), `subject_kind`, `subject_id`, `grants`, `grant_ids` and `references` (`kind/id` or `kind/id@version`), one entry a grant, in one order |
 
-A record names at most `access.JournaledGrantsLimit` (256) grants. Past
-that, a forget's and an uninstall's alike say how many (`grants`) and carry
-`grant_ids_sha256` in place of the two lists: the SHA-256, in hex, of the
-ids in the store's listing order, each followed by a newline. Nothing is
+A record names every grant its change ended, or none. Where the change
+ended at most `access.JournaledGrantsLimit` (256) grants, each is named.
+Where it ended more, a forget's record and an uninstall's alike name no
+grant: they say how many (`grants`) and carry `grant_ids_sha256` in place of
+the two lists. That digest is defined so anyone holding the ids can compute
+it, whatever host wrote the record (`access.GrantIDsDigest`): the SHA-256,
+in lower-case hex, of the grant ids sorted bytewise ascending (by their
+UTF-8 bytes), each followed by one line feed (`0x0A`), concatenated. It does
+not depend on the order a store lists grants in, which the contract does
+not fix. Nothing is
 journaled for a change that changed nothing. Until 2026-12-10 `granted_by`
 was in no record, and a module's forget recorded a count alone.
 
@@ -1346,12 +1352,11 @@ authority journal) takes on two things with `authority-core` v0.6.0:
   record is what the journal exists to prevent. A refused uninstall leaves
   everything as it was and is retried; a host that must uninstall meanwhile
   calls `ForgetInstallation`, which journals nothing and says so;
-- **the record of a large uninstall carries a digest, not the ids.** Up to
-  `access.JournaledGrantsLimit` (256) grants are named, by id and by
-  reference. Past that the record says how many and carries
-  `grant_ids_sha256`: the SHA-256, in hex, of the ids in the store's listing
-  order, each followed by a newline. The ids are still answered to the
-  caller.
+- **the record of a large uninstall carries a digest, and no id.** An
+  uninstall that ends at most `access.JournaledGrantsLimit` (256) grants
+  names each, by id and by reference. One that ends more names none: its
+  record says how many and carries `grant_ids_sha256`, as above. The ids
+  are still answered to the caller.
 
 `TestAGrantAndItsJournalRecordCommitOrFailTogether`
 and `TestAnUninstallJournalsTheGrantsItEndsOrDoesNotHappen`

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -73,9 +74,10 @@ func ForgetInstallation(tx Tx, organization, installationID string) (int, error)
 	return tx.DeleteAccessGrantsTo(organization, domain.AccessSubject{Kind: domain.AccessInstallation, ID: installationID})
 }
 
-// JournaledGrantsLimit is how many grants one journal record names. An
-// uninstall that ends more records how many, and a digest of their ids, in
-// place of each id and reference (EndInstallationGrants): a record that
+// JournaledGrantsLimit is the most grants a journal record names. A change
+// that ends more names none of them: its record says how many and carries a
+// digest of their ids (GrantIDsDigest) in place of each id and what is named
+// beside it (EndInstallationGrants, Service.Forget): a record that
 // named every grant of an installation holding a hundred thousand would be
 // megabytes, in every store that keeps it.
 const JournaledGrantsLimit = 256
@@ -88,12 +90,12 @@ const JournaledGrantsLimit = 256
 // what was ended. An error from record aborts the uninstall. Nothing ended
 // is nothing journaled; a nil record journals nothing.
 //
-// The record names each grant ended, by id ("grant_ids") and by reference
-// ("references"), up to JournaledGrantsLimit of them. Past that it says how
-// many ("grants") and carries "grant_ids_sha256" instead: the SHA-256, in
-// hex, of the ids in the store's listing order, each followed by a newline.
-// The ids are still answered to the caller, who may keep them elsewhere, and
-// anyone holding a list of ids can hold it to the digest.
+// Where it ended at most JournaledGrantsLimit grants, the record names each,
+// by id ("grant_ids") and by reference ("references"). Where it ended more,
+// the record names none: it says how many ("grants") and carries
+// "grant_ids_sha256" (GrantIDsDigest) in place of both lists. The ids are
+// still answered to the caller, who may keep them elsewhere, and anyone
+// holding the ids, in any order, can hold them to the digest.
 //
 // It refuses, and the uninstall with it, when the store deleted another
 // number of grants than it listed. That is a store that does not keep its
@@ -131,21 +133,41 @@ func EndInstallationGrants(ctx context.Context, tx Tx, record func(context.Conte
 	return ended, record(ctx, tx, domain.Event{Kind: domain.AccessForgotten, Organization: organization, Actor: actor, Subject: installationID, Detail: detail})
 }
 
+// GrantIDsDigest is what a journal record carries of the grants a change
+// ended when they are too many to name ("grant_ids_sha256"): the SHA-256,
+// in lower-case hex, of the grant ids sorted bytewise ascending (as
+// slices.Sort orders strings, by their UTF-8 bytes), each followed by one
+// line feed (0x0A), concatenated, with nothing before the first or after the
+// last line feed. It does not depend on the order a store lists grants in,
+// which the contract does not fix: an auditor who holds only the ids
+// computes it, whatever host wrote the record.
+func GrantIDsDigest(ids []string) string {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	digest := sha256.New()
+	for _, id := range sorted {
+		digest.Write([]byte(id))
+		digest.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(digest.Sum(nil))
+}
+
 // namedEnded writes into a record's detail the grants a change ended: how
-// many ("grants") and, up to JournaledGrantsLimit of them, each by id
-// ("grant_ids") beside what beside names of it under its own key (the
-// reference a grant was on, for an uninstall; whom it was made to, for a
-// module forgetting a reference), in one order. Past the limit it writes
-// "grant_ids_sha256" in their place: the SHA-256, in hex, of the ids in that
-// order, each followed by a newline.
+// many ("grants"), and either each of them or none. Where there are at most
+// JournaledGrantsLimit, each is named by id ("grant_ids") beside what beside
+// names of it under its own key (the reference a grant was on, for an
+// uninstall; whom it was made to, for a module forgetting a reference), the
+// two lists in one order, the store's. Where there are more, no grant is
+// named: the record carries "grant_ids_sha256" (GrantIDsDigest) in place of
+// both lists.
 func namedEnded(detail map[string]string, ended []domain.AccessGrant, beside func(domain.AccessGrant) (key, value string)) {
 	detail["grants"] = strconv.Itoa(len(ended))
 	if len(ended) > JournaledGrantsLimit {
-		digest := sha256.New()
-		for _, g := range ended {
-			digest.Write([]byte(g.ID + "\n"))
+		ids := make([]string, len(ended))
+		for i, g := range ended {
+			ids[i] = g.ID
 		}
-		detail["grant_ids_sha256"] = hex.EncodeToString(digest.Sum(nil))
+		detail["grant_ids_sha256"] = GrantIDsDigest(ids)
 		return
 	}
 	ids, others := make([]string, len(ended)), make([]string, len(ended))

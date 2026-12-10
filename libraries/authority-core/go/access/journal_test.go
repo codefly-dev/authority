@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -335,11 +336,11 @@ func TestAnUninstallThatEndsManyGrantsRecordsTheirCountAndADigest(t *testing.T) 
 				}
 				return
 			}
-			digest := sha256.New()
-			for _, g := range ended {
-				digest.Write([]byte(g.ID + "\n"))
+			ids := make([]string, len(ended))
+			for i, g := range ended {
+				ids[i] = g.ID
 			}
-			if _, named := detail["grant_ids"]; named || detail["references"] != "" || detail["grant_ids_sha256"] != hex.EncodeToString(digest.Sum(nil)) {
+			if _, named := detail["grant_ids"]; named || detail["references"] != "" || detail["grant_ids_sha256"] != access.GrantIDsDigest(ids) {
 				t.Fatalf("a record past the limit carries ids=%v references=%d bytes digest=%q, want the count and the digest of the ids answered", named, len(detail["references"]), detail["grant_ids_sha256"])
 			}
 			if size > 512 {
@@ -382,11 +383,77 @@ func TestAForgetThatEndsManyGrantsRecordsTheirCountAndADigest(t *testing.T) {
 		t.Fatalf("forgot %d, %v; want %d", n, err, held)
 	}
 	e := events[len(events)-1]
-	digest := sha256.New()
-	for _, id := range ids {
-		digest.Write([]byte(id + "\n"))
-	}
-	if _, named := e.Detail["grant_ids"]; named || e.Detail["subjects"] != "" || e.Detail["grants"] != strconv.Itoa(held) || e.Detail["grant_ids_sha256"] != hex.EncodeToString(digest.Sum(nil)) {
+	if _, named := e.Detail["grant_ids"]; named || e.Detail["subjects"] != "" || e.Detail["grants"] != strconv.Itoa(held) || e.Detail["grant_ids_sha256"] != access.GrantIDsDigest(ids) {
 		t.Fatalf("a forget past the limit records ids=%v subjects=%d bytes grants=%s digest=%q", named, len(e.Detail["subjects"]), e.Detail["grants"], e.Detail["grant_ids_sha256"])
+	}
+}
+
+// reversed is a store that lists a subject's grants in the opposite order:
+// the contract fixes none for a listing an uninstall reads.
+type reversed struct{ access.Tx }
+
+func (r reversed) AccessGrantsTo(organization string, subjects []domain.AccessSubject, now time.Time) ([]domain.AccessGrant, error) {
+	grants, err := r.Tx.AccessGrantsTo(organization, subjects, now)
+	slices.Reverse(grants)
+	return grants, err
+}
+
+// The digest a record carries past the limit is of the grant ids sorted
+// bytewise, so two stores that list the same grants in different orders
+// write the same record, and an auditor who holds only the ids, in whatever
+// order, computes it: SHA-256, lower-case hex, of each id followed by one
+// line feed, in bytewise order. It was taken over the store's listing order,
+// which the contract does not fix, so only someone who knew a host's order
+// could check one.
+func TestTheDigestOfTheGrantsAnUninstallEndsDoesNotDependOnTheStoresOrder(t *testing.T) {
+	const installation = "acme/holder"
+	subject := domain.AccessSubject{Kind: domain.AccessInstallation, ID: installation}
+	// Ids whose bytewise order is neither the order written nor its reverse,
+	// and is not the order of the resources they are on.
+	var ids []string
+	for n := range access.JournaledGrantsLimit + 1 {
+		ids = append(ids, fmt.Sprintf("%03d-Z-grant", (n*97)%(access.JournaledGrantsLimit+1)))
+	}
+	ids[0], ids[1] = "a-lower-case-id", "B-upper-case-id"
+	digests := map[string]string{}
+	for name, wrap := range map[string]func(access.Tx) access.Tx{"as the store lists": func(tx access.Tx) access.Tx { return tx }, "in the opposite order": func(tx access.Tx) access.Tx { return reversed{tx} }} {
+		store := memstore.New()
+		var recorded domain.Event
+		if err := store.WriteAccess(context.Background(), func(tx access.Tx) error {
+			for n, id := range ids {
+				if err := tx.PutAccessGrant(domain.AccessGrant{ID: id, AccessKey: domain.AccessKey{Organization: acme, Kind: "doc", ResourceID: fmt.Sprintf("resource-%06d", n), Subject: subject}, Actions: []string{"read"}}); err != nil {
+					return err
+				}
+			}
+			_, err := access.EndInstallationGrants(context.Background(), wrap(tx), func(_ context.Context, _ access.Tx, e domain.Event) error {
+				recorded = e
+				return nil
+			}, acme, installation, "alex")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, named := recorded.Detail["grant_ids"]; named || recorded.Detail["grants"] != strconv.Itoa(len(ids)) {
+			t.Fatalf("%s: past the limit the record names grants (%v) or miscounts them (%s)", name, named, recorded.Detail["grants"])
+		}
+		digests[name] = recorded.Detail["grant_ids_sha256"]
+	}
+	// Computed as the contract states it, from the ids alone, shuffled.
+	sorted := slices.Clone(ids)
+	slices.Reverse(sorted)
+	slices.Sort(sorted)
+	stated := sha256.New()
+	for _, id := range sorted {
+		stated.Write([]byte(id))
+		stated.Write([]byte{0x0A})
+	}
+	want := hex.EncodeToString(stated.Sum(nil))
+	for name, got := range digests {
+		if got != want {
+			t.Errorf("a store that lists the grants %s records the digest %s; the ids sorted bytewise, each followed by a line feed, hash to %s", name, got, want)
+		}
+	}
+	if !slices.IsSorted(sorted) || slices.Index(sorted, "B-upper-case-id") != len(sorted)-2 || sorted[len(sorted)-1] != "a-lower-case-id" {
+		t.Fatalf("bytewise order puts digits, then upper case, then lower: got … %s, %s", sorted[len(sorted)-2], sorted[len(sorted)-1])
 	}
 }
