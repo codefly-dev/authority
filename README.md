@@ -1108,6 +1108,12 @@ built from the checkout that the file does not list, a `require` that names
 another version than the one that carries the tree, and a tree that moved
 behind its pin each fail the build. Where the history is at hand it also reads
 each recorded tree from its commit (`TestARecordedTreeIsTheOneItsCommitCarries`).
+It holds this account to the file as well
+(`TestTheReadmeStatesTheRecordedReleaseOrder`): the two bullets above name
+the libraries the file records with nothing to come, the tags said to exist
+are ones it records as released, and the tags to come are its `next` versions
+in its order, so a tag that is pushed and recorded fails the build until the
+paragraph says so too.
 
 ## The artifact interface: a person's consent to what a module runs (2026-10-24)
 
