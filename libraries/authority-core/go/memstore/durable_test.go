@@ -494,10 +494,12 @@ func TestAnImageOfAnotherEncodingIsRefused(t *testing.T) {
 	}
 }
 
-// A caller that walks away never stops the store. A commit runs on a context
-// of its own: handed the caller's, a cancellation in the middle of it would
-// leave an outcome nobody knows on a session the driver closes, the
-// read-back would fail, and the store would stop serving for everyone.
+// A caller that walks away never stops the store. One that left before its
+// transaction began starts nothing. One that leaves in the middle of a
+// commit does not cut it: the commit runs on a context of its own. Handed
+// the caller's, a cancellation there would leave an outcome nobody knows on
+// a session the driver closes, the read-back would fail, and the store
+// would stop serving for everyone.
 func TestACallerThatWalksAwayNeverStopsTheStore(t *testing.T) {
 	journal := &MemoryJournal{}
 	stopped := 0
@@ -505,25 +507,39 @@ func TestACallerThatWalksAwayNeverStopsTheStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bump := func(ctx context.Context) error {
+		return s.Write(ctx, func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") })
+	}
+	// Gone before it began: shed, and nothing is committed.
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := s.Write(gone, func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") }); err != nil {
-		t.Fatalf("a write whose caller walked away was not committed: %v", err)
+	if err := bump(gone); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a write whose caller had already left: %v", err)
 	}
+	if _, sequence, _ := journal.Load(context.Background()); sequence != 0 {
+		t.Fatalf("a write whose caller had already left was committed (sequence %d)", sequence)
+	}
+	// Gone in the middle of the commit: the commit runs to its end.
+	leaving, leave := context.WithCancel(context.Background())
+	journal.OnCommit = leave
+	if err := bump(leaving); err != nil {
+		t.Fatalf("a write whose caller left in the middle of its commit was not committed: %v", err)
+	}
+	journal.OnCommit = nil
 	if _, sequence, _ := journal.Load(context.Background()); sequence != 1 {
 		t.Fatalf("the journal stands at %d after the write", sequence)
 	}
 	if err := s.Read(context.Background(), func(authority.Tx) error { return nil }); err != nil || stopped != 0 {
-		t.Fatalf("a cancelled caller stopped the store: %v, told %d times", err, stopped)
+		t.Fatalf("a caller that walked away stopped the store: %v, told %d times", err, stopped)
 	}
-	if err := s.Write(context.Background(), func(tx authority.Tx) error { return tx.BumpPersonEpoch("maya") }); err != nil {
+	if err := bump(context.Background()); err != nil {
 		t.Fatalf("the write after it: %v", err)
 	}
 }
 
 // A store on a leased journal answers from memory only while its hold was
-// confirmed recently: past the bound it serves nothing, reads included, and
-// serves again once the hold is confirmed. So a process whose session was
+// confirmed recently: past the bound it answers no read, and answers again
+// once the hold is confirmed. A write is not held to the lease. So a process whose session was
 // ended, or that was frozen, answers a stale read for no longer than the
 // bound, where it used to answer until a heartbeat noticed.
 func TestAStoreServesNothingWhileItsHoldIsUnconfirmed(t *testing.T) {
@@ -543,8 +559,13 @@ func TestAStoreServesNothingWhileItsHoldIsUnconfirmed(t *testing.T) {
 	if err := read(); !errors.Is(err, ErrUnconfirmed) {
 		t.Fatalf("a read under a hold not confirmed within its bound: %v", err)
 	}
-	if err := write(); !errors.Is(err, ErrUnconfirmed) {
-		t.Fatalf("a write under a hold not confirmed within its bound: %v", err)
+	// A write does not wait on the lease: the commit is its fence. A
+	// revocation queued behind a slow commit, with a heartbeat late, is made.
+	if err := write(); err != nil {
+		t.Fatalf("a write under a hold not confirmed within its bound was refused, where the commit itself fences it: %v", err)
+	}
+	if err := read(); !errors.Is(err, ErrUnconfirmed) {
+		t.Fatalf("a read after that write, the hold still unconfirmed: %v", err)
 	}
 	if errors.Is(read(), ErrStopped) {
 		t.Fatal("an unconfirmed hold stopped the store for good: a heartbeat may still confirm it")

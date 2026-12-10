@@ -93,11 +93,25 @@ func (s *Store) Read(_ context.Context, fn func(authority.Tx) error) error {
 // Write runs fn under the write lock, as one transaction: when fn fails or
 // panics, or the journal does not take the commit, every write it made is
 // undone.
+//
+// A caller that has already walked away starts nothing: its work is shed
+// here, before a transaction is opened, and not in the middle of a commit
+// (which runs to its end whatever the caller does). A write does not wait
+// on the journal's lease, as a read does: it is fenced by the commit itself,
+// which goes through the session that holds the journal and over the
+// sequence before it, so a writer that lost its hold commits nothing, and a
+// revocation queued behind a slow commit commits when its turn comes
+// instead of being refused because a heartbeat was late.
 func (s *Store) Write(ctx context.Context, fn func(authority.Tx) error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("memstore: the caller left before the transaction began, so nothing was written: %w", err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.stopped(); err != nil {
-		return err
+	if s.writer != nil {
+		if err := s.writer.Stopped(); err != nil {
+			return err
+		}
 	}
 	before, committed := s.snapshot(), false
 	s.undo = nil

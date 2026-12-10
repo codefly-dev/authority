@@ -30,20 +30,6 @@ func (d *Delivered) Payload() []byte { return bytes.Clone(d.payload) }
 // Signer is the verified key ID and its kind, read from the host's pins.
 func (d *Delivered) Signer() SignerIdentity { return d.signer }
 
-// HeldDelivered is a Delivered read back from what a host stored of one: the
-// attested bytes (Payload) and the signer VerifyDelivered answered for them
-// (Signer). It is for a host that keeps its admitted deliveries across a
-// restart and nothing else: it verifies no signature, because none is
-// stored, so the caller vouches that payload and signer are exactly what a
-// Delivered it once held answered. It checks the payload is still a
-// canonical manifest, as Manifest does on every call.
-func HeldDelivered(payload []byte, signer SignerIdentity) (*Delivered, error) {
-	if _, err := ManifestFromVerified(payload); err != nil {
-		return nil, err
-	}
-	return &Delivered{payload: bytes.Clone(payload), signer: signer}, nil
-}
-
 // VerifyDelivered verifies a carrier offline against the host's pinned keys,
 // then checks the payload is a canonical manifest and that the signer is
 // pinned for the ownership domain the manifest speaks for (ErrWrongDomain).

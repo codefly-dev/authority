@@ -641,6 +641,9 @@ type MemoryJournal struct {
 	// nothing: a store that takes some commits and then none.
 	FailOn  func(commit int) error
 	commits int
+	// OnCommit, when set, is called as each commit begins, before anything
+	// is decided: where a test has the caller walk away in the middle.
+	OnCommit func()
 	// LeaseWithin, when set, makes the journal Leased: its holder serves for
 	// this long after a confirmation. Hold confirms; Confirm confirms again,
 	// as a heartbeat does; Unconfirm sets the last confirmation back, as time
@@ -717,6 +720,9 @@ func (j *MemoryJournal) Load(context.Context) ([]byte, uint64, error) {
 // Commit replaces the image at the next sequence. A context that is done
 // commits nothing, as a database driver given one does.
 func (j *MemoryJournal) Commit(ctx context.Context, sequence uint64, image []byte) error {
+	if j.OnCommit != nil {
+		j.OnCommit()
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if err := ctx.Err(); err != nil {

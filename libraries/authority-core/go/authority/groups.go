@@ -122,7 +122,8 @@ type GroupChange struct {
 	// Version is the provider's version this change applied.
 	Version uint64
 	// Dangling names each group that feeds a team the directory does not
-	// hold ("group → team"): it fed nothing in this pass. The mapping is the
+	// hold ("group → team"): it seated nobody in this pass, and a member
+	// record that still named its team lost it (Left). The mapping is the
 	// host's to repair; it never stops what the other groups decide.
 	Dangling []string
 }
@@ -204,8 +205,9 @@ func TeamsFromGroups(current []string, feeds GroupTeams, verified []string) Grou
 // alone: the answer is recorded and no capability ends. A source that
 // cannot answer changes nothing and answers its error; a person who is no
 // member of the organization is NotFound. A group that feeds a team the
-// directory does not hold feeds nothing and is named (GroupChange.Dangling):
-// one stale mapping never keeps a person in the teams the other groups took.
+// directory does not hold seats nobody and is named (GroupChange.Dangling);
+// its team is still group-fed, so a member record that names it loses it.
+// One stale mapping never keeps a person in a team, its own or another's.
 func (s *Service) ApplyVerifiedGroups(ctx context.Context, g GroupSync, organization, person string) (GroupChange, error) {
 	if g.Source == nil || g.Teams == nil || g.Directory == nil {
 		return GroupChange{}, errors.New("authority: teams are fed from groups through a source, a group map and the host's directory")
@@ -231,7 +233,13 @@ func (s *Service) ApplyVerifiedGroups(ctx context.Context, g GroupSync, organiza
 		// store opened: under the overlay of synthetic identities, which
 		// answers people and writes none.
 		host := underOverlay(tx)
-		feeds, dangling := GroupTeams{}, []string(nil)
+		// A group that feeds a team the directory does not hold seats
+		// nobody: its membership is left out of what the provider said. Its
+		// team is group-fed all the same, so a member record that still
+		// names the team loses it here, with everything it was issued
+		// through it: a mapping left dangling never keeps a person where
+		// the provider no longer holds them.
+		seating, dangling := []string(nil), []string(nil)
 		for _, group := range slices.Sorted(mapKeys(declared)) {
 			exists, err := tx.TeamExists(organization, declared[group])
 			if err != nil {
@@ -239,9 +247,17 @@ func (s *Service) ApplyVerifiedGroups(ctx context.Context, g GroupSync, organiza
 			}
 			if !exists {
 				dangling = append(dangling, group+" → "+declared[group])
-				continue
 			}
-			feeds[group] = declared[group]
+		}
+		for _, group := range verified.Groups {
+			if team, fed := declared[group]; fed {
+				if exists, err := tx.TeamExists(organization, team); err != nil {
+					return err
+				} else if !exists {
+					continue
+				}
+			}
+			seating = append(seating, group)
 		}
 		baseline, err := g.Directory.Baseline(ctx, host, organization)
 		if err != nil {
@@ -264,7 +280,7 @@ func (s *Service) ApplyVerifiedGroups(ctx context.Context, g GroupSync, organiza
 			return &domain.Refusal{Code: domain.Precondition, Cause: ErrConflictingGroups,
 				Reason: fmt.Sprintf("the verified groups of %s at %s are version %d, which was already applied with other groups: one version names one answer, so this one changes nothing", person, organization, now.Version)}
 		}
-		change = TeamsFromGroups(member.Teams, feeds, verified.Groups)
+		change = TeamsFromGroups(member.Teams, declared, seating)
 		change.Version, change.Dangling = verified.Version, dangling
 		if !change.Changed() && now == applied {
 			return nil

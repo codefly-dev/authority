@@ -532,3 +532,41 @@ func TestAProviderResetIsARebaselineAnAdministratorMakesAndTheJournalRecords(t *
 		t.Fatal("an answer of the old baseline put the member back")
 	}
 }
+
+// A dangling mapping hides no removal. A member record still names a team
+// the directory no longer holds, which a group feeds; the provider takes the
+// person out of the group. The pass names the mapping as dangling and still
+// takes the team from the member and ends what they were issued, where
+// leaving the mapping out of the decision made the team nobody's to remove
+// and the person kept it.
+func TestADanglingMappingHidesNoRemoval(t *testing.T) {
+	t.Parallel()
+	h, p, _, sync := fed(t)
+	held := h.must(h.through("tam", "a", "store"))
+	// The directory loses the team; the member record and the role's grant
+	// to it are left behind, as a host that deletes a team half-way leaves them.
+	h.store.DeleteTeam(acme, "team")
+	if h.teamsOf("tam") != "team" {
+		t.Fatal("the member record lost the team with the directory: the case would prove nothing")
+	}
+	p.set("tam")
+	change, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam")
+	if err != nil {
+		t.Fatalf("the provider's removal beside a dangling mapping: %v", err)
+	}
+	if len(change.Dangling) != 1 || strings.Join(change.Left, ",") != "team" {
+		t.Fatalf("the pass names dangling %v and left %v, want the mapping named and the team left", change.Dangling, change.Left)
+	}
+	if got := h.teamsOf("tam"); got != "" {
+		t.Fatalf("the person the provider removed keeps %q", got)
+	}
+	if h.check(held) == nil {
+		t.Fatal("what the removed person was issued through the team is still admitted")
+	}
+	// A dangling group seats nobody: put back by the provider, they are not
+	// in a team the directory does not hold.
+	p.set("tam", "idp-readers")
+	if change, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam"); err != nil || len(change.Joined) != 0 || h.teamsOf("tam") != "" {
+		t.Fatalf("a group feeding a team the directory does not hold seated someone: %+v %v", change, err)
+	}
+}
