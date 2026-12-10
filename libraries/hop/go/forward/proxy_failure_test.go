@@ -193,7 +193,34 @@ func answersEarly(t *testing.T, expires time.Time, until func(ctx context.Contex
 		Signer:    hoptest.Signer(proof), Ready: published(t, hoptest.Signer(proof)),
 		Refused: func(method string, err error) { *refused = append(*refused, method+": "+err.Error()) },
 	}
-	return serve(t, p.ServerOptions(), func(*grpc.Server) {}), refused, func() error { return <-(<-streams).sendEnded }
+	return serve(t, p.ServerOptions(), func(*grpc.Server) {}), refused, func() error {
+		// A hop that never opens the stream, or never sends on it, fails
+		// the case; it does not hang it.
+		select {
+		case stream := <-streams:
+			select {
+			case err := <-stream.sendEnded:
+				return err
+			case <-time.After(caseDeadline):
+			}
+		case <-time.After(caseDeadline):
+		}
+		t.Fatalf("the hop sent nothing to the module within %s", caseDeadline)
+		return nil
+	}
+}
+
+// caseDeadline is how long a case of this file waits for the hop before it
+// fails: long for a slow runner, and short of forever.
+const caseDeadline = 30 * time.Second
+
+// calling is withContext under the case's deadline: a hop that never
+// answers fails the call, and the case with it.
+func calling(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(withContext(), caseDeadline)
+	t.Cleanup(cancel)
+	return ctx
 }
 
 func unheld(context.Context) <-chan struct{} { return nil }
@@ -210,7 +237,7 @@ func TestAModuleThatAnswersBeforeItIsSentTheRequestIsStillTheOneThatAnswers(t *t
 			through, refused, sendEnded := answersEarly(t, time.Now().Add(time.Minute), unheld, func(grpc.ServerStream) error {
 				return status.Error(code, "the module's own reason")
 			})
-			err := through.Invoke(withContext(), readProcedure, &emptypb.Empty{}, &emptypb.Empty{})
+			err := through.Invoke(calling(t), readProcedure, &emptypb.Empty{}, &emptypb.Empty{})
 			if ended := sendEnded(); !errors.Is(ended, io.EOF) {
 				t.Fatalf("the hop's send to a module that had answered ended with %v, not io.EOF: the case would prove nothing", ended)
 			}
@@ -236,7 +263,7 @@ func TestAModuleThatRepliesBeforeItIsSentTheRequestHasItsReplyDelivered(t *testi
 	})
 	var reply wrapperspb.StringValue
 	var header metadata.MD
-	err := through.Invoke(withContext(), readProcedure, &emptypb.Empty{}, &reply, grpc.Header(&header))
+	err := through.Invoke(calling(t), readProcedure, &emptypb.Empty{}, &reply, grpc.Header(&header))
 	if ended := sendEnded(); !errors.Is(ended, io.EOF) {
 		t.Fatalf("the hop's send to a module that had answered ended with %v, not io.EOF: the case would prove nothing", ended)
 	}
@@ -256,13 +283,19 @@ func TestAModuleThatRepliesBeforeItIsSentTheRequestHasItsReplyDelivered(t *testi
 // call still open at it, and not the module's status nor a failure of the
 // hop's. The send is held until the forwarded call's own deadline, which is
 // the grant's expiry.
+//
+// The proxy decides expiry in one place, for every way a call ends; with
+// that decision taken out, this case is told the module's PermissionDenied
+// and fails. It does not hold the fix above (it passes without it, where
+// the expiry was decided before the ended send was looked at): it holds
+// that the fix did not put the module's answer ahead of the expiry.
 func TestAnEarlyAnswerOnACallThatOutlivesItsGrantIsReportedAsTheExpiry(t *testing.T) {
 	// Expiry is carried in whole seconds: the next one but one.
 	expires := time.Unix(time.Now().Add(2*time.Second).Unix(), 0)
 	through, _, sendEnded := answersEarly(t, expires, func(ctx context.Context) <-chan struct{} { return ctx.Done() }, func(grpc.ServerStream) error {
 		return status.Error(codes.PermissionDenied, "the module's own reason")
 	})
-	err := through.Invoke(withContext(), readProcedure, &emptypb.Empty{}, &emptypb.Empty{})
+	err := through.Invoke(calling(t), readProcedure, &emptypb.Empty{}, &emptypb.Empty{})
 	if ended := sendEnded(); ended == nil {
 		t.Fatal("the hop's send to a module that had answered, on a call past its expiry, was taken: the case would prove nothing")
 	}
@@ -271,5 +304,55 @@ func TestAnEarlyAnswerOnACallThatOutlivesItsGrantIsReportedAsTheExpiry(t *testin
 	}
 	if want := hop.ExpiredStatus(); status.Code(err) != status.Code(want) || status.Convert(err).Message() != status.Convert(want).Message() {
 		t.Fatalf("the caller was told %v, want %v", err, want)
+	}
+}
+
+// brokenSend is the hop's stream to a module on which nothing can be sent:
+// the send fails with broken, which is not the end of the stream.
+type brokenSend struct {
+	grpc.ClientStream
+	broken error
+	tried  chan struct{}
+	once   *sync.Once
+}
+
+func (s brokenSend) SendMsg(any) error {
+	s.once.Do(func() { close(s.tried) })
+	return s.broken
+}
+
+// A send that fails for any other reason than the stream having ended is
+// the hop's failure, and the caller is told so, Internal: no module answered
+// anything. Only io.EOF means "the module ended the stream, read its
+// status"; a hop that took every failed send for that would wait on a module
+// it never reached and report whatever the stream said last.
+func TestASendThatFailsWithTheStreamStillOpenIsTheHopsOwnFailure(t *testing.T) {
+	listener := bufconn.Listen(1 << 20)
+	// The module waits for a request that never comes.
+	module := grpc.NewServer(grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
+		<-stream.Context().Done()
+		return status.Error(codes.Aborted, "the module's own reason, which nobody should be told")
+	}))
+	go func() { _ = module.Serve(listener) }()
+	t.Cleanup(module.Stop)
+	tried := make(chan struct{})
+	broken := grpc.WithStreamInterceptor(func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		stream, err := streamer(ctx, desc, cc, method, opts...)
+		if err != nil {
+			return nil, err
+		}
+		return brokenSend{ClientStream: stream, broken: errors.New("the connection to the module broke"), tried: tried, once: &sync.Once{}}, nil
+	})
+	through, _ := throughHop(t, dial(t, listener, broken, grpc.WithDefaultCallOptions(forward.CallOptions()...)))
+
+	err := through.Invoke(calling(t), readProcedure, &emptypb.Empty{}, &emptypb.Empty{})
+	select {
+	case <-tried:
+	default:
+		t.Fatal("the hop never tried to send: the case would prove nothing")
+	}
+	if status.Code(err) != codes.Internal || !strings.Contains(status.Convert(err).Message(), "the hop could not forward the call to the module") ||
+		strings.Contains(status.Convert(err).Message(), "the module's own reason") {
+		t.Fatalf("the caller was told %v, want the hop's own Internal failure to forward", err)
 	}
 }

@@ -119,28 +119,40 @@ func (p *Proxy) handle(_ any, in grpc.ServerStream) error {
 	go func() { sent <- forward(in, up) }()
 	go func() { received <- back(up, in) }()
 	ended := ctx.Done()
+	const (
+		requestSent = iota
+		replyEnded
+		callEnded
+	)
 	for {
+		var happened int
+		var err error
 		select {
-		case err := <-sent:
-			if grantExpired(in.Context(), ctx, expires) {
-				return expired()
-			}
+		case err = <-sent:
+			happened = requestSent
+		case err = <-received:
+			happened = replyEnded
+		case <-ended:
+			happened = callEnded
+		}
+		// Whatever happened, a call that has outlived the Work Context that
+		// admitted it is told so, and nothing else: not the module's status
+		// (its stream ends with the hop's context, so its last status may be
+		// that ending's), not a failure to forward, and not silence. This
+		// is the one place that decides it, for every way the call can end.
+		if grantExpired(in.Context(), ctx, expires) {
+			return expired()
+		}
+		switch happened {
+		case requestSent:
 			if err != nil {
 				return status.Errorf(codes.Internal, "the hop could not forward the call to the module: %v", err)
 			}
 			sent = nil // the caller is done sending; the reply is still coming
-		case err := <-received:
-			// The module's stream ends with the hop's context, so its last
-			// status may be that ending's; the caller is told the expiry.
-			if grantExpired(in.Context(), ctx, expires) {
-				return expired()
-			}
+		case replyEnded:
 			in.SetTrailer(up.Trailer())
 			return err
-		case <-ended:
-			if grantExpired(in.Context(), ctx, expires) {
-				return expired()
-			}
+		case callEnded:
 			ended = nil // the caller ended the call; the module's stream says how
 		}
 	}
