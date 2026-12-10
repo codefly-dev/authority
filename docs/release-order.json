@@ -45,15 +45,13 @@
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
       "released": "v0.5.0",
-      "next": "v0.5.0",
-      "tree": "sha256:551d3094df8341ed1b2e12baa06405aa034e576bdcd5888da48a57aaeee4c831"
+      "next": "v0.5.1"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
       "released": "v0.2.0",
-      "next": "v0.2.0",
-      "tree": "sha256:b94ac75596979764c098aec531d7dae9e07583477788d9c3f14f2d58adc4d1e0"
+      "next": "v0.2.1"
     }
   ]
 }

@@ -1088,11 +1088,15 @@ their versions come to exist:
   `libraries/authority-client/go/v0.5.0`, `libraries/hop/go/v0.5.0`,
   `libraries/fixture-composition/go/v0.1.0`,
   `libraries/authority-core/go/v0.4.0`, `libraries/conformance/go/v0.1.0`.
-  Those five exist (cut on 87b7127e). The tags to come now, in order, are
+  Those five exist (cut on 87b7127e). The production profile's three follow
+  them, cut on 6cf9d41e: `libraries/solutionhost/go/v0.1.0`,
+  `libraries/authority-core/go/v0.5.0` and `libraries/conformance/go/v0.2.0`.
+  The tags to come now, each strictly after those and in this order, are
   `libraries/authority-client/go/v0.5.1` (a proto comment, regenerated),
   `libraries/hop/go/v0.5.1` (its `require` of the client alone),
-  `libraries/authority-core/go/v0.5.0` (the access journal hook) and
-  `libraries/conformance/go/v0.2.0` (the team-membership cases).
+  `libraries/authority-core/go/v0.5.1` (the access journal hook, kept across
+  a restart by the durable store) and `libraries/conformance/go/v0.2.1` (the
+  team-membership cases).
 
 `tools/packagegate` holds every `go.mod` to the file
 (`TestEveryModuleNamesTheReleaseThatCarriesWhatItBuildsAgainst`): a module
