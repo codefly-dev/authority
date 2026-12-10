@@ -155,86 +155,26 @@ func TestAGroupFedTeamIsNotChangedByTheHostsOwnMembershipCalls(t *testing.T) {
 }
 
 // The per-person revocation rule (the contract, 9 December) on teams the
-// identity provider feeds: a group sync that removes one person ends that
-// person's capabilities and nobody else's. Everyone else's capability,
-// issued before the sync, still checks after it: the other member of the
-// same group, who holds the same role through the same team; a member of a
-// team of the directory's own; a person holding a role directly; a person at
-// another audience; and a person of another organisation. The same holds
-// when the provider puts the person back, and a sync that changes nothing
-// (the provider says again what it said) ends nothing at all, the person's
-// own included.
+// identity provider feeds, on this host with its store in memory and on a
+// store that outlives it, where each change is journaled before it stands
+// (testkit.GroupSyncEndsOnePersonsCapabilities; the Postgres store runs the
+// same beside the production profile, in plugins/registry_test).
 func TestAGroupSyncThatRemovesOnePersonEndsThatPersonsCapabilitiesAndNobodyElses(t *testing.T) {
-	k := grouped(t)
-	ctx := context.Background()
-	svc := k.State.Service()
-	if err := k.State.LoadFixture(ctx, []byte(`people:
-  - {id: bea, fixture_token: fixture-bea, organization: acme, roles: [], teams: [book-club]}
-  - {id: dirk, fixture_token: fixture-dirk, organization: acme, roles: []}
-  - {id: olga, fixture_token: fixture-olga, organization: globex, roles: []}
-`)); err != nil {
-		t.Fatal(err)
-	}
-	for _, grant := range []authority.RoleRequest{
-		{Organization: "acme", InstallationID: state.InstallationID("acme", "wiki"), Role: "user", TeamID: "book-club"},
-		{Organization: "acme", InstallationID: state.InstallationID("acme", "wiki"), Role: "user", PersonID: "dirk"},
-		{Organization: "globex", InstallationID: state.InstallationID("globex", "records"), Role: "user", PersonID: "olga"},
-	} {
-		if _, err := svc.GrantRoleAsHost(ctx, grant); err != nil {
-			t.Fatalf("granting %+v: %v", grant, err)
-		}
-	}
-	issue := func(person, audience string) string {
-		t.Helper()
-		issued, err := k.PersonIssue(t, person, audience)
-		if err != nil {
-			t.Fatalf("%s is issued nothing at %s: %v", person, audience, err)
-		}
-		return issued.GetToken()
-	}
-	type held struct{ who, audience, token string }
-	others := []held{
-		{"gia, the other member of the group", "wiki", issue("gia", "wiki")},
-		{"bea, a member of a team of the directory's own", "wiki", issue("bea", "wiki")},
-		{"dirk, who holds the role directly", "wiki", issue("dirk", "wiki")},
-		{"maya, at another audience", "records", issue("maya", "records")},
-		{"olga, of another organisation", "records", issue("olga", "records")},
-	}
-	untouched := func(change string) {
-		t.Helper()
-		for _, o := range others {
-			if _, _, err := svc.Check(ctx, o.token, o.audience); err != nil {
-				t.Errorf("%s ended the capability of %s: %v: a group sync ends the capabilities of the person it changed, and nobody else's", change, o.who, err)
-			}
-		}
-		if t.Failed() {
-			t.FailNow()
-		}
-	}
-	gus := issue("gus", "wiki")
-	untouched("nothing")
+	t.Run("on its store in memory", func(t *testing.T) {
+		testkit.GroupSyncEndsOnePersonsCapabilities(t, testkit.New(t))
+	})
+	t.Run("on a store that outlives it", func(t *testing.T) {
+		testkit.GroupSyncEndsOnePersonsCapabilities(t, testkit.NewOutliving(t).Boot(t))
+	})
+}
 
-	if err := k.State.SetGroupMember(ctx, "acme", "idp-wiki-readers", "gus", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := svc.Check(ctx, gus, "wiki"); err == nil || !strings.Contains(err.Error(), "revoked") {
-		t.Fatalf("the capability of the person the provider removed, checked after the sync: %v", err)
-	}
-	untouched("a group sync that removed gus")
-
-	if err := k.State.SetGroupMember(ctx, "acme", "idp-wiki-readers", "gus", true); err != nil {
-		t.Fatal(err)
-	}
-	untouched("a group sync that put gus back")
-	again := issue("gus", "wiki")
-
-	// The provider says again what it said: a new version of the same
-	// answer. Nobody's membership changed, so nothing ends, gus's included.
-	if err := k.State.SetGroupMember(ctx, "acme", "idp-wiki-readers", "gus", true); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := svc.Check(ctx, again, "wiki"); err != nil {
-		t.Fatalf("a group sync that changed nobody's membership ended a capability: %v", err)
-	}
-	untouched("a group sync that changed nothing")
+// A group change racing issuance leaves no capability standing, on both
+// stores (testkit.GroupChangeRacingIssuance).
+func TestAGroupChangeRacingIssuanceLeavesNoCapabilityStanding(t *testing.T) {
+	t.Run("on its store in memory", func(t *testing.T) {
+		testkit.GroupChangeRacingIssuance(t, testkit.New(t))
+	})
+	t.Run("on a store that outlives it", func(t *testing.T) {
+		testkit.GroupChangeRacingIssuance(t, testkit.NewOutliving(t).Boot(t))
+	})
 }

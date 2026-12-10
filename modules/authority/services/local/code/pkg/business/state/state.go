@@ -838,8 +838,9 @@ func (s *State) changeTeams(ctx context.Context, organization, person string, ch
 	return nil
 }
 
-// WidenMembershipChange makes every change of a person's teams wait in pause
-// between its two steps until restore is called: what a test, and the
+// WidenMembershipChange makes every change of a person's teams, this host's
+// own (LeaveTeam, JoinTeam) and the identity provider's (SetGroupMember),
+// wait in pause between its two steps until restore is called: what a test, and the
 // conformance suite's race case
 // (SolutionPrincipalCase.WidenMembershipChange), use to hold the window open
 // that an issuance must not slip through. The steps are the store's

@@ -257,3 +257,21 @@ func onPostgres(t *testing.T, o *testkit.Outliving) *testkit.Outliving {
 	o.Replay = postgres.NewReplay(pool, o.Clock)
 	return o
 }
+
+// The group path of the per-person revocation rule, and a group change
+// racing issuance, on the host that claims the production profile: its
+// Postgres store, where the membership and the person's epoch are one
+// commit of the store and this host's copy of the person follows it. The
+// same two run on its store in memory and on a journaled store with every
+// go test (pkg/business/state).
+func TestTheDurableLocalAuthorityHoldsGroupChangesToOnePersonOnItsPostgresStore(t *testing.T) {
+	if os.Getenv(storeEnvironment) == "" {
+		t.Skip(storeEnvironment + " unset: no Postgres to keep the authority's state in")
+	}
+	t.Run("a group sync that removes one person ends that person's capabilities and nobody else's", func(t *testing.T) {
+		testkit.GroupSyncEndsOnePersonsCapabilities(t, onPostgres(t, testkit.NewOutliving(t)).Boot(t))
+	})
+	t.Run("a group change racing issuance leaves no capability standing", func(t *testing.T) {
+		testkit.GroupChangeRacingIssuance(t, onPostgres(t, testkit.NewOutliving(t)).Boot(t))
+	})
+}

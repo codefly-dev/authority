@@ -335,7 +335,17 @@ func (s *State) SetGroupMember(ctx context.Context, organization, group, person 
 		s.mu.Unlock()
 		return classify(err)
 	}
-	// The store holds the membership now; this host's own copy follows.
+	// The store holds the membership now; this host's own copy follows. As
+	// for a change this host makes itself (changeTeams), those are the two
+	// steps left of the change, and a test holds it between them
+	// (WidenMembershipChange): the store says what the provider said, and
+	// the copy a sign-in reads still says what it said before.
+	s.mu.RLock()
+	between := s.membershipGap
+	s.mu.RUnlock()
+	if between != nil {
+		between()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p, ok := s.people[person]; ok {
