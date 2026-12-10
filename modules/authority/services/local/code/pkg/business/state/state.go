@@ -212,11 +212,11 @@ type State struct {
 	// unpermitted are the modules this host refuses to serve, by name and
 	// by principal, each to its name (durable.go refuseUnpermitted).
 	unpermitted map[string]string
-	// unread are the modules this host refuses to serve because it holds
-	// their delivery from an earlier start and did not read it again at
-	// this one (RefuseUnreadDeliveries, RefuseUnreadDelivery), by name and
-	// by principal, each to its name and to why it was not read.
-	unread map[string]unreadDelivery
+	// unread are the modules the core held when this process opened the
+	// store, by name, that this process has not read since (unread.go): each
+	// is refused until the core re-reads or replaces it here. Guarded by
+	// profilesMu.
+	unread map[string]bool
 
 	mu         sync.RWMutex
 	store      *memstore.Store
@@ -347,6 +347,10 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 	// The in-process profile is composed only for a module the composition
 	// states so (StateEnforcement): the name on a delivery is never enough.
 	cfg.PermitsInProcess = func(module string) bool { return state.statedProfile(module) == domain.EnforcementInProcess }
+	// A module held from an earlier start is not served until this process
+	// has read it again (unread.go). The core applies that wherever a
+	// module is reached or what it obtained is presented.
+	cfg.Unserved = func(module string) string { return state.unreadWhy(module) }
 	// An uninstall forgets the installation's access grants in its own
 	// transaction: the store carries both, and a reinstall revives none.
 	// The grants it ends are journaled through the access core's own hook,
@@ -406,6 +410,12 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 		groupVersions: map[string]uint64{}, applied: map[string]authority.AppliedGroups{}, baselines: map[string]uint64{}, providerBaselines: map[string]uint64{}, ended: map[string]time.Time{}}
 	extras.unbound = state.unboundAgentTools
 	state.endedRetention = cmp.Or(cfg.MaxTTL, authority.DefaultMaxTTL) + endedAllowance
+	// Everything the core holds from an earlier start is unread until this
+	// process reads it again (unread.go): decided before anything is
+	// composed, from the core alone.
+	if err := state.holdUnread(); err != nil {
+		return nil, err
+	}
 	if err := state.readKept(); err != nil {
 		return nil, err
 	}
@@ -1085,6 +1095,8 @@ func (s *State) applyManifestLocked(m Manifest) ([]string, []FixtureInstallation
 	if err != nil {
 		return nil, nil, classify(err)
 	}
+	// The core holds this process's reading of the module now.
+	s.readHere(m.Name)
 	return ids, s.takePendingInstalls(m.Name), nil
 }
 

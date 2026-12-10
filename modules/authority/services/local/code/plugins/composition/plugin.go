@@ -136,18 +136,14 @@ func (p *Plugin) Reread(ctx context.Context) error {
 // core, where a narrowing applies at once and nothing widens without an
 // approval.
 //
-// A module whose delivery it could not read again is refused, by name
-// (state.RefuseUnreadDelivery), and RereadKept goes on: a start does not
-// stop serving every module because one delivery no longer reads (its
-// authority document's key was unpinned, say), and it does not serve that
-// one on the earlier binary's reading either, which is what a start with no
-// trust directory at all refuses. It answers one line per module refused.
-// The delivery's own signature is not verified again here, and a release key
-// unpinned since does not un-admit it: the record stays, and the module is
-// served again once a start reads it or it is delivered again.
+// A module whose delivery it could not read again stays as every module of
+// an earlier start begins: unread, which is refused (state, unread.go). It
+// refuses nothing itself, and goes on: a start does not stop serving every
+// module because one delivery no longer reads, and it does not serve that
+// one on the earlier binary's reading either. It answers one line per
+// module it could not read, for the operator.
 func (p *Plugin) RereadKept(ctx context.Context) (problems []string, err error) {
 	err = p.reread(ctx, func(module string, err error) {
-		p.State.RefuseUnreadDelivery(module, err)
 		problems = append(problems, fmt.Sprintf("%s: %v", module, err))
 	})
 	return problems, err
@@ -178,14 +174,37 @@ func (p *Plugin) reread(ctx context.Context, unread func(module string, err erro
 			err := fmt.Errorf("the core holds generation %d, and no delivery kept for binding %s composes it", composed.Generation, k.Binding)
 			if held, found := k.At(module, composed.Generation); found {
 				var m state.Manifest
-				if m, err = p.read(held.Carrier, held.Authority); err == nil {
-					_, err = p.State.Reread(ctx, m)
+				// The kept delivery is verified again, under a key this
+				// start pins, before it is read: its own signature, and
+				// then its authority document's (read). A delivery with no
+				// authority document was read again under no signature at
+				// all, so one signed by a key since unpinned was served at
+				// every start.
+				if err = p.verifiedAgain(ctx, held); err == nil {
+					if m, err = p.read(held.Carrier, held.Authority); err == nil {
+						_, err = p.State.Reread(ctx, m)
+					}
 				}
 			}
 			if err != nil {
 				unread(module, err)
 			}
 		}
+	}
+	return nil
+}
+
+// verifiedAgain verifies a kept delivery's own signature against the release
+// keys this start pins. Release keys are pinned for an ownership domain and
+// not for a module: any pinned key of the delivery's domain vouches for it,
+// which is what lets a delivery be signed again under a new key when one is
+// rotated.
+func (p *Plugin) verifiedAgain(ctx context.Context, held state.HeldDelivery) error {
+	if p.Verifier == nil {
+		return fmt.Errorf("this start pins no release key to verify the kept delivery under")
+	}
+	if _, err := solutionhost.VerifyDelivered(ctx, &solutionhost.Signed{Document: held.Carrier.Payload(), Envelope: held.Envelope}, p.Verifier); err != nil {
+		return fmt.Errorf("the kept delivery does not verify under a release key this start pins: %w", err)
 	}
 	return nil
 }

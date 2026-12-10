@@ -185,7 +185,7 @@ func TestTheDurableLocalAuthorityStartedWithTrustRefusesTheOneModuleWhoseKeptDel
 		return wiring.Issuer().Issue(issuer.WithSession(ctx, sess.ID), &authorityv1.IssueRequest{
 			As: &authorityv1.IssueRequest_Person{Person: &authorityv1.PersonSession{}}, Audience: audience})
 	}
-	const refusal = "delivered to an earlier start"
+	const refusal = "held from an earlier start"
 	served := func(module string) {
 		t.Helper()
 		if err := wiring.State().RefusedModule(module); err != nil {
@@ -256,8 +256,8 @@ func TestTheDurableLocalAuthorityStartedWithTrustRefusesTheOneModuleWhoseKeptDel
 			Actor: &authorityv1.WorkloadCredential{Credential: workload(actor)}, Audience: audience})
 		return err
 	}
-	if err := hop(kept, unpinned); err == nil || !strings.Contains(err.Error(), refusal) {
-		t.Fatalf("a hop to the refused module, by a module that is served: %v", err)
+	if err := hop(kept, unpinned); err == nil {
+		t.Fatal("a hop to the refused module, by a module that is served, was issued")
 	}
 	if err := hop(unpinned, kept); err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("a hop made by the refused module: %v", err)

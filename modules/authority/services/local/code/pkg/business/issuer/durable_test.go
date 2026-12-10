@@ -863,10 +863,10 @@ func TestARestartKeepsWhatProtectsAModuleAndRefusesAloneAnInProcessModuleNobodyS
 		t.Fatalf("a start whose composition states no in-process profile for a module the store holds under it refuses %v, want that module alone", got)
 	}
 	ctx := context.Background()
-	if _, err := k.Issuer.Check(ctx, "any-token", "checked", ""); !errors.Is(err, state.ErrForbidden) || !strings.Contains(err.Error(), "checked") {
+	if _, err := k.Issuer.Check(ctx, "any-token", "checked", ""); !errors.Is(err, issuer.ErrRefused) || !strings.Contains(err.Error(), "checked is held under the in-process enforcement profile") {
 		t.Fatalf("a check at the refused module: %v", err)
 	}
-	if _, err := k.PersonIssue(t, "maya", "checked"); !errors.Is(err, state.ErrForbidden) {
+	if _, err := k.PersonIssue(t, "maya", "checked"); !errors.Is(err, issuer.ErrRefused) {
 		t.Fatalf("an issue at the refused module: %v", err)
 	}
 	if _, err := k.State.VerifyWorkload(ctx, k.Credential(t, "records")); err != nil {

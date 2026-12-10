@@ -403,21 +403,6 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	// carried only by the module's own delivery workload, attested by the
 	// anchor. With no policy the carrier path refuses by name and says so.
 	dir := os.Getenv(delivery.TrustAnchorEnvironment)
-	// A durable start reads again every delivery its store kept (below).
-	// With no trust directory it has nothing to read one with, and the
-	// reading an earlier binary composed is not served on its word: each
-	// module a kept delivery composed is refused, by name, and everything
-	// else is served, the kill switches included. Refusing to start would
-	// take every organisation down with the modules that were delivered.
-	if dir == "" && profile.durable {
-		unread, err := st.RefuseUnreadDeliveries()
-		if err != nil {
-			return nil, err
-		}
-		for _, module := range unread {
-			w.Error("module " + module + " was delivered to an earlier start, and this start has no delivery trust directory (" + delivery.TrustAnchorEnvironment + ") to read its kept delivery again: it is refused (nothing is issued or checked at it, and its workloads are not verified) until the host starts with its trust directory or the module is delivered again; every other module is served")
-		}
-	}
 	if dir != "" {
 		coordinate, err := codefly.For(ctx).WorkspaceValue("federation", "SOLUTION_HOST_COORDINATE")
 		if err != nil || strings.TrimSpace(coordinate) == "" {
@@ -447,7 +432,7 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 				return nil, err
 			}
 			for _, problem := range problems {
-				w.Error("a delivery kept from an earlier start was not read again, and its module is refused (nothing is issued or checked at it, and its workloads are not verified) until a start reads it again or the module is delivered again; every other module is served: " + problem)
+				w.Warn("a delivery kept from an earlier start was not read again: " + problem)
 			}
 		}
 		wiring.SetDelivery(verifier, keys, func(ctx context.Context, credential, module string) error {
@@ -460,6 +445,14 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 			}
 			return nil
 		})
+	}
+	// What this start holds from an earlier one and has not read again is
+	// not served, whatever was kept of its deliveries (state, unread.go):
+	// with no trust directory, every module a delivery composed; with one,
+	// each whose kept delivery did not read. Refusing to start would take
+	// every organisation down with them; they are named instead.
+	for _, module := range st.UnreadModules() {
+		w.Error("module " + module + " is held from an earlier start and this start has not read it again: it is refused (nothing is issued or checked at it, its workloads are not verified, and nothing it obtained is admitted) until a start reads its kept delivery again (" + delivery.TrustAnchorEnvironment + " names the trust directory, which must still pin a release key the delivery verifies under) or the module is delivered again; every other module is served")
 	}
 	booted = true
 	return clean, nil

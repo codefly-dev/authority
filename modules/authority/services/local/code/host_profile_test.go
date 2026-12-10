@@ -358,10 +358,10 @@ func TestTheDurableLocalAuthorityStartedWithoutDeliveryTrustRefusesTheModulesOfI
 	if _, composed := second.Module(module); !composed {
 		t.Fatal("the delivered module's records are gone: the case would prove nothing")
 	}
-	if err := second.RefusedModule(module); err == nil || !strings.Contains(err.Error(), "delivered to an earlier start") {
+	if err := second.RefusedModule(module); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
 		t.Fatalf("a durable start with no delivery trust serves the module of a kept delivery it did not read again: %v", err)
 	}
-	if _, err := wiring.Issuer().Check(ctx, "any", module, ""); err == nil || !strings.Contains(err.Error(), "delivered to an earlier start") {
+	if _, err := wiring.Issuer().Check(ctx, "any", module, ""); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
 		t.Fatalf("a check at that module: %v", err)
 	}
 	// Everything else is served.

@@ -224,6 +224,8 @@ func (s *State) Reread(ctx context.Context, m Manifest) (bool, error) {
 	if err != nil {
 		return false, classify(err)
 	}
+	// The core holds this process's reading of the generation it held.
+	s.readHere(m.Name)
 	return reread, nil
 }
 
@@ -279,17 +281,16 @@ func (s *State) ApplyDelivered(ctx context.Context, coordinate string, carrier *
 	return slices.Clone(record.ids), nil
 }
 
-// deliveredAgainLocked ends the refusal of a module whose kept delivery this
-// start did not read again (RefuseUnreadDelivery), now that this process
-// verified a delivery of it and admitted it. A withdrawal ends it: the
-// module is gone. A generation ends it once the core holds this process's
-// reading of it: a new generation was just composed from that reading, and
-// a replay of the generation held, which admission answers without asking
-// the core, is re-read in the core here, so a module is never served again
-// on the strength of a replay the core did not look at. Refused there, the
-// delivery fails and the module stays refused. Caller holds mu.
+// deliveredAgainLocked is what a delivery this process verified and
+// admitted does for a module held unread (unread.go). A withdrawal ends
+// it: the module is gone. A new generation ended it already, when the core
+// composed this process's reading of it. A replay of the generation held,
+// which admission answers without asking the core, is re-read in the core
+// here, so a module is never served again on the strength of a replay the
+// core did not look at; refused there, the delivery fails and the module
+// stays unread. Caller holds mu.
 func (s *State) deliveredAgainLocked(ctx context.Context, candidate *solutionhost.ModuleManifest, m Manifest) error {
-	if !s.unreadModule(candidate.Alias) {
+	if !s.isUnread(candidate.Alias) {
 		return nil
 	}
 	if !candidate.Removed {
@@ -297,7 +298,7 @@ func (s *State) deliveredAgainLocked(ctx context.Context, candidate *solutionhos
 			return classify(err)
 		}
 	}
-	s.readAgain(candidate.Alias)
+	s.readHere(candidate.Alias)
 	return nil
 }
 
@@ -334,6 +335,7 @@ func (s *State) keepSignaturesLocked(ctx context.Context, record *appliedDeliver
 		if _, err := s.svc.RereadModule(ctx, s.enforced(m)); err != nil {
 			return nil
 		}
+		s.readHere(candidate.Alias)
 	}
 	before := *record
 	record.carrier, record.envelope = carrier, bytes.Clone(envelope)
@@ -395,19 +397,14 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 			} else {
 				ids, pending, err := s.applyManifestLocked(m)
 				if _, refused := domain.CodeOf(err); refused {
-					// "Unapplied" is what the record says, not what the
-					// core holds: a process that died after the core
-					// applied this admission and before the record was
-					// marked left both. Where the core holds this very
-					// generation the admission stands, whatever the core
-					// says of applying it again, and its record is what
-					// tells every later start the module was delivered,
-					// which workloads it lists, and which binding a
-					// withdrawal names. So the record is kept as it is and
-					// the module is refused: the core holds a reading of
-					// it that this process could not confirm.
+					// The core refused this process's reading of the
+					// admission. Where it holds that very generation
+					// all the same (a process died after the core applied
+					// it and before the record was marked), it holds a
+					// reading this process could not confirm: the record
+					// is kept and the module is unread again (unread.go).
 					if composed, ok := s.Module(candidate.Alias); ok && composed.Generation == candidate.Generation {
-						s.RefuseUnreadDelivery(candidate.Alias, err)
+						s.HoldUnread(candidate.Alias)
 						return nil, err
 					}
 					// The core never took it: the binding goes back to
@@ -444,10 +441,21 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 	if held != nil {
 		record.completion = held.completion
 	}
-	// An unknown tombstone must not erase an unrelated transitional sketch.
+	// A withdrawal is decided against what the core holds, record or no
+	// record: a module a delivery composed (the core kept its source) or
+	// one held unread from an earlier start is always withdrawable, by a
+	// withdrawal after the generation the core holds, whatever this host
+	// kept or lost of its deliveries. One thing is not: a module this
+	// run's composition composed, which no delivery ever named. An unknown
+	// tombstone must not erase an unrelated transitional sketch.
 	if candidate.Removed && previous == nil {
-		if _, exists := s.Module(candidate.Alias); exists {
-			return nil, fmt.Errorf("%w: withdrawal has no admitted binding for %s", ErrForbidden, candidate.Alias)
+		if composed, exists := s.Module(candidate.Alias); exists {
+			if composed.Source == "" && !s.isUnread(candidate.Alias) {
+				return nil, fmt.Errorf("%w: withdrawal has no admitted binding for %s", ErrForbidden, candidate.Alias)
+			}
+			if candidate.Generation <= composed.Generation {
+				return nil, fmt.Errorf("%w: a withdrawal of %s at generation %d does not come after the generation %d the host holds", ErrStale, candidate.Alias, candidate.Generation, composed.Generation)
+			}
 		}
 	}
 	// The admission is kept first, in the store, and applied after: what was
@@ -573,5 +581,6 @@ func (s *State) withdrawLocked(alias string) error {
 			return err
 		}
 	}
+	s.readHere(alias)
 	return nil
 }

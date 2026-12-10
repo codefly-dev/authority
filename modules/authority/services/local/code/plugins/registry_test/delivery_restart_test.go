@@ -322,16 +322,16 @@ func TestAStartThatCannotReadItsKeptDeliveriesAgainRefusesTheirModulesAndServesT
 
 	// The next process, started with no delivery trust: it reads nothing again.
 	k := o.Boot(t)
-	if got, err := k.State.RefuseUnreadDeliveries(); err != nil || !slices.Equal(got, []string{module}) {
+	if got := k.State.UnreadModules(); !slices.Equal(got, []string{module}) {
 		t.Fatalf("a start that reads no kept delivery again refuses %v, want %s alone", got, module)
 	}
-	if err := k.State.RefusedModule(module); err == nil || !strings.Contains(err.Error(), "delivered to an earlier start") {
+	if err := k.State.RefusedModule(module); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
 		t.Fatalf("the module of a kept delivery nothing read again: %v", err)
 	}
 	if _, err := k.State.VerifyWorkload(context.Background(), k.Credential(t, module)); err == nil {
 		t.Fatal("a workload of a module whose kept delivery was not read again is verified")
 	}
-	if _, err := k.Issuer.Check(context.Background(), "any", module, ""); err == nil || !strings.Contains(err.Error(), "delivered to an earlier start") {
+	if _, err := k.Issuer.Check(context.Background(), "any", module, ""); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
 		t.Fatalf("a check at the module of a kept delivery nothing read again: %v", err)
 	}
 	// Everything else is served.

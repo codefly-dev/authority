@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,8 +115,10 @@ func TestARestartOverTheJournalKeepsInstallationsAndWhatTheyOwn(t *testing.T) {
 	if inst, kept := got[made.proposals]; !kept || inst.Status != domain.Active {
 		t.Fatalf("the installation an administrator made at runtime after the restart: %+v", inst)
 	}
-	// The role granted at runtime still issues, and the module composed at
-	// runtime is still composed: nothing redelivered it.
+	// The module composed at runtime is still composed, with its
+	// installation and the role granted on it. Nothing this start read
+	// composes it, so it is not served on the earlier process's reading
+	// (unread.go): it is held, and refused, until this one reads it again.
 	maya, err := after.State.SignIn("fixture-maya")
 	if err != nil {
 		t.Fatal(err)
@@ -124,8 +127,19 @@ func TestARestartOverTheJournalKeepsInstallationsAndWhatTheyOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := after.State.UnreadModules(); !slices.Equal(got, []string{"proposals"}) {
+		t.Fatalf("the restart holds %v unread, want the one module no composition of this start read", got)
+	}
+	if _, err := after.State.Service().IssueForPerson(context.Background(), caller, authority.IssueRequest{Audience: "proposals"}); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
+		t.Fatalf("a module composed by the process before, which this start has not read again, issues: %v", err)
+	}
+	// Read again (the run's composition states it once more), the role
+	// granted before the restart issues: nothing was lost, only held.
+	if _, err := after.State.ApplyManifest(testkit.Proposals(1)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := after.State.Service().IssueForPerson(context.Background(), caller, authority.IssueRequest{Audience: "proposals"}); err != nil {
-		t.Fatalf("the role granted before the restart issues nothing after it: %v", err)
+		t.Fatalf("the role granted before the restart issues nothing after the module was read again: %v", err)
 	}
 	// A second restart changes nothing either: the boot is idempotent.
 	again := installations(t, o.Boot(t).State)

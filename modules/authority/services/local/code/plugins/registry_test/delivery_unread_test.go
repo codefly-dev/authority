@@ -86,13 +86,13 @@ func refusedOrAbsent(t *testing.T, k *testkit.Kit, module string) {
 	if _, composed := k.State.Module(module); !composed {
 		return
 	}
-	if err := k.State.RefusedModule(module); err == nil || !strings.Contains(err.Error(), "delivered to an earlier start") {
+	if err := k.State.RefusedModule(module); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
 		t.Fatalf("%s is composed, its kept delivery was not read again, and it is served: RefusedModule answers %v", module, err)
 	}
 	if _, err := k.State.VerifyWorkload(context.Background(), k.Credential(t, module)); err == nil {
 		t.Fatalf("a workload of %s, whose kept delivery was not read again, is verified", module)
 	}
-	if _, err := k.Issuer.Check(context.Background(), "any", module, ""); err == nil || !strings.Contains(err.Error(), "delivered to an earlier start") {
+	if _, err := k.Issuer.Check(context.Background(), "any", module, ""); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
 		t.Fatalf("a check at %s, whose kept delivery was not read again: %v", module, err)
 	}
 }
@@ -116,10 +116,7 @@ func TestADeliveryCutShortAtAnyCommitIsNeverServedUnreadByAStartWithNoTrust(t *t
 				c := cutDelivery(t, module, generations[0], generations[1], commit)
 				third = third || c.third
 				k := c.o.Boot(t)
-				refused, err := k.State.RefuseUnreadDeliveries()
-				if err != nil {
-					t.Fatal(err)
-				}
+				refused := k.State.UnreadModules()
 				t.Run(fmt.Sprintf("cut at commit %d", commit), func(t *testing.T) { refusedOrAbsent(t, k, module) })
 				if _, composed := k.State.Module(module); composed && len(refused) != 1 {
 					t.Fatalf("cut at commit %d, the start refuses %v, want %s alone", commit, refused, module)
@@ -344,10 +341,7 @@ func TestAReplayTheCoreRefusesKeepsTheRecordOfAModuleTheCoreHolds(t *testing.T) 
 	t.Run("the next start with no trust refuses the module", func(t *testing.T) {
 		c := refusedReplay(t, module)
 		k := c.o.Boot(t)
-		refused, err := k.State.RefuseUnreadDeliveries()
-		if err != nil {
-			t.Fatal(err)
-		}
+		refused := k.State.UnreadModules()
 		if len(refused) != 1 || refused[0] != module {
 			t.Fatalf("a start with no trust, over a module whose replay the core refused, refuses %v: the kept record of the module is gone", refused)
 		}
@@ -473,7 +467,10 @@ func TestAModulesWorkloadsAreThoseOfTheGenerationTheCoreHolds(t *testing.T) {
 			if err == nil || composed.Generation != tc.holds || !strings.Contains(string(host.kit.State.Store().Record("host/deliveries")), `"Unapplied":true`) {
 				t.Fatalf("the cut left (%v, the core at generation %d): the case would prove nothing", err, composed.Generation)
 			}
-			for _, k := range []*testkit.Kit{host.kit, o.Boot(t)} {
+			// In the process that was cut, and in the next one, which
+			// reads again what the core holds.
+			host.stop()
+			for _, k := range []*testkit.Kit{host.kit, serve(t, o, signer, verifier).kit} {
 				if _, err := k.State.VerifyWorkload(context.Background(), k.Credential(t, module)); err != nil {
 					t.Fatalf("the module's own workload, listed by both generations, is not verified: %v", err)
 				}

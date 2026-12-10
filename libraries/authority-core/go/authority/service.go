@@ -140,6 +140,16 @@ type Config struct {
 	// profile existed. A host turns it on once the deliveries it is handed
 	// carry the profile.
 	RequireEnforcement bool
+	// Unserved says why this host does not serve the composed module of that
+	// name, and "" when it serves it: a reason of the host's own, beside the
+	// one the core knows (a module held under the in-process profile that
+	// PermitsInProcess no longer lists). The answer completes the sentence
+	// "<module> …" in the refusal. The core applies the rule everywhere a
+	// module is reached or what it obtained is presented (unserved.go), so
+	// a host states which modules and re-implements nothing. It is asked
+	// inside a read of the store, on every issue and check: it answers from
+	// memory, and calls nothing of the Service. nil: none.
+	Unserved func(module string) (why string)
 	// PermitsInProcess says whether this host permits the module of that
 	// name to declare the in-process enforcement profile. A delivery naming
 	// the profile from any other module is refused: the profile trusts the
@@ -363,13 +373,25 @@ func (s *Service) verifyPresented(ctx context.Context, token, audience string) (
 	return verified, s.heldToOwner(ctx, verified)
 }
 
-// heldToOwner holds a verified capability to what its owner is now: a
+// heldToOwner holds a verified capability to what it names now: the modules
+// it is addressed to and came through, which this host must still serve, and
+// its owner: a
 // synthetic identity's to its configuration (syntheticOfClaims), an agent's
 // to what its tools declare (agentBoundOfClaims), which the local profile's
 // rollout mode observes instead of enforcing.
 func (s *Service) heldToOwner(ctx context.Context, verified *workcontext.Verified) error {
 	wc := verified.Context()
-	if err := s.store.Read(ctx, func(tx Tx) error { return syntheticOfClaims(tx, wc) }); err != nil {
+	// A capability addressed to a module this host does not serve, or that
+	// came through one, is admitted nowhere (unserved.go). It is decided
+	// here, in the verification every entry point passes through: a check,
+	// advised or enforced, a listing of resources, an access question, a
+	// hop on a parent, an attachment, a transfer, an artifact approval.
+	if err := s.store.Read(ctx, func(tx Tx) error {
+		if err := s.unservedCapability(tx, wc); err != nil {
+			return err
+		}
+		return syntheticOfClaims(tx, wc)
+	}); err != nil {
 		return err
 	}
 	refusal, err := s.agentBoundOfClaims(ctx, wc, verified.EffectiveScopes())

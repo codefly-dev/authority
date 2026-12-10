@@ -380,9 +380,9 @@ func (s *Service) ForgetSyntheticIdentity(ctx context.Context, id string) (int, 
 }
 
 // SourceModules names every composed module a capability says it came
-// through, by the name or the principal its claims carry: what a host that
-// has stopped serving a module reads to refuse what that module obtained,
-// at any audience, and not only what is addressed to it.
+// through, by the name or the principal its claims carry: what the core
+// reads to refuse what a module this host stopped serving obtained, at any
+// audience, and not only what is addressed to it (unserved.go).
 //
 // A capability names a module in four ways, and this answers each:
 //

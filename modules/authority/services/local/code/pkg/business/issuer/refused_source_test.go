@@ -9,8 +9,11 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 
+	"gateway/pkg/business/issuer"
 	"gateway/pkg/business/state"
 	"gateway/pkg/business/testkit"
+	accessv1 "gateway/pkg/gen/host/access/v1"
+	artifactv1 "gateway/pkg/gen/host/artifact/v1"
 	authorityv1 "gateway/pkg/gen/host/authority/v1"
 )
 
@@ -59,7 +62,8 @@ func refusedEverywhere(t *testing.T, k *testkit.Kit, page string, o obtained, wh
 	ctx := context.Background()
 	named := func(what string, err error) {
 		t.Helper()
-		if !errors.Is(err, state.ErrForbidden) || !strings.Contains(err.Error(), why) {
+		// The core's refusal, as each entry point hands it on: denied.
+		if code, _ := domain.CodeOf(err); (code != domain.Denied && !errors.Is(err, issuer.ErrRefused)) || err == nil || !strings.Contains(err.Error(), why) {
 			t.Fatalf("%s: %v, want it refused as %q", what, err, why)
 		}
 	}
@@ -69,6 +73,23 @@ func refusedEverywhere(t *testing.T, k *testkit.Kit, page string, o obtained, wh
 	named("the same, advised", err)
 	_, err = k.Issuer.ListResources(ctx, o.hop, "records", "records.records", "read")
 	named("the store's resources, listed on the refused page's hop", err)
+	// The other calls a capability is presented to, each decided by the
+	// core's one verification: an attachment, a transfer, an access
+	// question and an artifact approval on a parent.
+	store := k.Credential(t, "records")
+	_, err = k.Issuer.AttachResource(ctx, o.hop, store, "records.records", "a-record")
+	named("an attachment asked on the refused page's hop", err)
+	_, err = k.Issuer.AuthorizeTransfer(ctx, &authorityv1.AuthorizeTransferRequest{Token: o.hop, Actor: &authorityv1.WorkloadCredential{Credential: store},
+		ResourceKind: "records.records", ResourceId: "a-record", FromOwnerId: "maya", ToPrincipalId: "acme"})
+	named("a transfer asked on the refused page's hop", err)
+	_, err = k.Issuer.AccessCheck(ctx, &accessv1.CheckRequest{Token: o.hop, Actor: &authorityv1.WorkloadCredential{Credential: store}, Action: "read",
+		Placement: &accessv1.Placement{Resource: &accessv1.PlacedNode{Ref: &accessv1.ResourceRef{ResourceKind: "records.records", ResourceId: "a-record"}, OwnerId: "maya"}}})
+	named("an access question asked on the refused page's hop", err)
+	_, err = k.Issuer.AccessListViewerGrants(ctx, &accessv1.ListViewerGrantsRequest{Token: o.hop, Actor: &authorityv1.WorkloadCredential{Credential: store},
+		ResourceKinds: []string{"records.records"}, Action: "read"})
+	named("the viewer's grants, listed on the refused page's hop", err)
+	_, err = k.Issuer.Artifact(ctx, "activate", &artifactv1.ArtifactRequest{ParentToken: o.hop, ActorCredential: store, InstallationId: state.InstallationID("acme", "records"), Policy: "a-policy"})
+	named("an artifact approval asked on the refused page's hop", err)
 	_, err = k.Issuer.ListResources(ctx, o.parent, page, "records.records", "read")
 	named("resources listed at the refused page itself", err)
 	_, err = k.Issuer.Check(ctx, o.parent, page, "")
@@ -94,8 +115,8 @@ func TestWhatARefusedModuleObtainedIsRefusedAtEveryAudience(t *testing.T) {
 		const page = "org-directory"
 		k := testkit.New(t)
 		o := obtainedThroughThePage(t, k, page)
-		k.State.RefuseUnreadDelivery(page, errors.New("its authority document no longer verifies"))
-		refusedEverywhere(t, k, page, o, "delivered to an earlier start")
+		k.State.HoldUnread(page)
+		refusedEverywhere(t, k, page, o, "held from an earlier start")
 	})
 	t.Run("a module held under an in-process profile this run does not state", func(t *testing.T) {
 		// A second page like the directory's, composed under the
