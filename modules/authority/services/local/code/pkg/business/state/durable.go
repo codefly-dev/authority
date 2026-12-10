@@ -31,7 +31,7 @@ import (
 // does not hold (sign-in tokens, display names, which group feeds which team,
 // who a row seats on an installation not seated yet).
 //
-// Three marks and two records of this host's own are journaled with the
+// These marks and records of this host's own are journaled with the
 // store's (memstore.Mark, memstore.RecordWriter):
 //
 //   - seededMark: a process finished booting on this store.
@@ -52,6 +52,10 @@ import (
 //     It is what admission decides from: the generation a binding stands at,
 //     a withdrawal, which is terminal, and the workloads a generation lists.
 //     It is kept before the core applies what it admits.
+//   - accessChangesRecord: the journal of the access grants, the newest
+//     AccessChangesKept changes, each written in the transaction that made
+//     it (accessjournal.go): a grant the store holds after a restart is one
+//     whose record it holds too.
 //   - unattendedRecord: the synthetic identities configured, each agent's
 //     tool declarations and whether agent bounds are observed, as they stand:
 //     a synthetic identity removed is not configured again by the fixture,

@@ -173,10 +173,20 @@ func runProduction(t *testing.T, o *testkit.Outliving) {
 // do across a restart is still proven without one, by pkg/business/state
 // restart_test.go and the core's own tests.
 func TestTheLocalAuthorityMeetsTheProductionProfileOnItsPostgresStore(t *testing.T) {
-	dsn := os.Getenv(storeEnvironment)
 	if !claimsProduction() {
 		t.Skip(storeEnvironment + " unset: no Postgres to keep the authority's state in, so this run does not claim the production profile")
 	}
+	runProduction(t, onPostgres(t, testkit.NewOutliving(t)))
+}
+
+// onPostgres puts what outlives a local authority in its own Postgres store,
+// a database of the test's own with the store's migrations applied: its
+// records, the hop's registrations and its replay store, as a run with
+// host-profile DURABILITY=store keeps them. It is for a run that claims the
+// production profile (claimsProduction).
+func onPostgres(t *testing.T, o *testkit.Outliving) *testkit.Outliving {
+	t.Helper()
+	dsn := os.Getenv(storeEnvironment)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -231,9 +241,8 @@ func TestTheLocalAuthorityMeetsTheProductionProfileOnItsPostgresStore(t *testing
 	}
 	t.Cleanup(pool.Close)
 
-	o := testkit.NewOutliving(t)
 	o.Journal = postgres.NewJournal(pool, postgres.StoreImage)
 	o.Admissions = postgres.NewJournal(pool, postgres.AdmissionsImage)
 	o.Replay = postgres.NewReplay(pool, o.Clock)
-	runProduction(t, o)
+	return o
 }

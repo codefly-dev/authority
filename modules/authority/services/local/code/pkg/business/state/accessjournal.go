@@ -2,56 +2,124 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"maps"
-	"slices"
-	"sync"
+	"fmt"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/access"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 )
 
 // AccessChangesKept is how many changes of the access grants this host
-// keeps: the newest. Like its decisions (DecisionsKept), the local
-// authority's journal is in memory and bounded; a deployed host writes each
-// record with the SQL transaction it is handed.
-const AccessChangesKept = 4096
+// keeps: the newest. The journal is bounded because it is this host's record
+// in the store (accessChangesRecord), and the store is journaled whole at
+// each commit; a deployed host writes each record as a row, with the SQL
+// transaction it is handed.
+const AccessChangesKept = 1024
 
-// accessJournal is this host's journal of the access grants: each grant made
-// or refreshed, each revoke, each forget and the grants an uninstall ends
-// (access.JournalRecording), recorded through the access
-// core's hook (access.Config.Journal) inside the transaction that makes the
-// change. The core calls the hook last in that transaction and the in-memory
-// store commits whatever its function returned without error, so a change
-// recorded here is a change that committed, and one the journal refuses is
-// rolled back with everything else the transaction wrote. It has a lock of
-// its own: it is called while the store's is held.
-type accessJournal struct {
-	mu     sync.RWMutex
-	events []domain.Event
+// accessChangesRecord is the journal's head in the store (the sequence of
+// the oldest change kept and of the next one), and the prefix of each
+// change's own record (accessChangeKey).
+const accessChangesRecord = "host/access-changes"
+
+// accessChangesHead is accessChangesRecord: the changes kept are those
+// numbered First to Next-1.
+type accessChangesHead struct {
+	First, Next uint64
 }
 
-// record is the hook. It refuses a change it cannot name: a record with no
-// organization or subject is no audit record, so the change is not made. The
-// actor is empty only for the host's own uninstall, which nobody asked for.
-func (j *accessJournal) record(_ context.Context, tx access.Tx, e domain.Event) error {
+// accessChangeKey names the record of the change numbered sequence.
+func accessChangeKey(sequence uint64) string {
+	return fmt.Sprintf("%s\x00%020d", accessChangesRecord, sequence)
+}
+
+// recordAccessChange is this host's journal of the access grants: each grant
+// made or refreshed, each revoke, each forget and the grants an uninstall
+// ends (access.JournalRecording), recorded through the access core's hook
+// (access.Config.Journal) inside the transaction that makes the change.
+//
+// The record is written with the transaction itself, as this host's own
+// record in the store (memstore.RecordWriter), so the two cannot part: a
+// change the store commits is journaled, a change it does not commit (the
+// function failed, or the store's journal did not take the commit) leaves no
+// record, and a store opened on a journal reads the changes back at the next
+// start with the grants they describe. A store with no journal holds them
+// for the life of the process, as it holds everything else.
+//
+// It refuses a change it cannot name: a record with no organization or
+// subject is no audit record, so the change is not made. The actor is empty
+// only for the host's own uninstall, which nobody asked for.
+func recordAccessChange(_ context.Context, tx access.Tx, e domain.Event) error {
 	if tx == nil || e.Kind == "" || e.Organization == "" || e.Subject == "" {
 		return errors.New("access journal: a change of the grants names its kind, organization and subject")
 	}
-	e.Detail = maps.Clone(e.Detail)
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.events = append(j.events, e)
-	if over := len(j.events) - AccessChangesKept; over > 0 {
-		j.events = slices.Delete(j.events, 0, over)
+	records, ok := tx.(memstore.RecordWriter)
+	if !ok {
+		return errors.New("access journal: the transaction keeps no record of this host's, so a change of the grants would be made and not journaled")
 	}
+	head, err := accessChangesKept(records)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	records.PutRecord(accessChangeKey(head.Next), data)
+	head.Next++
+	for ; head.Next-head.First > AccessChangesKept; head.First++ {
+		records.PutRecord(accessChangeKey(head.First), nil)
+	}
+	kept, err := json.Marshal(head)
+	if err != nil {
+		return err
+	}
+	records.PutRecord(accessChangesRecord, kept)
 	return nil
 }
 
-// AccessChanges are the newest changes of the access grants made here,
-// oldest first: every grant, revoke and forget that committed.
-func (s *State) AccessChanges() []domain.Event {
-	s.accessJournal.mu.RLock()
-	defer s.accessJournal.mu.RUnlock()
-	return slices.Clone(s.accessJournal.events)
+// accessChangesKept reads the journal's head; the zero head is a journal
+// nothing was written to.
+func accessChangesKept(records memstore.RecordWriter) (accessChangesHead, error) {
+	var head accessChangesHead
+	if data := records.Record(accessChangesRecord); data != nil {
+		if err := json.Unmarshal(data, &head); err != nil {
+			return head, fmt.Errorf("access journal: the kept head does not read: %w", err)
+		}
+	}
+	return head, nil
+}
+
+// AccessChanges are the newest changes of the access grants made on this
+// host's store, oldest first: every grant, revoke and forget that committed,
+// by this process or, on a store that outlives it, by the ones before. It is
+// one read of the store, so it answers the changes of one committed state.
+func (s *State) AccessChanges() ([]domain.Event, error) {
+	var out []domain.Event
+	err := s.read(func(tx authority.Tx) error {
+		records, ok := tx.(memstore.RecordWriter)
+		if !ok {
+			return errors.New("access journal: the store keeps no record of this host's")
+		}
+		head, err := accessChangesKept(records)
+		if err != nil {
+			return err
+		}
+		out = make([]domain.Event, 0, head.Next-head.First)
+		for sequence := head.First; sequence < head.Next; sequence++ {
+			data := records.Record(accessChangeKey(sequence))
+			if data == nil {
+				return fmt.Errorf("access journal: change %d is named by the head and not kept: the journal is not the one the changes were written to", sequence)
+			}
+			var e domain.Event
+			if err := json.Unmarshal(data, &e); err != nil {
+				return fmt.Errorf("access journal: change %d does not read: %w", sequence, err)
+			}
+			out = append(out, e)
+		}
+		return nil
+	})
+	return out, err
 }

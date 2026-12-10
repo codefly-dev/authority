@@ -402,6 +402,14 @@ reason. The local authority names it (`State.WidenMembershipChange`) and
 runs the whole suite on both membership paths: the session interface's
 calls, and its own `RemoveFromTeam` / `AddToTeam`
 (`TestTheLocalAuthorityMeetsTheSolutionPrincipalTargetByItsOwnMembershipPath`).
+Its removal has since become one transaction of its store (the membership
+and the person's epoch commit together, or neither does), so there is no
+order left to swap: the steps it holds apart for the case are that commit
+and its own copy of the person, which a sign-in reads. It runs the suite on
+its durable store too, where each change is journaled before it stands
+(`TestTheDurableLocalAuthorityMeetsTheSolutionPrincipalTarget`: on a journal
+in memory with every run, and on its Postgres store where the run has one,
+which is the host that claims the production profile).
 
 What the suite already held and these do not repeat: removal takes effect on
 the next `Check` (case 16, `team_removal.go`); a role held through a team
@@ -691,7 +699,7 @@ cases ran.
 | A suspension stands across a restart, and a lifted one stays lifted | `Restart.Restart`, `Groups.OtherMemberToken` (a second person) | The viewer is suspended, and what they held is refused by a suspension's own reason; the second person is suspended and resumed. After the restart: the viewer's capability is still refused as suspended and they sign in nowhere; the second person signs in; the standing suspension is lifted and its subject is issued again. |
 | A delegation revoked before a restart stays revoked | `Restart.Restart` | Of two delegations the viewer made to the suite's page, one is revoked. After the restart its grantor reads it as not standing and the other as standing. |
 | A second process is refused while the first serves | `Restart.SecondProcess` | The hook starts a second process over the same durable state and answers why it did not start; a nil answer fails. The first still issues and checks. |
-| A person removed from a group loses the team's roles | `Groups.RemoveFromGroup`, `AddToGroup`, and two members of `Group`, which feeds `Team` | The member holds nothing at the page until `Team` is granted its `user`; then both members are issued and checked. Removed, the member's capability is refused `PermissionDenied` naming the revocation by the next `Check` and a fresh ask holds no role; the other member is untouched. Put back, they are issued again and the capability from before stays refused. |
+| A person removed from a group loses the team's roles | `Groups.RemoveFromGroup`, `AddToGroup`, and two members of `Group`, which feeds `Team` | The member holds nothing at the page until `Team` is granted its `user`; then both members are issued and checked. Removed, the member's capability is refused `PermissionDenied` naming the revocation by the next `Check` and a fresh ask holds no role; the other member is untouched (the capability they were issued before the removal still checks: a group change ends the capabilities of the person it changed, and nobody else's). Put back, they are issued again, the capability from before stays refused, and the other member's still checks. |
 
 | A team holds what the provider last said across a restart | `Groups.RemoveFromGroup`, `AddToGroup`, `Restart.Restart` | Removed by the provider and then restarted: what the member held is refused `PermissionDenied`, a fresh ask holds no role, another member is issued. Put back after the restart, they are issued again and the capability from before the removal stays refused. |
 

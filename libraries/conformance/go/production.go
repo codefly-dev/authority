@@ -413,7 +413,10 @@ func (p *production) restart(t *testing.T) {
 //   - removed from the group by the provider, what they were issued is
 //     refused by the next Check, naming the revocation, and a fresh ask holds
 //     no role;
-//   - another member of the group is untouched;
+//   - another member of the group is untouched, by the removal and by the
+//     put-back: the capability they were issued before either still checks
+//     (a group change ends the capabilities of the person it changed, and
+//     nobody else's);
 //   - put back by the provider, they are issued again, and nothing issued
 //     before the removal is revived.
 func (p *production) groups(t *testing.T) {
@@ -465,6 +468,9 @@ func (p *production) groups(t *testing.T) {
 	again := p.mustIssue(t, g.MemberToken)
 	if err := p.check(str(again, "token")); err != nil {
 		t.Fatalf("the capability issued once the provider put them back is refused: %v", err)
+	}
+	if err := p.check(str(other, "token")); err != nil {
+		t.Fatalf("putting one member back in the group ended a capability another member already held: %v", err)
 	}
 	refused(t, p.check(str(held, "token")), codes.PermissionDenied, "revoked")
 }

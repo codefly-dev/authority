@@ -1279,9 +1279,14 @@ to do it. A journal that fails aborts the change; nil journals nothing.
 and `TestAnUninstallJournalsTheGrantsItEndsOrDoesNotHappen`
 (`libraries/authority-core/go/access/journal_test.go`) hold both halves:
 the record the journal wrote is rolled back with a refused change, and
-committed with an accepted one. The local authority records through it, in
-memory and bounded (`State.AccessChanges`), and its access suite run checks
-each kind was journaled.
+committed with an accepted one. The local authority records through it,
+bounded (`State.AccessChanges`, the newest 1024), as its own record in the
+store the change is written to: its access suite run checks each kind was
+journaled, a commit the store's journal refuses leaves no record
+(`TestTheAccessJournalCommitsWithTheStoreAndOutlivesTheProcessWithIt`), and
+on a store that outlives the process the journal is read back change for
+change after a restart
+(`TestTheDurableLocalAuthorityKeepsItsAccessJournalAcrossARestart`).
 
 ## The edge: the browser's origin (2026-10-23)
 

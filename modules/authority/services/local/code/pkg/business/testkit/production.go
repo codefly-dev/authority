@@ -50,7 +50,13 @@ type Outliving struct {
 // over a real store replaces the three (pkg/infra/postgres).
 func NewOutliving(t *testing.T) *Outliving {
 	t.Helper()
-	clock := time.Now
+	return NewOutlivingWithClock(t, time.Now)
+}
+
+// NewOutlivingWithClock is NewOutliving on the caller's clock: what a suite
+// that moves the host's clock boots its durable host on.
+func NewOutlivingWithClock(t *testing.T, clock func() time.Time) *Outliving {
+	t.Helper()
 	ring, err := authority.NewKeyring(NewSigningKey(t, "production-1"))
 	if err != nil {
 		t.Fatal(err)
