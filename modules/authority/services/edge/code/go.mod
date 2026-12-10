@@ -4,8 +4,8 @@ go 1.27.4
 
 require (
 	connectrpc.com/connect v1.21.1
-	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.0
-	github.com/codefly-dev/authority/libraries/hop/go v0.5.0
+	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.1
+	github.com/codefly-dev/authority/libraries/hop/go v0.5.1
 	github.com/codefly-dev/core v0.19.42
 	github.com/codefly-dev/sdk-go v0.4.5-0.20261129203255-a159653e8d16
 	github.com/google/uuid v1.6.0

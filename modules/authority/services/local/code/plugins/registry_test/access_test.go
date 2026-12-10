@@ -39,7 +39,12 @@ func TestTheLocalAuthorityPassesTheAccessSuite(t *testing.T) {
 	// whose journal hook this host records them by: each is there, named.
 	seen := map[domain.EventKind]int{}
 	for _, e := range k.State.AccessChanges() {
-		if e.Organization == "" || e.Actor == "" || e.Subject == "" || e.Detail["kind"] == "" || e.Detail["resource_id"] == "" {
+		// The grants an uninstall ends are named by id; the host's own
+		// uninstall (the fixture's) has no actor. Every other change names
+		// who made it and the reference.
+		byUninstall := e.Detail["reason"] == string(domain.InstallationUninstalled)
+		if e.Organization == "" || e.Subject == "" || (byUninstall && e.Detail["grant_ids"] == "") ||
+			(!byUninstall && (e.Actor == "" || e.Detail["kind"] == "" || e.Detail["resource_id"] == "")) {
 			t.Fatalf("an access change was journaled without naming where, who or what: %+v", e)
 		}
 		seen[e.Kind]++

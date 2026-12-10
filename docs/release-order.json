@@ -26,15 +26,13 @@
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
       "directory": "libraries/authority-client/go",
       "released": "v0.5.0",
-      "next": "v0.5.0",
-      "tree": "sha256:a83bc4a4047f5c6b93496d548b010738559bbcb5dcb86c9a8378cef91991855f"
+      "next": "v0.5.1"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
       "released": "v0.5.0",
-      "next": "v0.5.0",
-      "tree": "sha256:02eecf142c4c296b4dd2d12fccda1f8fbd8bd7dee7eac0f548dc9eac061dde7d"
+      "next": "v0.5.1"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/fixture-composition/go",
