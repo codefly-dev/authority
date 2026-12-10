@@ -4,6 +4,8 @@ package testkit
 
 import (
 	"crypto"
+	"maps"
+	"slices"
 
 	"context"
 	"crypto/ed25519"
@@ -16,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -102,6 +103,22 @@ func (k *Kit) Credential(t *testing.T, module string) string {
 	return token
 }
 
+// ServiceWorkload is one service of a module, where a module runs more than
+// the one named after it.
+func ServiceWorkload(module, service string) workloadidentity.Workload {
+	return workloadidentity.Workload{TrustDomain: "local.test", Module: module, Service: service, Instance: service + "-1"}
+}
+
+// ServiceCredential is what the launcher signed for one service of a module.
+func (k *Kit) ServiceCredential(t *testing.T, module, service string) string {
+	t.Helper()
+	token, err := k.Launcher.Issue(native.Subject{Workload: ServiceWorkload(module, service), Container: service}, Audience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
 // HopWorkload is the hop as the launcher starts it: the authority module's
 // hop service, the one workload that registers admission keys.
 // EdgeWorkload is the module edge's process, as the launcher declares it.
@@ -137,6 +154,20 @@ func (k *Kit) HopInstanceCredential(t *testing.T, instance string) string {
 	workload := HopWorkload()
 	workload.Instance = instance
 	token, err := k.Launcher.Issue(native.Subject{Workload: workload, Container: issuer.HopService}, Audience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+// HopBoundCredential is what a launcher that binds the admission key signs
+// for one hop process: the credential names the instance and the public half
+// of the seed the launcher delivered to it (native.Subject.Key).
+func (k *Kit) HopBoundCredential(t *testing.T, instance string, public ed25519.PublicKey) string {
+	t.Helper()
+	workload := HopWorkload()
+	workload.Instance = instance
+	token, err := k.Launcher.Issue(native.Subject{Workload: workload, Container: issuer.HopService}.BindKey(public), Audience)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,17 +390,19 @@ func Seated() map[string][]string {
 
 // seat grants each role of each module page the kit composes to the people
 // Seated names, at Acme.
-func (k *Kit) seat(t *testing.T) {
-	t.Helper()
+func (k *Kit) seated() error {
 	for _, page := range []string{"records", "org-directory", "evaluation", "model"} {
-		for role, people := range Seated() {
-			for _, person := range people {
+		// In one order every time: two starts seat alike, grant for grant.
+		seats := Seated()
+		for _, role := range slices.Sorted(maps.Keys(seats)) {
+			for _, person := range seats[role] {
 				if err := k.State.GrantRole(domain.RoleGrant{InstallationID: state.InstallationID("acme", page), Role: role, PersonID: person}); err != nil {
-					t.Fatal(err)
+					return err
 				}
 			}
 		}
 	}
+	return nil
 }
 
 // Matrix states what the fixture grants, allow and deny: the roles of an
@@ -476,23 +509,7 @@ func bareWithClock(t *testing.T, clock func() time.Time) *Kit {
 
 func bareWithSigner(t *testing.T, clock func() time.Time, signing crypto.Signer) *Kit {
 	t.Helper()
-	launcher, err := native.NewIssuer()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The launcher declares the processes it starts, one per module; its anchor
-	// vouches for exactly those.
-	// The suite's own modules are declared too: the suite delivers their
-	// manifests from their own workloads.
-	// robin and assistant are declared for the artifact tests, which compose
-	// them themselves.
-	for _, module := range []string{"model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault",
-		"conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended",
-		"conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
-		launcher.Declare(Workload(module))
-	}
-	launcher.Declare(HopWorkload())
-	launcher.Declare(EdgeWorkload())
+	launcher := newLauncher(t)
 	// The kit is a local run: it serves advice, as the local authority does
 	// when the composition names its run "local".
 	cfg := issuer.Config(Audience, "local-1", signing, clock)
@@ -510,6 +527,30 @@ func bareWithSigner(t *testing.T, clock func() time.Time, signing crypto.Signer)
 		t.Fatal(err)
 	}
 	return &Kit{State: st, Launcher: launcher, Now: clock(), Issuer: is, decisions: made}
+}
+
+// newLauncher is a run's launcher with every workload the kit's tests start
+// declared.
+func newLauncher(t *testing.T) *native.Issuer {
+	t.Helper()
+	launcher, err := native.NewIssuer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The launcher declares the processes it starts, one per module; its anchor
+	// vouches for exactly those.
+	// The suite's own modules are declared too: the suite delivers their
+	// manifests from their own workloads.
+	// robin and assistant are declared for the artifact tests, which compose
+	// them themselves.
+	for _, module := range []string{"conformance-production-withdrawn", "conformance-production-narrowed", "conformance-production-late", "conformance-production-revoked", "conformance-production-uninstalled", "conformance-production", "model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault", "conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended", "conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
+		launcher.Declare(Workload(module))
+	}
+	launcher.Declare(HopWorkload())
+	launcher.Declare(EdgeWorkload())
+	// The production suite's narrowed module runs a second service.
+	launcher.Declare(ServiceWorkload("conformance-production-narrowed", "probe"))
+	return launcher
 }
 
 // New composes the suite's modules, loads the fixture, applies the test
@@ -568,9 +609,17 @@ func withoutStanding(data []byte) []byte {
 
 func compose(t *testing.T, k *Kit, fixture func([]byte) []byte) *Kit {
 	t.Helper()
+	if err := composed(k, fixture); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// composed is compose, answering why it could not.
+func composed(k *Kit, fixture func([]byte) []byte) error {
 	for _, m := range []state.Manifest{Model(1), Runtime(1), Records(1), OrgDirectory(1), Documents(1), Wiki(1), Evaluation(1)} {
 		if _, err := k.State.ApplyManifest(m); err != nil {
-			t.Fatal(err)
+			return err
 		}
 	}
 	// The fixture and the composition are loaded after the modules are
@@ -585,12 +634,16 @@ func compose(t *testing.T, k *Kit, fixture func([]byte) []byte) *Kit {
 	} {
 		data, err := os.ReadFile(load.path)
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
 		if err := load.apply(data); err != nil {
-			t.Fatal(err)
+			return err
 		}
 	}
-	k.seat(t)
-	return k
+	// The kit's own seats are seeding, as the fixture's are: a process that
+	// starts over a seeded store grants nothing again.
+	if !k.State.Restarted() {
+		return k.seated()
+	}
+	return nil
 }

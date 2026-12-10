@@ -4,6 +4,7 @@ package composition
 import (
 	"context"
 	"crypto"
+	"fmt"
 	"gateway/pkg/framework"
 	"gateway/pkg/wiring"
 	"log"
@@ -77,7 +78,7 @@ func (p *Plugin) ApplyManifest(ctx context.Context, req *compositionv1.ApplyMani
 	if err != nil {
 		return nil, authorityplugin.Status(err)
 	}
-	ids, err := p.State.ApplyDelivered(ctx, p.Coordinate, carrier, sidecar, m)
+	ids, err := p.State.ApplyDelivered(ctx, p.Coordinate, carrier, req.GetCarrier().GetEnvelope(), sidecar, m)
 	if err != nil {
 		return nil, authorityplugin.Status(err)
 	}
@@ -90,7 +91,7 @@ func (p *Plugin) ApplyManifest(ctx context.Context, req *compositionv1.ApplyMani
 // read is the module a verified carrier composes with the authority's
 // document delivered beside it, if any (document), named by the source it was
 // read from (delivered.Source).
-func (p *Plugin) read(carrier *solutionhost.Delivered, sidecar *state.SignedDocument) (state.Manifest, error) {
+func (p *Plugin) read(carrier state.Admitted, sidecar *state.SignedDocument) (state.Manifest, error) {
 	manifest, err := carrier.Manifest()
 	if err != nil {
 		return state.Manifest{}, domain.Malformed("manifest: %v", err)
@@ -111,8 +112,11 @@ func (p *Plugin) read(carrier *solutionhost.Delivered, sidecar *state.SignedDocu
 // Reread reads every delivery the host holds again, as this host reads one
 // now, its authority document verified again with the pinned keys: the
 // generation each holds, re-read in the core (authority.Service.RereadModule).
-// This host keeps nothing across a start, so nothing it reads at start was
-// read by an older reader; a host that keeps its deliveries runs this then.
+// A host that keeps its deliveries across a start runs this when it starts
+// (RereadKept, which goes on past a delivery that no longer reads): what it
+// holds was composed by the binary that ran before, and a reader that reads
+// a declaration more narrowly now must narrow it now, not at the module's
+// next release.
 func (p *Plugin) Reread(ctx context.Context) error {
 	for _, held := range p.State.HeldDeliveries() {
 		m, err := p.read(held.Carrier, held.Authority)
@@ -124,6 +128,31 @@ func (p *Plugin) Reread(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// RereadKept is Reread at a start over deliveries an earlier process
+// admitted: each is read again as this binary reads one, and re-read in the
+// core, where a narrowing applies at once and nothing widens without an
+// approval. It answers one line per delivery it could not read again or
+// that the core refused, by the module's name, and goes on: a start does not
+// stop serving every module because one delivery no longer reads (its
+// authority document's key was unpinned, say), and that module stays as the
+// earlier process composed it until it is delivered again.
+func (p *Plugin) RereadKept(ctx context.Context) (problems []string) {
+	for _, held := range p.State.HeldDeliveries() {
+		name := "a kept delivery"
+		if manifest, err := held.Carrier.Manifest(); err == nil {
+			name = manifest.Alias
+		}
+		m, err := p.read(held.Carrier, held.Authority)
+		if err == nil {
+			_, err = p.State.Reread(ctx, m)
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
+		}
+	}
+	return problems
 }
 
 // verified reads the manifest from the carrier's verified document and admits

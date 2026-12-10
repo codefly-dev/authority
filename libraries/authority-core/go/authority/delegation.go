@@ -279,7 +279,7 @@ func (s *Service) issueForDelegation(ctx context.Context, id string, actor Workl
 	if err != nil {
 		return Issued{}, err
 	}
-	token, signed, err := s.authority.Child(ctx, current, workcontext.ChildInput{
+	token, signed, err := s.minter().Child(ctx, current, workcontext.ChildInput{
 		PrincipalID: am.Principal, PrincipalKind: "service", DelegationID: d.ID, GrantedScopes: scopes, Audience: audience.Principal,
 		TTL: ttl, ReplayPolicy: workcontext.ReplayIdempotent, OperationBindingID: d.Organization + "/" + am.Name + "/" + r.Binding,
 	})

@@ -19,9 +19,12 @@ import (
 	"gateway/pkg/infra/postgres"
 )
 
-// The store's schema, as the agent applies it: the migration file itself, so
-// the test and the run share one source.
-const migration = "../../../../../store/migrations/1_approvals.up.sql"
+// The store's schema, as the agent applies it: the migration files
+// themselves, in order, so the test and the run share one source.
+var migrations = []string{
+	"../../../../../store/migrations/1_approvals.up.sql",
+	"../../../../../store/migrations/2_durable_state.up.sql",
+}
 
 // database gives the suite a fresh database on the Postgres named by
 // AUTHORITY_STORE_TEST_DATABASE_URL (an owner login that may create databases),
@@ -32,6 +35,11 @@ func database(t *testing.T) (owner, runtime *pgxpool.Pool) {
 	t.Helper()
 	dsn := os.Getenv("AUTHORITY_STORE_TEST_DATABASE_URL")
 	if dsn == "" {
+		// In CI the Postgres is always started for this module: without it
+		// the durable profile would pass by not running.
+		if os.Getenv("CI") != "" {
+			t.Fatal("AUTHORITY_STORE_TEST_DATABASE_URL is unset in CI: the durable local authority's tests must run there, not be skipped")
+		}
 		t.Skip("AUTHORITY_STORE_TEST_DATABASE_URL unset: no Postgres to run the store's migration against")
 	}
 	ctx := context.Background()
@@ -56,12 +64,22 @@ func database(t *testing.T) (owner, runtime *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.Close)
-	sql, err := os.ReadFile(filepath.FromSlash(migration))
-	if err != nil {
+	// The migrations create a role, which is the server's and not the
+	// database's: two test binaries migrating at once would both create it.
+	// One migrates at a time, under a lock every helper takes on the server's
+	// own database.
+	if _, err := admin.Exec(ctx, "SELECT pg_advisory_lock(727465001)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owner.Exec(ctx, string(sql)); err != nil {
-		t.Fatalf("the store's migration: %v", err)
+	defer func() { _, _ = admin.Exec(ctx, "SELECT pg_advisory_unlock(727465001)") }()
+	for _, migration := range migrations {
+		sql, err := os.ReadFile(filepath.FromSlash(migration))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := owner.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("the store's migration %s: %v", filepath.Base(migration), err)
+		}
 	}
 	cfg = cfg.Copy()
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {

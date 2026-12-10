@@ -78,7 +78,13 @@ func solution(name string, ownerAware bool) domain.Module {
 // its solutions installed.
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := bareHarness(t)
+	return newHarnessOn(t, memstore.New())
+}
+
+// newHarnessOn is newHarness over a store the test opened.
+func newHarnessOn(t *testing.T, store *memstore.Store) *harness {
+	t.Helper()
+	h := bareHarnessOn(t, store)
 	for _, m := range []domain.Module{
 		{Name: "store", Principal: "store", Kind: domain.KindModule, Generation: 1, OwnerAware: true,
 			ResourceKinds: []*basev1.WorkScopeV1{sc(kind, "admin", "create", "read", "write")},
@@ -106,11 +112,18 @@ func newHarness(t *testing.T) *harness {
 // composition of its own.
 func bareHarness(t *testing.T) *harness {
 	t.Helper()
+	return bareHarnessOn(t, memstore.New())
+}
+
+// bareHarnessOn is bareHarness over a store the test opened: one opened on a
+// journal, for a test that restarts over it.
+func bareHarnessOn(t *testing.T, store *memstore.Store) *harness {
+	t.Helper()
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, store: memstore.New(), now: time.Date(2026, 10, 26, 9, 0, 0, 0, time.UTC), ctx: context.Background()}
+	h := &harness{t: t, store: store, now: time.Date(2026, 10, 26, 9, 0, 0, 0, time.UTC), ctx: context.Background()}
 	n := 0
 	replay := workcontext.NewMemoryReplayStore()
 	replay.Now = func() time.Time { return h.now }

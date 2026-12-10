@@ -29,10 +29,14 @@ func standingKey(org, target string) string { return org + "/" + target }
 // by a row naming it (its agent role is a consent) or by an administrator at
 // the edge's setup page, and each is seated the moment it is active.
 //
-// It is idempotent and runs after the fixture loads, after a manifest
-// applies, after a fixture installation performs and after a person
-// installs: delivery order never decides who holds a team. It answers one
-// line per installation seated, for the boot log.
+// It runs after the fixture loads, after a manifest applies, after a fixture
+// installation performs and after a person installs: delivery order never
+// decides who holds a team. Each role of an installation is seated once
+// (seatedMark, durable.go): a team's role an administrator revoked, or a
+// person who left the team, is not put back by the next pass or by the
+// process that starts next. An uninstall forgets the seating, so a reinstall
+// is seated as a first installation is. It answers one line per installation
+// seated, for the boot log.
 func (s *State) SeatRoleTeams(ctx context.Context) ([]string, error) {
 	s.mu.RLock()
 	templates := slices.Clone(s.every)
@@ -69,23 +73,46 @@ func (s *State) SeatRoleTeams(ctx context.Context) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("fixture: the teams of %s at %s: %w", inst.Target, inst.Organization, classify(err))
 		}
-		s.mu.Lock()
-		for _, team := range teams {
-			s.store.PutTeam(inst.Organization, team)
-		}
-		s.mu.Unlock()
-		if _, err := s.svc.GrantRoleTeamsAsHost(ctx, inst.ID); err != nil {
-			return nil, fmt.Errorf("fixture: the teams of %s at %s: %w", inst.Target, inst.Organization, classify(err))
-		}
-		line := fmt.Sprintf("seats %s at %s:", inst.Target, inst.Organization)
+		line, any := fmt.Sprintf("seats %s at %s:", inst.Target, inst.Organization), false
 		for _, role := range slices.Sorted(maps.Keys(teams)) {
-			people := slices.Compact(slices.Sorted(slices.Values(seated[role])))
+			// The role goes to its team once, and each person the fixture
+			// names is seated in it once: a row that arrives later seats its
+			// own people and puts nobody back.
+			granted := s.store.Marked(seatedMark(inst.ID, role))
+			people := slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(seated[role]))), func(id string) bool {
+				return s.store.Marked(seatedMark(inst.ID, role) + "\x00" + id)
+			})
+			if granted && len(people) == 0 {
+				continue
+			}
+			if !granted {
+				s.mu.Lock()
+				s.store.PutTeam(inst.Organization, teams[role])
+				s.mu.Unlock()
+			}
 			for _, id := range people {
 				s.seat(id, inst.Organization, teams[role])
 			}
-			line += fmt.Sprintf(" %s %v", teams[role], people)
+			if !granted {
+				// Decided as an administrator's grant is; one that stands is left.
+				if err := s.grantAsHost(ctx, domain.RoleGrant{InstallationID: inst.ID, Role: role, TeamID: teams[role]}); err != nil {
+					return nil, fmt.Errorf("fixture: the teams of %s at %s: %w", inst.Target, inst.Organization, err)
+				}
+			}
+			// The marks commit the team and its seats with them: the
+			// directory writes above are the store's from this transaction on.
+			marks := []string{seatedMark(inst.ID, role)}
+			for _, id := range people {
+				marks = append(marks, seatedMark(inst.ID, role)+"\x00"+id)
+			}
+			if err := s.store.Mark(ctx, marks...); err != nil {
+				return nil, fmt.Errorf("fixture: the teams of %s at %s: %w", inst.Target, inst.Organization, err)
+			}
+			line, any = line+fmt.Sprintf(" %s %v", teams[role], people), true
 		}
-		lines = append(lines, line)
+		if any {
+			lines = append(lines, line)
+		}
 	}
 	return lines, nil
 }
@@ -96,7 +123,8 @@ func (s *State) seat(person, org, team string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.people[person]
-	if !ok || p.Organization != org || slices.Contains(p.Teams, team) {
+	// A team a group feeds holds the provider's people and no others.
+	if !ok || p.Organization != org || slices.Contains(p.Teams, team) || s.groupFedLocked(org, team) {
 		return
 	}
 	p.Teams = append(slices.Clone(p.Teams), team)
@@ -114,7 +142,8 @@ func (s *State) keepStandingLocked(i FixtureInstallation) error {
 		people = append(people, more...)
 	}
 	for _, id := range people {
-		if p, ok := s.people[id]; !ok || p.Organization != i.Organization {
+		// Over a seeded store a person the fixture names may have left since.
+		if p, ok := s.people[id]; (!ok || p.Organization != i.Organization) && !s.seeded {
 			return fmt.Errorf("fixture: the installation of %s at %s names %q, who is not a person of %s", i.Target, i.Organization, id, i.Organization)
 		}
 	}

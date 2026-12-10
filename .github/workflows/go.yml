@@ -115,6 +115,16 @@ jobs:
           sudo systemctl start postgresql.service
           sudo -u postgres createuser --superuser "$USER"
           echo "HOP_TEST_POSTGRES=host=/var/run/postgresql dbname=postgres" >> "$GITHUB_ENV"
+      # The local authority's own store: approvals, the durable journal and
+      # replay store, the service restarted over its store and the production
+      # profile on Postgres run against the runner's Postgres the same way.
+      # Unset, those tests are skipped by name.
+      - name: start Postgres for the local authority's store tests
+        if: matrix.module == 'modules/authority/services/local/code'
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres createuser --superuser "$USER"
+          echo "AUTHORITY_STORE_TEST_DATABASE_URL=host=/var/run/postgresql dbname=postgres" >> "$GITHUB_ENV"
       # Vet and the performance guard are the module's, not a shard's: once.
       - name: go vet
         if: matrix.shard == 1

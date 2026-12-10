@@ -19,6 +19,7 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/workcontext"
 	"google.golang.org/protobuf/proto"
@@ -86,6 +87,15 @@ type Issuer struct {
 	pins map[string]pin
 	// trustDomain is the host's: only a hop attested in it registers a key.
 	trustDomain string
+	// ring, when the host signs through a keyring, is what Keys publishes:
+	// the next, current and previous Work Context keys (NewWithKeyring).
+	ring *authority.Keyring
+	// requireBoundKey refuses a hop credential that binds no admission key
+	// (RequireBoundAdmissionKey).
+	requireBoundKey bool
+	// ledger, when set, keeps the registrations across a restart
+	// (KeepAdmissions): this process's hold on the journal they are in.
+	ledger *memstore.Writer
 }
 
 // New builds the issuer for a host whose core signs as issuer with keyID, its
@@ -108,6 +118,26 @@ func newIssuer(st *state.State, issuer, keyID, algorithm string, public []byte) 
 		admission: map[string]admission{}, nonces: map[string]time.Time{}, pins: map[string]pin{}, trustDomain: st.TrustDomain()}
 }
 
+// NewWithKeyring builds the issuer for a host that signs through ring: Keys
+// publishes every key the ring does (next, current, previous), and a
+// promotion moves the core's signing key. The state was built on
+// KeyringConfig for the same ring.
+func NewWithKeyring(st *state.State, issuer string, ring *authority.Keyring) *Issuer {
+	i := newIssuer(st, issuer, "", "", nil)
+	i.ring = ring
+	ring.OnPromote = st.Service().UseSigningKey
+	return i
+}
+
+// KeyringConfig is Config for a host that signs through ring: the core signs
+// with the ring's current key and verifies with every key it publishes.
+func KeyringConfig(issuer string, ring *authority.Keyring, now func() time.Time) authority.Config {
+	current := ring.Current()
+	cfg := Config(issuer, current.ID, current.Signer, now)
+	cfg.VerificationKeys = ring
+	return cfg
+}
+
 // Config is the core configuration for one signing key: what state.New
 // takes. The local authority is one process on a laptop, so its replay store
 // is in memory, chosen here by name rather than defaulted.
@@ -126,6 +156,15 @@ func Config(issuer, keyID string, key crypto.Signer, now func() time.Time) autho
 // Keys is what a verifier pins: the Work Context key, and apart from it the
 // admission keys the hop registered (RegisterAdmissionKey).
 func (i *Issuer) Keys() *authorityv1.KeysResponse {
+	if i.ring != nil {
+		// Every key of the rotation: the next one before it signs, and each
+		// previous one while what it signed may live.
+		out := &authorityv1.KeysResponse{Issuer: i.issuer, AdmissionKeys: i.admissionKeys()}
+		for _, key := range i.ring.Published() {
+			out.Keys = append(out.Keys, &authorityv1.PublicKey{KeyId: key.ID, Algorithm: key.Algorithm, PublicKey: key.Public, Purpose: "work-context"})
+		}
+		return out
+	}
 	return &authorityv1.KeysResponse{Issuer: i.issuer, Keys: []*authorityv1.PublicKey{{
 		KeyId: i.keyID, Algorithm: i.algorithm, PublicKey: slices.Clone(i.public), Purpose: "work-context",
 	}}, AdmissionKeys: i.admissionKeys()}
@@ -166,6 +205,10 @@ func (i *Issuer) check(ctx context.Context, token, audience, method string, advi
 func (i *Issuer) checked(ctx context.Context, token, audience, method string, advisory bool) (*authorityv1.CheckResponse, error) {
 	if audience == "" {
 		return nil, fmt.Errorf("%w: a check names the audience the caller is", ErrRefused)
+	}
+	// A module this host does not serve admits nothing (state.RefusedModule).
+	if err := i.state.RefusedModule(audience); err != nil {
+		return nil, err
 	}
 	// The decision this check records is named here and returned to the
 	// enforcer that asked: a call it later serves on the same answer is
@@ -210,6 +253,10 @@ func (i *Issuer) Issue(ctx context.Context, req *authorityv1.IssueRequest) (*aut
 func (i *Issuer) issue(ctx context.Context, req *authorityv1.IssueRequest) (*authorityv1.IssueResponse, error) {
 	r := authority.IssueRequest{Audience: req.GetAudience(), Binding: req.GetOperationBindingId(), Operation: req.GetOperation(),
 		Organization: req.GetOrganizationId(), Scopes: FromWire(req.GetScopes()), TTL: time.Duration(req.GetTtlSeconds()) * time.Second}
+	// Nothing is issued at a module this host does not serve.
+	if err := i.state.RefusedModule(r.Audience); err != nil {
+		return nil, err
+	}
 	var out authority.Issued
 	var err error
 	switch as := req.GetAs().(type) {

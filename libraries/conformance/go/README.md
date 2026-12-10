@@ -448,8 +448,8 @@ organization is refused naming it (`held_installations.go`). A contract without
 
 Every case belongs to a profile (`profiles.go`, the registry): `core` (the
 authority and session interfaces), `installations` (installations and
-composition, role views and casts, artifacts), `access`, and `production`,
-which is registered and holds no case yet. A host declares what it claims
+composition, role views and casts, artifacts), `access`, and `production`
+(`RunProduction`, [below](#the-production-profile-runproduction)). A host declares what it claims
 once per test binary:
 
 ```go
@@ -581,3 +581,51 @@ claim one is not run its case. A host that declares no claim and states no
 `Fixture.Audit` or `Fixture.Notifications` is not failed either, and must not
 serve the interface (absent, `Unimplemented` or `Unauthenticated`). A host
 that claims one passes every case of it. `RunHostServices` runs the two alone.
+
+## The production profile (`RunProduction`)
+
+`RunProduction(t, ProductionCase)` holds a host to the production host
+profile ([docs/production-profile.md](../../../docs/production-profile.md)).
+It is the one entry point of the `production` profile (`SuiteProduction` in
+`profiles.go`): a host that claims
+`production` must run it, and a host that does not is refused where it calls
+it. It shares no fixture with `Run`, so a host runs it on a host of its own.
+
+What it proves happens behind the interfaces: a key service rotates, a
+process restarts or a second one is started, an identity provider changes a
+group. Each is a
+hook the host's harness implements against the real thing; the suite makes
+the change through the hook and holds the host to the result over the wire.
+A hook left nil fails its case by name. The suite delivers one module page
+of its own (`conformance-production`, kind `conformance.production`) and two
+more for what it removes before a restart (`conformance-production-revoked`,
+`conformance-production-uninstalled`), so the harness declares those three
+delivery workloads, the three modules it delivers and withdraws around a
+restart (`conformance-production-withdrawn`, `-narrowed`, which runs a
+second service `probe`, and `-late`), and nothing else. A case that skips
+itself fails `RunProduction` by name: a passing run does not print which
+cases ran.
+
+| Case | Hooks | What the wire must show |
+| --- | --- | --- |
+| A key rotation overlaps | `Keys.PublishNext`, `Promote`, `Withdraw` | The key that signs is always one `Keys` already published; `Promote` with nothing published fails and changes nothing; a key published as next signs nothing; after the promotion the new key signs and was in the `Keys` answer read before it did; the previous key stays published and what it signed passes `Check`; withdrawn, it is published no more and what it signed is refused `Unauthenticated` naming the verification key, while the current key's is untouched. |
+| A restart keeps installations and spent nonces | `Restart.Restart`, `Restart.SingleUse`; `Connect` is asked again | Before: the organization's installations are listed, a capability is held, and a single-use capability (minted by the host's own signer: the interfaces issue none) passes `Check` once and is refused `Unauthenticated` `already consumed` the second time. After, with nothing redelivered or granted again: every installation is listed by the same id, state and principal; the role granted before still issues; the capability issued before still passes `Check`; the spent capability is still refused. |
+| A restart brings back nothing that was removed | `Restart.Uninstall`, `Restart.SeededToken`, `SeededTarget`, `SeededRole` (a role the host's own seed grants) | Revoked before the restart: the viewer's role on a page of the suite's, and the role the host's seed gave. Uninstalled before it: another page. After it, with the host's seed applied as at every start: both people are refused `PermissionDenied`, the uninstalled installation is listed as it was and issues nothing, and the role nobody revoked still issues. |
+| A restart keeps what was delivered and withdrawn | `Restart.WorkloadCredential` (the credential of one service of a delivered module); `Host.SignManifest`, `Host.DeliveryCredential` | Three modules of the suite's. One is withdrawn before the restart: a later generation is refused before it and after it, and its installation is not active. One drops a service at its second generation: that service's credential is refused `PermissionDenied` before and after, the service it kept is not, and its first generation delivered again is refused both times. One is withdrawn by the first delivery after the restart, which is admitted, and a later generation is then refused. |
+| A session ended before a restart stays ended | `Restart.Restart` | A capability issued to a session passes `Check`; the session ends (`End`) and it is refused `Unauthenticated`; after the restart it is still refused `Unauthenticated`, and a capability of a session nobody ended still passes. |
+| A suspension stands across a restart, and a lifted one stays lifted | `Restart.Restart`, `Groups.OtherMemberToken` (a second person) | The viewer is suspended, and what they held is refused by a suspension's own reason; the second person is suspended and resumed. After the restart: the viewer's capability is still refused as suspended and they sign in nowhere; the second person signs in; the standing suspension is lifted and its subject is issued again. |
+| A delegation revoked before a restart stays revoked | `Restart.Restart` | Of two delegations the viewer made to the suite's page, one is revoked. After the restart its grantor reads it as not standing and the other as standing. |
+| A second process is refused while the first serves | `Restart.SecondProcess` | The hook starts a second process over the same durable state and answers why it did not start; a nil answer fails. The first still issues and checks. |
+| A person removed from a group loses the team's roles | `Groups.RemoveFromGroup`, `AddToGroup`, and two members of `Group`, which feeds `Team` | The member holds nothing at the page until `Team` is granted its `user`; then both members are issued and checked. Removed, the member's capability is refused `PermissionDenied` naming the revocation by the next `Check` and a fresh ask holds no role; the other member is untouched. Put back, they are issued again and the capability from before stays refused. |
+
+| A team holds what the provider last said across a restart | `Groups.RemoveFromGroup`, `AddToGroup`, `Restart.Restart` | Removed by the provider and then restarted: what the member held is refused `PermissionDenied`, a fresh ask holds no role, another member is issued. Put back after the restart, they are issued again and the capability from before the removal stays refused. |
+
+The local authority claims `production` only where it can pass it: when
+`AUTHORITY_STORE_TEST_DATABASE_URL` names a Postgres, so that its records
+and its replay store are in its own store as `DURABILITY=store` keeps them
+(`plugins/registry_test/main_test.go`, `production_test.go`). CI names one,
+and a run in CI (`CI` set) that names none fails before a test runs: the
+claim is never dropped there without something failing. Outside CI, without
+it, the binary claims `core`, `installations` and `access`, and the
+production tests are skipped by name. Its default profile (memory) does not
+meet the restart case and is never run against it.

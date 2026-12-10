@@ -69,6 +69,13 @@ type Subject struct {
 	// Container is the declared container the process is, when the subject is
 	// a workload's container rather than a carrier identity.
 	Container string `json:"container,omitempty"`
+	// Key binds the credential to one Ed25519 public key (base64url,
+	// unpadded): the launcher vouches that the process it started holds the
+	// private half, because it delivered the seed. A host that registers a
+	// key for the workload (the hop's admission key) admits this key and no
+	// other under this credential, so a credential copied off the process
+	// registers nothing its holder can sign with. Empty binds none.
+	Key string `json:"key,omitempty"`
 }
 
 func (s Subject) validate() error {
@@ -78,7 +85,29 @@ func (s Subject) validate() error {
 	if strings.TrimSpace(s.Workload.Instance) == "" {
 		return fmt.Errorf("native subject names no instance")
 	}
+	if _, err := s.boundKey(); err != nil {
+		return err
+	}
 	return nil
+}
+
+// BindKey is the subject bound to public: what a launcher issues to a process
+// whose key it delivered.
+func (s Subject) BindKey(public ed25519.PublicKey) Subject {
+	s.Key = base64.RawURLEncoding.EncodeToString(public)
+	return s
+}
+
+// boundKey is the key the subject binds, nil when it binds none.
+func (s Subject) boundKey() (ed25519.PublicKey, error) {
+	if s.Key == "" {
+		return nil, nil
+	}
+	key, err := base64.RawURLEncoding.DecodeString(s.Key)
+	if err != nil || len(key) != ed25519.PublicKeySize || base64.RawURLEncoding.EncodeToString(key) != s.Key {
+		return nil, fmt.Errorf("native subject binds a key that is not a canonical base64url Ed25519 public key")
+	}
+	return ed25519.PublicKey(key), nil
 }
 
 // Anchor is what a verifier trusts: the issuer's name and public key.
@@ -411,10 +440,11 @@ func (a *Attester) Attest(_ context.Context, credential, audience string) (*work
 	if !anchor.Vouches(subject.Workload) {
 		return nil, reject("names %s, which the launcher behind this anchor never declared", subject.Workload.Unique())
 	}
+	bound, _ := subject.boundKey() // validated above
 	return &workloadidentity.Attestation{
 		Mechanism:  workloadidentity.Native,
 		Workload:   subject.Workload,
-		Credential: workloadidentity.Credential{ID: body.ID, IssuedAt: issued, ExpiresAt: expires},
+		Credential: workloadidentity.Credential{ID: body.ID, IssuedAt: issued, ExpiresAt: expires, BoundKey: bound},
 		// The launcher issues only while the process it started runs, so the
 		// instance is running; nothing else about it is invented. The
 		// credential's own id is the incarnation: a restart is a new one.

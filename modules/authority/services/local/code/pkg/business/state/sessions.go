@@ -43,24 +43,45 @@ func (s *State) keepChildLocked(parent string, sess Session) (Session, error) {
 // transitively: its role views and casts, and theirs. An ended session remains
 // in the ledger so its bearer and issued capabilities stay refused. The session
 // it was itself opened from is untouched.
+//
+// The ended sessions are kept in the store as well, until nothing issued
+// under them can still be alive (the longest capability lifetime, and the
+// skew a verifier allows): a process that starts over the store refuses what
+// they were issued, as this one does. An end the store did not keep is
+// answered as an error and stands in this process all the same.
 func (s *State) EndSession(id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if _, open := s.openLocked(id); !open {
+		s.mu.Unlock()
 		return fmt.Errorf("%w: an open session is required", ErrUnauthenticated)
 	}
-	ending := []string{id}
+	now := s.svc.Now()
+	until := now.Add(s.endedRetention)
+	// What was ended long enough ago that nothing issued under it is alive
+	// is forgotten here as it is in the store.
+	for key, retained := range s.ended {
+		if !now.Before(retained) {
+			delete(s.ended, key)
+		}
+	}
+	ending, ended := []string{id}, []string(nil)
 	for len(ending) > 0 {
 		next := ending[0]
 		ending = ending[1:]
 		session := s.sessions[next]
 		session.Ended = true
 		s.sessions[next] = session
+		s.ended[endedKey(next)] = until
+		ended = append(ended, endedKey(next))
 		for child, sess := range s.sessions {
-			if sess.Parent == next {
+			if sess.Parent == next && !sess.Ended {
 				ending = append(ending, child)
 			}
 		}
+	}
+	s.mu.Unlock()
+	if err := s.keepEnded(context.Background(), ended, until); err != nil {
+		return fmt.Errorf("the session is ended in this process and was not kept for the next: %w", err)
 	}
 	return nil
 }

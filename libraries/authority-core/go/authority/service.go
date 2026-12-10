@@ -182,10 +182,12 @@ type Service struct {
 	store Store
 	// members is the host's store as the host handed it over, under no
 	// synthetic overlay: what answers whether an id is a real person.
-	members   Store
-	cfg       Config
-	authority *workcontext.Authority
-	src       sources
+	members Store
+	cfg     Config
+	// signing is the authority that mints now: one key at a time, replaced
+	// whole when the host promotes another (UseSigningKey).
+	signing atomic.Pointer[workcontext.Authority]
+	src     sources
 	// reaches caches each approved reach by its digest, indexed for
 	// enforcement (consentedReach); a digest names one reach for ever.
 	reaches reachCache
@@ -233,8 +235,34 @@ func New(store Store, cfg Config) (*Service, error) {
 	// them in reach (overlaid): a synthetic identity is suspended as a person is.
 	s := &Service{store: syntheticStore{store, cfg.SyntheticIdentities}, members: store, cfg: cfg}
 	s.src = sources{s: s}
-	s.authority = &workcontext.Authority{Issuer: cfg.Issuer, KeyID: cfg.KeyID, Signer: cfg.Signer, Revisions: s.src, Seals: s.src, MaxTTL: cfg.MaxTTL, Now: cfg.Clock}
+	s.signing.Store(s.minterFor(cfg.KeyID, cfg.Signer))
 	return s, nil
+}
+
+func (s *Service) minterFor(keyID string, signer crypto.Signer) *workcontext.Authority {
+	return &workcontext.Authority{Issuer: s.cfg.Issuer, KeyID: keyID, Signer: signer, Revisions: s.src, Seals: s.src, MaxTTL: s.cfg.MaxTTL, Now: s.cfg.Clock}
+}
+
+// minter is the authority that signs now. A caller reads it once per
+// issuance, so one capability is signed by one key whatever rotates meanwhile.
+func (s *Service) minter() *workcontext.Authority { return s.signing.Load() }
+
+// UseSigningKey makes keyID the key every capability is signed with from now
+// on: what a host calls when it promotes the next key of a rotation
+// (Keyring.Promote does). The host's verification keys must already publish
+// keyID, and must keep publishing the key it replaces for as long as a
+// capability signed by it may live (Config.MaxTTL); a host that uses a
+// Keyring gets both. Nothing issued before is touched: it verifies for as
+// long as its key stays published.
+func (s *Service) UseSigningKey(keyID string, signer crypto.Signer) error {
+	if keyID == "" || signer == nil {
+		return errors.New("authority: a signing key is a key id and a signer")
+	}
+	if _, _, err := workcontext.MarshalVerificationKey(signer.Public()); err != nil {
+		return fmt.Errorf("authority: signing key %s: %w", keyID, err)
+	}
+	s.signing.Store(s.minterFor(keyID, signer))
+	return nil
 }
 
 // journal records e in tx, when the host journals.

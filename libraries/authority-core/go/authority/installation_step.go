@@ -51,7 +51,7 @@ func (s *Service) IssueInstallationStep(ctx context.Context, attempt Installatio
 	if src.attempt != attempt {
 		return Issued{}, domain.NotNow("installation step attempt changed")
 	}
-	minter := *s.authority
+	minter := *s.minter()
 	minter.Seals = src
 	minter.Now = func() time.Time { return now }
 	token, claims, err := minter.Start(ctx, workcontext.StartInput{

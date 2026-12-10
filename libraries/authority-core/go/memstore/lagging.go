@@ -28,7 +28,7 @@ func Lagging(s *Store) *Lagged { return &Lagged{primary: s} }
 func (l *Lagged) Freeze() {
 	l.primary.mu.RLock()
 	frozen := &Store{access: maps.Clone(l.primary.access), accessRevisions: maps.Clone(l.primary.accessRevisions),
-		sequence: l.primary.sequence, epoch: l.primary.epoch}
+		sequence: l.primary.sequence, epoch: l.primary.epoch, writer: l.primary.writer}
 	l.primary.mu.RUnlock()
 	l.mu.Lock()
 	l.frozen = frozen

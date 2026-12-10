@@ -49,6 +49,18 @@ type Store struct {
 	// process (access.Sequence).
 	sequence uint64
 	epoch    [16]byte
+	// writer, when the store was opened on a journal (Open), takes every
+	// commit before it stands; restored says that journal already held state.
+	writer   *Writer
+	restored bool
+	// marks are the host's journaled flags (Mark); undo is what a failed
+	// transaction puts back beyond the snapshot (PutMember).
+	marks map[string]bool
+	undo  []func()
+	// records are the host's journaled records (RecordWriter).
+	records map[string][]byte
+	// seeding holds every commit back until Seed journals them as one.
+	seeding bool
 }
 
 // New is an empty store.
@@ -60,32 +72,62 @@ func New() *Store {
 		revisions: map[string]uint64{}, personEpochs: map[string]uint64{}, grantEpochs: map[string]uint64{},
 		ownerAware: map[string]uint64{}, delegations: map[string]domain.Delegation{}, tombstones: map[string]domain.Tombstone{},
 		clients: map[string]domain.Client{}, teams: map[string]map[string]bool{}, approved: map[string]domain.Module{},
-		views: map[string]domain.RoleView{}, suspensions: map[string]domain.Suspension{},
+		views: map[string]domain.RoleView{}, suspensions: map[string]domain.Suspension{}, marks: map[string]bool{}, records: map[string][]byte{},
 		access: map[domain.AccessKey]domain.AccessGrant{}, accessRevisions: map[string]uint64{},
 	}
 }
 
 var _ authority.Store = (*Store)(nil)
 
-// Read runs fn under the read lock.
+// Read runs fn under the read lock. A journaled store that stopped serving
+// answers why, and reads nothing.
 func (s *Store) Read(_ context.Context, fn func(authority.Tx) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if err := s.stopped(); err != nil {
+		return err
+	}
 	return fn(tx{s: s})
 }
 
 // Write runs fn under the write lock, as one transaction: when fn fails or
-// panics, every write it made is undone.
-func (s *Store) Write(_ context.Context, fn func(authority.Tx) error) (err error) {
+// panics, or the journal does not take the commit, every write it made is
+// undone.
+//
+// A caller that has already walked away starts nothing: its work is shed
+// here, before a transaction is opened, and not in the middle of a commit
+// (which runs to its end whatever the caller does). A write does not wait
+// on the journal's lease, as a read does: it is fenced by the commit itself,
+// which goes through the session that holds the journal and over the
+// sequence before it, so a writer that lost its hold commits nothing, and a
+// revocation queued behind a slow commit commits when its turn comes
+// instead of being refused because a heartbeat was late.
+func (s *Store) Write(ctx context.Context, fn func(authority.Tx) error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("memstore: the caller left before the transaction began, so nothing was written: %w", err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.writer != nil {
+		if err := s.writer.Stopped(); err != nil {
+			return err
+		}
+	}
 	before, committed := s.snapshot(), false
+	s.undo = nil
 	defer func() {
 		if !committed {
 			s.restore(before)
+			for n := len(s.undo) - 1; n >= 0; n-- {
+				s.undo[n]()
+			}
 		}
+		s.undo = nil
 	}()
 	if err = fn(tx{s: s, write: true}); err != nil {
+		return err
+	}
+	if err = s.persist(ctx); err != nil {
 		return err
 	}
 	committed = true
@@ -112,6 +154,8 @@ type state struct {
 	suspensionOrder []string
 	access          map[domain.AccessKey]domain.AccessGrant
 	accessRevisions map[string]uint64
+	marks           map[string]bool
+	records         map[string][]byte
 }
 
 func (s *Store) snapshot() state {
@@ -123,7 +167,7 @@ func (s *Store) snapshot() state {
 		revisions: maps.Clone(s.revisions), personEpochs: maps.Clone(s.personEpochs), grantEpochs: maps.Clone(s.grantEpochs),
 		ownerAware: maps.Clone(s.ownerAware), delegations: maps.Clone(s.delegations), tombstones: maps.Clone(s.tombstones), clients: maps.Clone(s.clients),
 		approved: maps.Clone(s.approved), views: maps.Clone(s.views), suspensions: maps.Clone(s.suspensions), suspensionOrder: s.suspensionOrder,
-		access: maps.Clone(s.access), accessRevisions: maps.Clone(s.accessRevisions)}
+		access: maps.Clone(s.access), accessRevisions: maps.Clone(s.accessRevisions), marks: maps.Clone(s.marks), records: maps.Clone(s.records)}
 }
 
 func (s *Store) restore(b state) {
@@ -135,6 +179,8 @@ func (s *Store) restore(b state) {
 	s.views = b.views
 	s.suspensions, s.suspensionOrder = b.suspensions, b.suspensionOrder
 	s.access, s.accessRevisions = b.access, b.accessRevisions
+	s.marks = b.marks
+	s.records = b.records
 }
 
 // PutOrganization, PutPerson and DeletePerson seed and change

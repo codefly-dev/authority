@@ -164,6 +164,11 @@ type Credential struct {
 	ID        string
 	IssuedAt  time.Time
 	ExpiresAt time.Time
+	// BoundKey is the Ed25519 public key the credential's issuer bound it to,
+	// when it bound one: the issuer vouches that the workload instance holds
+	// the private half. A host registering a key for the workload admits
+	// this one alone under this credential. Nil: the credential binds no key.
+	BoundKey []byte
 }
 
 // Attestation is one mechanism's proof of one declared workload.

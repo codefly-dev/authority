@@ -35,12 +35,15 @@ populated-parent fixture or cross-host conformance coverage.
 
 | State | Where | Across a restart |
 |---|---|---|
-| who exists, what they hold, what is installed by fixture | `code/fixtures/<name>.yaml`, selected by the run | re-read: fixture, not state |
-| the composition: each module's manifest, generation and bindings | memory, re-delivered by the run | re-delivered |
-| sessions, delegations, installations and role grants made at runtime | memory (the core's `memstore`) | forgotten |
+| who exists, what they hold, what is installed by fixture | `code/fixtures/<name>.yaml`, selected by the run; with `DURABILITY=store` the fixture seeds **the store** once, when it is empty | re-read by default: fixture, not state. With `DURABILITY=store` **kept as it was changed**: a role revoked, an installation uninstalled, a team or the organisation left are not brought back, and a fixture edited since adds nothing |
+| the composition: each module's manifest, generation and bindings | memory, re-delivered by the run; with `DURABILITY=store` what was admitted of each delivery (its generation, its workloads, a withdrawal) is in **the store** | re-delivered. By default the first delivery after a restart is decided as if none came before; with `DURABILITY=store` **as before the restart**: a withdrawal stays terminal and a dropped service stays refused |
+| delegations and their revocations, suspensions, installations and what each owns, role grants, revisions, role views and access grants made at runtime | memory (the core's `memstore`) by default; **the store**, `authority_state`, with `host-profile` `DURABILITY=store` | forgotten by default; **kept** with `DURABILITY=store` |
+| single-use capabilities already spent | memory by default; **the store**, `spent_capabilities`, with `DURABILITY=store` | forgotten by default; **kept** with `DURABILITY=store` |
+| the hop's registered admission keys and each instance's pin | memory by default; **the store** with `DURABILITY=store` | forgotten by default; **kept** until each lease lapses |
+| sessions, and the signing key | memory; the sessions *ended* are in **the store** with `DURABILITY=store` | forgotten: people sign in again, and nothing issued before verifies. An ended session stays ended |
 | **approvals**: a person's consent to one exact artifact for one installation | **the module's [store](../store/README.md)**, `approvals` table, when the run composes it; memory otherwise | **kept**: a run of the approved artifact is answered after a restart, and a revoked one stays refused |
 
-**How it chooses.** `code/work.go` (`approvalsFor`) reads the store's
+**How it chooses.** `code/work.go` (`storeFor`) reads the store's
 `postgres/read-write-connection` secret through the SDK. Delivered: approvals
 are `pkg/infra/postgres`, as the runtime role `app_authority` (read, insert,
 update, never delete), and the boot log says `approvals persist in the
@@ -480,6 +483,46 @@ enabling v2, test the largest expected signed context and its companion
 metadata through every client, proxy and server on the request path. The
 required limit depends on the claims and other headers that travel with them.
 
+### Host profile
+
+`configurations/local/host-profile.env` states what a run asks beyond the
+local profile; the shipped values are the local profile, and a run that
+delivers none boots the same way. `DURABILITY=store` keeps the authority's
+records, the spent single-use capabilities and the hop's registrations in the
+module's store (it refuses to boot when the run composes no store);
+`REQUIRE_BOUND_ADMISSION_KEY=true` refuses a hop credential that binds no
+admission key; `SIGNING_KEY_ROTATION=<duration>` rotates the Work Context
+signing key every period with an overlap (`never` by default). An unknown
+value prevents startup.
+
+With `DURABILITY=store` one process serves the store: a second local
+authority started on it refuses to boot, and one that loses its session with
+the store, or cannot learn whether a commit was applied, refuses everything
+and ends its process, so the supervisor's next start opens on the store
+again. It serves only while its hold on the store was confirmed within 2.5
+seconds; a start after one that did not end in order waits 5. It needs a
+session of its own on PostgreSQL and refuses to start behind a pooler in
+transaction mode. A start reads the deliveries it kept again, so a
+declaration this binary reads more narrowly is narrowed at once; a module
+the store holds in-process that the composition no longer states so is
+refused alone, named at boot, and everything else is served. A start is one
+commit of the store; a fixture that differs
+from what the store was seeded from is named at boot and not applied.
+[docs/production-profile.md](../../../../docs/production-profile.md) lists
+what survives a restart and what does not.
+[docs/production-profile.md](../../../../docs/production-profile.md) states
+what each is for and what a production host needs beyond both.
+
+A fixture may state identity-provider groups that feed teams:
+
+```yaml
+groups:
+  - {organization: acme, id: idp-finance, team: finance, members: [maya]}
+```
+
+A team a group feeds holds exactly the group's people, whatever `teams:` says
+of it, and this host's own membership calls refuse it.
+
 ## Work nobody is present for, and the two optional interfaces
 
 **Synthetic identities and agent tools** are fixture keys, absent from the
@@ -521,3 +564,9 @@ The host keeps the newest 4096 decisions of the core in memory
 They are not authority: neither plugin holds the issuer. A module's events
 and the notifications it asked for are kept in memory, the newest 1024 of
 each (`State.AuditEvents`, `State.Notifications`), and forgotten at a restart.
+
+With `DURABILITY=store` the synthetic identities, the agent tool declarations
+and the bounds mode are kept in the store as they stand, and the fixture's
+are applied to an empty store only: an identity removed while the host ran is
+not configured again by the next start, and its grants are gone. The
+decisions, audit events and notifications are memory with either setting.

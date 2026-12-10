@@ -295,3 +295,25 @@ func (s *Service) ListRoleGrants(ctx context.Context, caller Person, organizatio
 func (s *Service) PersonChanged(ctx context.Context, person string) error {
 	return s.store.Write(ctx, func(tx Tx) error { return tx.BumpPersonEpoch(person) })
 }
+
+// PeopleChangedWith is PersonChanged for a host whose directory is the
+// authority's store: change writes what changed about the people (a team
+// left, a membership ended) and answers them, in the transaction that ends
+// what each was issued. Both commit or neither does, so no process death
+// leaves a membership changed and a capability alive.
+func (s *Service) PeopleChangedWith(ctx context.Context, change func(Tx) (people []string, err error)) error {
+	return s.store.Write(ctx, func(tx Tx) error {
+		// The host writes its directory through the transaction its own
+		// store opened, under the overlay of synthetic identities.
+		people, err := change(underOverlay(tx))
+		if err != nil {
+			return err
+		}
+		for _, person := range people {
+			if err := tx.BumpPersonEpoch(person); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

@@ -2677,6 +2677,57 @@ shared core's tests (`unattended_composition_test.go`).
 and what it already minted lives out its window (fifteen minutes at most)
 unless the identity or the minter is suspended.
 
+## The production host profile (2026-12-08)
+
+What a host that serves real people adds to what the local authority does is
+stated in [docs/production-profile.md](docs/production-profile.md), with the
+cases that hold a host to it (`conformance.RunProduction`). In short:
+
+- **Tokens (decided).** Every host issues Work Contexts; the contract's token
+  format does not change. A production host holds the signing key in a key
+  service, behind a `crypto.Signer`, in either suite the contract admits
+  (Ed25519, ML-DSA-87).
+- **Keys.** `authority.Keyring` publishes the next, current and previous key
+  versions through `Keys`: a key is published before it signs, the one it
+  replaces verifies while it stays published, and a withdrawn one verifies
+  nothing at the authority from its next `Check` (a verifier that holds the
+  key set, as the hop does, refuses it once it has read `Keys` again: within
+  five minutes, fifteen when the authority cannot be read). The rotation is
+  one procedure, `Keyring.Rotate`, which the local authority runs when its
+  `host-profile` states `SIGNING_KEY_ROTATION`.
+- **Durable state.** Installations, what they own and the spent single-use
+  capabilities survive a restart. The local authority keeps them in memory by
+  default and in its own store with `host-profile` `DURABILITY=store`
+  (`memstore.Open`, the store's migration 2): this is the durable ownership
+  the 0.3.1 note above says a host keeps. With it the state after a restart
+  is the state before it: the fixture seeds an empty store once and brings
+  back nothing an administrator removed; ended sessions, suspensions, a
+  delegation's revocation and approved dependencies are kept; identity is
+  changed in the transaction that ends what the person was issued; and one
+  process serves the store (a second is refused, and one that loses its hold
+  or cannot learn whether a commit was applied stops and ends, so a
+  revocation is never the write that stays refused). A start is one commit,
+  so one that dies leaves the store empty and never half-seeded; what was
+  delivered and withdrawn is kept; the store serves only while its hold was
+  confirmed within 2.5 seconds, and a successor waits 5. It is a restartable
+  single-process reference host, not a production one: the signing key and
+  the open sessions are a run's own, there are no replicas and no real
+  sign-in, and the whole state is one image rewritten at every commit.
+- **The hop's admission key.** The window the 0.3.4 note above leaves open (a
+  captured hop credential registering first) is closed when the launcher
+  binds the key in the credential (`native.Subject.Key`):
+  `RegisterAdmissionKey` then admits that key and no other, and
+  `REQUIRE_BOUND_ADMISSION_KEY=true` refuses a credential that binds none.
+  The CLI does not bind it yet, so a local run's window is unchanged until it
+  does.
+- **Teams from the identity provider.** A host may feed teams from verified
+  groups through the core's `GroupSource` port
+  (`Service.ApplyVerifiedGroups`); a person removed from a group loses the
+  team's roles on the next check. Answers are ordered by a strictly
+  increasing version (an older one, or another answer at the version
+  applied, changes nothing), and a provider whose counter started again is
+  re-baselined by an administrator, journaled (`Service.RebaselineGroups`).
+
 ## Verify the authority
 
 Run `make verify` with Go, Node 24, uv, Docker, Codefly and access to the
@@ -2684,6 +2735,11 @@ playground's pinned modules and native agents. The edge UI package requires
 GitHub Packages read access through `NODE_AUTH_TOKEN`. Set `HOP_TEST_POSTGRES` to a
 disposable PostgreSQL connection URI usable by both pgx and asyncpg. The Go
 and Python replay-store suites create their test state there, as in CI.
+`AUTHORITY_STORE_TEST_DATABASE_URL`, an owner login that may create databases,
+runs the local authority's own store tests (approvals, the durable journal and
+replay store, the service restarted over its store, the production profile on
+Postgres); unset, those are skipped by name and the rest still runs, except
+in CI (`CI` set), where an unset variable fails the run.
 
 The gate checks every tracked Go module with vet and the race detector, the
 ordinary-build reach performance guard, both language clients, the role plan
@@ -2710,7 +2766,7 @@ exactly what it claims. The registry is one small file,
 | `core` | the authority and session interfaces: `Issue`, `Check`, `Keys`, delegations, the hop's admission keys, sign-in and `Current` | the core cases of `Run` / `RunParallel` | nothing |
 | `installations` | the installation and composition interfaces, role views and team casts, artifact approvals | the installations cases of `Run` / `RunParallel`, `RunSolutionPrincipalTarget`, `RunArtifacts` | `core` |
 | `access` | the access interface | `RunAccess`, and `RunAccessRevisions` for a host that serves revision minimums | `core`, `installations` |
-| `production` | what a real host adds: an identity provider behind the session interface, managed keys with rotation overlap, durable state | none yet | `core` |
+| `production` | what a real host adds: signing keys that rotate with an overlap, installations and spent single-use capabilities that survive a restart, teams fed by identity-provider groups ([docs/production-profile.md](docs/production-profile.md)) | `RunProduction` | `core`, `installations` |
 
 A host declares its claim once per test binary, because a test binary drives
 one host:
@@ -2759,15 +2815,30 @@ added without a profile fails by name when it runs, and
 `TestEveryCaseOfTheHostSuiteIsInOneProfile` fails first, from the source.
 
 **The local authority claims `core`, `installations` and `access`**
-(`modules/authority/services/local/code/plugins/registry_test/main_test.go`):
-what it passes today. It never claims `production`, by design.
+(`modules/authority/services/local/code/plugins/registry_test/main_test.go`),
+**and `production` only when it runs on its durable store**: when
+`AUTHORITY_STORE_TEST_DATABASE_URL` names a Postgres, the test binary claims
+it and `RunProduction` drives the local authority with its records and its
+replay store in that Postgres, as `host-profile` `DURABILITY=store` keeps
+them. CI names one, and a run in CI that names none fails before a test
+runs. Outside CI, without it, the claim is the first three and the
+production tests are skipped by name: the default local authority (memory)
+does not meet the restart cases and is never said to.
 
-**The `production` profile is registered and empty.** Its cases are the
-proposal's A6 (key rotation overlap, a restart that keeps installations and
-spent nonces) and arrive with that work: a new entry point registered in
-`suites` in `profiles.go`, or cases of `Run` registered in
-`profile_cases.go`. Until then no host can claim it, and
-`TestTheProductionProfileIsRegisteredAndHoldsNoCaseYet` says so.
+**The `production` profile holds ten cases** behind `RunProduction`: a key
+rotation that overlaps; a restart that keeps installations and spent
+single-use capabilities; one that brings back nothing that was removed (a
+revoked role, an uninstalled installation, a role the host's own seed gave);
+what was delivered and withdrawn held across a restart (a withdrawal stays
+terminal, a dropped service stays refused, a withdrawal is admitted after
+it); a session ended before a restart staying ended; a suspension standing and a
+lifted one staying lifted; a revoked delegation staying revoked; a second
+process over the durable state refused while the first serves; a person
+removed from an identity-provider group losing the team's roles on the next
+check; and the team holding what the provider last said across a restart.
+It holds none yet for
+sign-in by a real identity provider; `docs/production-profile.md` lists what
+no case holds.
 
 ### The build-time policy check
 
@@ -2803,7 +2874,7 @@ was written in it.
 
 [`docs/invariants.md`](docs/invariants.md) lists each security property the
 contract promises, its status (held, partly, open) and the conformance case
-or test that holds it: 48 today, 29 held, 11 partly, 8 open. The partly-held
+or test that holds it: 51 today, 31 held, 12 partly, 8 open. The partly-held
 and open rows say what is missing and where it is expected from.
 `TestTheInvariantCatalogueCitesWhatExists`
 (`libraries/conformance/go/catalogue_test.go`) fails when a cited case or
