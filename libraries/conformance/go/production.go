@@ -115,14 +115,22 @@ type RestartCase struct {
 	// return the second process serves them. One page is delivered after it
 	// returned, through the first process: the second serves that too.
 	Replica func(t *testing.T) grpc.ClientConnInterface
+	// StopFirst stops the first process, the one Connect answered, and
+	// leaves the second serving: required with Replica. The case ends with
+	// it, to hold that the second is a process of its own which decides
+	// from the store when the first is gone, and then asks Connect again,
+	// which answers a process that serves (the second is one).
+	StopFirst func(t *testing.T)
 	// ReplicaKeysWithin is the bound a host served by replicas declares on
 	// its signing keys: how long after the key service published, promoted
 	// or withdrew a key through one process another process may still not
 	// have learned of it. Everything else a replica answers from what the
 	// other wrote on its next call; keys are read from a key service, which
 	// a process may cache, so the host states for how long, as it states a
-	// freshness. Required with Replica, and more than zero: a host that
-	// reads its keys on every call declares the smallest wait it holds to.
+	// freshness. Required with Replica, more than zero (a host that reads
+	// its keys on every call declares the smallest wait it holds to) and at
+	// most ReplicaKeysCeiling, whatever the host: a withdrawn key that a
+	// process went on honouring for longer than that was not withdrawn.
 	ReplicaKeysWithin time.Duration
 	// Restart stops the host's process and starts it again over the same
 	// store, key service and replay store, with nothing else carried over.
@@ -150,6 +158,11 @@ type GroupTeamsCase struct {
 	RemoveFromGroup func(ctx context.Context, personID, group string) error
 	AddToGroup      func(ctx context.Context, personID, group string) error
 }
+
+// ReplicaKeysCeiling is the longest any host may declare for
+// RestartCase.ReplicaKeysWithin: sixty seconds, the ceiling a declared
+// freshness is held to by default (authority.DefaultMaxFreshness).
+const ReplicaKeysCeiling = 60 * time.Second
 
 // RunProduction proves a host meets the production profile: its cases,
 // each a named subtest on the one host Connect answers. The
@@ -696,6 +709,12 @@ func (p *production) secondProcess(t *testing.T) {
 		if r.ReplicaKeysWithin <= 0 {
 			t.Fatal("required production fixture missing: Restart.ReplicaKeysWithin, the bound a host served by replicas declares on how long a process may not have learned of a key another published, promoted or withdrew")
 		}
+		if r.ReplicaKeysWithin > ReplicaKeysCeiling {
+			t.Fatalf("Restart.ReplicaKeysWithin is %s, over the %s any host may declare: a key withdrawn through one process is refused by every other within that, whatever the host", r.ReplicaKeysWithin, ReplicaKeysCeiling)
+		}
+		if r.StopFirst == nil {
+			t.Fatal("required production fixture missing: Restart.StopFirst, which stops the first process and leaves the replica serving: without it nothing shows the replica is a process of its own")
+		}
 		p.replicas(t)
 		return
 	}
@@ -792,6 +811,18 @@ func (p *production) replicas(t *testing.T) {
 		_, err := at.c.call(p.ctx, authorityService, "Check", map[string]any{"token": token, "audience": module})
 		return err
 	}
+	// issueOn asks one process for the viewer's capability under a session
+	// already open: one opened before the change a step probes, or at the
+	// other process. A process that decides from what it learned when a
+	// session opened, or serves only the sessions it opened itself, passes
+	// every ask made under a fresh session of its own and fails these.
+	issueOn := func(at process, session context.Context, module string) (string, error) {
+		out, err := at.c.call(session, authorityService, "Issue", map[string]any{"person": map[string]any{}, "audience": module})
+		if err != nil {
+			return "", err
+		}
+		return str(out, "token"), nil
+	}
 	// listed is the organisation's installations as one process lists them
 	// to its administrator, by id: target, status, principal and revision.
 	listed := func(at process) map[string]protoreflect.Message {
@@ -862,6 +893,7 @@ func (p *production) replicas(t *testing.T) {
 	// A role revoked through one is refused by the other.
 	page, _ := installed(a, productionReplicaRevoked)
 	atPage := mustIssue(a, viewer, productionReplicaRevoked)
+	older := signIn(b, viewer)
 	role(a, false, page, person)
 	if code := grpcCode(check(b, atPage, productionReplicaRevoked)); code != codes.PermissionDenied {
 		t.Fatalf("a capability whose role was revoked through the first process is answered %s by the second", code)
@@ -869,14 +901,21 @@ func (p *production) replicas(t *testing.T) {
 	if _, err := issue(b, viewer, productionReplicaRevoked); grpcCode(err) != codes.PermissionDenied {
 		t.Fatalf("the viewer, whose role was revoked through the first process, is answered %v by the second", err)
 	}
+	if _, err := issueOn(b, older, productionReplicaRevoked); grpcCode(err) != codes.PermissionDenied {
+		t.Fatalf("under a session opened at the second process before the role was revoked through the first, the viewer is answered %v by the second", err)
+	}
 	role(b, true, page, person)
 	atPage = mustIssue(a, viewer, productionReplicaRevoked)
+	older = signIn(a, viewer)
 	role(b, false, page, person)
 	if code := grpcCode(check(a, atPage, productionReplicaRevoked)); code != codes.PermissionDenied {
 		t.Fatalf("a capability whose role was revoked through the second process is answered %s by the first", code)
 	}
 	if _, err := issue(a, viewer, productionReplicaRevoked); grpcCode(err) != codes.PermissionDenied {
 		t.Fatalf("the viewer, whose role was revoked through the second process, is answered %v by the first", err)
+	}
+	if _, err := issueOn(a, older, productionReplicaRevoked); grpcCode(err) != codes.PermissionDenied {
+		t.Fatalf("under a session opened at the first process before the role was revoked through the second, the viewer is answered %v by the first", err)
 	}
 	if err := check(b, held, productionModule); err != nil {
 		t.Fatalf("revoking a role on one installation ended a capability held at another: %v", err)
@@ -887,9 +926,17 @@ func (p *production) replicas(t *testing.T) {
 	// through the second frees the first.
 	subject := map[string]any{"kind": "SUSPENSION_SUBJECT_KIND_PERSON", "id": person}
 	t.Cleanup(func() {
-		_, _ = first.call(signIn(a, p.f.Host.AdminToken), authorityService, "Resume", map[string]any{"subject": subject, "reason": "conformance: lifted"})
+		// Through whichever process still answers: the first is stopped
+		// by the end of the case.
+		for _, at := range []process{b, a} {
+			if admin, err := at.c.call(p.ctx, sessionService, "SignIn", map[string]any{"fixture_token": p.f.Host.AdminToken}); err == nil {
+				_, _ = at.c.call(as(p.ctx, admin), authorityService, "Resume", map[string]any{"subject": subject, "reason": "conformance: lifted"})
+				return
+			}
+		}
 	})
 	first.must(t, signIn(a, p.f.Host.AdminToken), authorityService, "Suspend", map[string]any{"subject": subject, "reason": suspensionWhy})
+	suspendedRefusal(t, "at the first process, Check of what a person it suspended held", check(a, held, productionModule))
 	suspendedRefusal(t, "at the second process, Check of what a person suspended through the first held", check(b, held, productionModule))
 	for _, at := range []process{a, b} {
 		if _, err := at.c.call(p.ctx, sessionService, "SignIn", map[string]any{"fixture_token": viewer}); err == nil {
@@ -899,6 +946,9 @@ func (p *production) replicas(t *testing.T) {
 	second.must(t, signIn(b, p.f.Host.AdminToken), authorityService, "Resume", map[string]any{"subject": subject, "reason": "conformance: lifted"})
 	if err := check(a, held, productionModule); err != nil {
 		t.Fatalf("a suspension lifted through the second process still stops the first: %v", err)
+	}
+	if err := check(b, held, productionModule); err != nil {
+		t.Fatalf("a suspension lifted through the second process still stops the second: %v", err)
 	}
 
 	// A delegation revoked through one stands at neither.
@@ -947,12 +997,20 @@ func (p *production) replicas(t *testing.T) {
 
 	// An installation uninstalled through the first issues nothing at the
 	// second.
-	if _, err := issue(b, viewer, productionReplicaUninstalled); err != nil {
+	atUninstalled, err := issue(b, viewer, productionReplicaUninstalled)
+	if err != nil {
 		t.Fatalf("the viewer holds nothing at %s, asked of the second process, before it is uninstalled: %v", productionReplicaUninstalled, err)
 	}
+	older = signIn(b, viewer)
 	uninstalled, _ := installed(a, productionReplicaUninstalled)
 	if err := r.Uninstall(p.ctx, uninstalled); err != nil {
 		t.Fatalf("Uninstall: %v", err)
+	}
+	if err := check(b, atUninstalled, productionReplicaUninstalled); err == nil {
+		t.Fatalf("the second process admits a capability at %s, which was uninstalled through the first", productionReplicaUninstalled)
+	}
+	if _, err := issueOn(b, older, productionReplicaUninstalled); err == nil {
+		t.Fatalf("under a session opened before the uninstall, the second process issues at %s, which was uninstalled through the first", productionReplicaUninstalled)
 	}
 	if _, err := issue(b, viewer, productionReplicaUninstalled); err == nil {
 		t.Fatalf("the second process issues at %s, which was uninstalled through the first", productionReplicaUninstalled)
@@ -965,11 +1023,18 @@ func (p *production) replicas(t *testing.T) {
 	// A page delivered through the first process after the second started
 	// is served by the second as by the first.
 	lateKind := strings.ReplaceAll(productionReplicaLate, "conformance-", "conformance.")
+	older = signIn(b, viewer)
 	p.c.deliverPageWithMethods(t, p.ctx, p.f.Host, productionReplicaLate, 1, []string{lateKind},
 		[]any{map[string]any{"method": "/conformance.Production/Read", "requires": []any{scopeAsk(lateKind, []string{"read"}, nil)}}}, viewer, "read")
-	atLate, err := issue(b, viewer, productionReplicaLate)
+	// The call that is the second process's next after the delivery: under
+	// a session it opened before the page existed, so nothing but this ask
+	// could have told it of the page.
+	atLate, err := issueOn(b, older, productionReplicaLate)
 	if err != nil {
-		t.Fatalf("the second process issues nothing at a page delivered through the first after it started: %v: a replica decides from what the store holds now, and not from what it composed when it started", err)
+		t.Fatalf("the second process issues nothing at a page delivered through the first after it started, asked under a session opened before the delivery: %v: a replica decides from what the store holds now, and not from what it composed when it started or when a session opened", err)
+	}
+	if _, err := issue(b, viewer, productionReplicaLate); err != nil {
+		t.Fatalf("the second process issues nothing at a page delivered through the first after it started: %v", err)
 	}
 	if err := check(a, atLate, productionReplicaLate); err != nil {
 		t.Fatalf("the first process refuses what the second issued at a page delivered after the second started: %v", err)
@@ -980,6 +1045,7 @@ func (p *production) replicas(t *testing.T) {
 	agree("after a page was delivered through the first process")
 
 	// Withdrawn through the first, it is refused by the second.
+	older = signIn(b, viewer)
 	if err := p.manifest(productionReplicaLate, 2, true); err != nil {
 		t.Fatalf("withdrawing %s through the first process: %v", productionReplicaLate, err)
 	}
@@ -988,6 +1054,9 @@ func (p *production) replicas(t *testing.T) {
 	}
 	if _, err := issue(b, viewer, productionReplicaLate); err == nil {
 		t.Fatalf("the second process issues at %s, which was withdrawn through the first", productionReplicaLate)
+	}
+	if _, err := issueOn(b, older, productionReplicaLate); err == nil {
+		t.Fatalf("under a session opened before the withdrawal, the second process issues at %s, which was withdrawn through the first", productionReplicaLate)
 	}
 	agree("after the withdrawal")
 
@@ -1006,6 +1075,20 @@ func (p *production) replicas(t *testing.T) {
 		at.c.must(t, session, sessionService, "End", map[string]any{})
 		if code := grpcCode(check(other, str(out, "token"), productionModule)); code != codes.Unauthenticated {
 			t.Fatalf("a capability of a session ended through %s is answered %s at %s", at.name, code, other.name)
+		}
+	}
+
+	// A session is the host's, not a process's: one opened at either serves
+	// at the other, and ended at either is refused at the other.
+	for _, across := range [][2]process{{a, b}, {b, a}} {
+		at, other := across[0], across[1]
+		opened := as(p.ctx, at.c.must(t, p.ctx, sessionService, "SignIn", map[string]any{"fixture_token": viewer}))
+		if _, err := issueOn(other, opened, productionModule); err != nil {
+			t.Fatalf("a session opened at %s issues nothing at %s: %v: replicas serve one host's sessions, whichever of them opened one", at.name, other.name, err)
+		}
+		at.c.must(t, opened, sessionService, "End", map[string]any{})
+		if _, err := issueOn(other, opened, productionModule); err == nil {
+			t.Fatalf("a session ended at %s still issues at %s", at.name, other.name)
 		}
 	}
 
@@ -1060,16 +1143,37 @@ func (p *production) replicas(t *testing.T) {
 	if err := k.Withdraw(p.ctx, previous); err != nil {
 		t.Fatalf("Withdraw(%s): %v", previous, err)
 	}
-	within("the second process still publishes a key withdrawn through the first, or admits what it signed,", func() bool {
-		return !slices.Contains(publishedAt(b), previous) && grpcCode(check(b, before, productionModule)) == codes.Unauthenticated
-	})
+	for _, at := range []process{a, b} {
+		within(at.name+" still publishes a withdrawn key, or admits what it signed,", func() bool {
+			return !slices.Contains(publishedAt(at), previous) && grpcCode(check(at, before, productionModule)) == codes.Unauthenticated
+		})
+	}
 
 	// Both go on serving what nobody removed.
+	var standing2 string
 	for _, at := range []process{a, b} {
-		if err := check(at, mustIssue(at, viewer, productionModule), productionModule); err != nil {
+		standing2 = mustIssue(at, viewer, productionModule)
+		if err := check(at, standing2, productionModule); err != nil {
 			t.Fatalf("after the case %s refuses what it issues on a role nobody revoked: %v", at.name, err)
 		}
 	}
+
+	// The second process is a process of its own: the first is stopped, and
+	// the second goes on deciding from the store, what stands and what was
+	// revoked alike. A host one process serves that answered a second
+	// connection to itself for a replica has nothing left to answer here.
+	r.StopFirst(t)
+	if err := check(b, standing2, productionModule); err != nil {
+		t.Fatalf("once the first process is stopped, the second refuses a capability that stands: %v: a replica is a process of its own, deciding from the store", err)
+	}
+	if _, err := issue(b, viewer, productionModule); err != nil {
+		t.Fatalf("once the first process is stopped, the second issues nothing: %v", err)
+	}
+	if err := check(b, atPage, productionReplicaRevoked); err == nil {
+		t.Fatal("once the first process is stopped, the second admits a capability whose role was revoked")
+	}
+	// The cases that follow run on whichever process serves now.
+	p.connect(t)
 }
 
 // restartGroups is a team fed by an identity-provider group, across a

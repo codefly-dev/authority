@@ -26,6 +26,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -56,7 +57,20 @@ type replicaFault struct {
 	stale staleness
 	// audience narrows absent to one page.
 	audience string
+	// sessions narrows the fault to calls made under some sessions: a
+	// process that is wrong only about those passes every ask made under a
+	// session it opened itself, after the change.
+	sessions sessionRule
 }
+
+type sessionRule int
+
+const (
+	// anySession: the fault does not look at the session.
+	anySession sessionRule = iota
+	// openedBefore: sessions opened before the event that arms the fault.
+	openedBefore
+)
 
 type staleness int
 
@@ -77,6 +91,8 @@ const (
 	ahead
 	// rewinds lists every installation at revision zero.
 	rewinds
+	// refusesForeignSession serves only the sessions it opened itself.
+	refusesForeignSession
 )
 
 // replicaFaults is every property of the replica case, each broken once.
@@ -121,6 +137,30 @@ var replicaFaults = []replicaFault{
 		want: "went backwards"},
 	{name: "the second never heard of a page delivered after it started", process: "second", method: "Issue", stale: absent, audience: "conformance-production-replica-late",
 		want: "the second process issues nothing at a page delivered through the first after it started"},
+	{name: "the second serves a page delivered after it started only to sessions opened since", process: "second", method: "Issue", after: "late page", nth: 1, stale: absent, audience: "conformance-production-replica-late", sessions: openedBefore,
+		want: "asked under a session opened before the delivery"},
+	{name: "the second decides a revoked role from what a session knew when it opened", process: "second", method: "Issue", after: "RevokeRole", nth: 1, stale: replays, sessions: openedBefore,
+		want: "under a session opened at the second process before the role was revoked through the first"},
+	{name: "the first decides a revoked role from what a session knew when it opened", process: "first", method: "Issue", after: "RevokeRole", nth: 2, stale: replays, sessions: openedBefore,
+		want: "under a session opened at the first process before the role was revoked through the second"},
+	{name: "the second still stops a person it resumed", process: "second", method: "Check", after: "Resume", nth: 1, stale: lastRefusal,
+		want: "a suspension lifted through the second process still stops the second"},
+	{name: "the second admits a capability at an installation uninstalled through the first", process: "second", method: "Check", after: "Uninstall", nth: 1, stale: admits,
+		want: "the second process admits a capability at conformance-production-replica-uninstalled, which was uninstalled through the first"},
+	{name: "the second issues at an uninstalled installation to sessions opened before", process: "second", method: "Issue", after: "Uninstall", nth: 1, stale: replays, sessions: openedBefore,
+		want: "under a session opened before the uninstall"},
+	{name: "the second issues at a withdrawn page to sessions opened before", process: "second", method: "Issue", after: "withdrawal", nth: 1, stale: replays, sessions: openedBefore,
+		want: "under a session opened before the withdrawal"},
+	{name: "the second serves only the sessions it opened", process: "second", method: "Issue", stale: refusesForeignSession,
+		want: "a session opened at the first process issues nothing at the second process"},
+	{name: "the first serves only the sessions it opened", process: "first", method: "Issue", stale: refusesForeignSession,
+		want: "a session opened at the second process issues nothing at the first process"},
+	{name: "the second issues to a session ended at the first", process: "second", method: "Issue", after: "End", nth: 3, stale: replays,
+		want: "a session ended at the first process still issues at the second process"},
+	{name: "the first issues to a session ended at the second", process: "first", method: "Issue", after: "End", nth: 4, stale: replays,
+		want: "a session ended at the second process still issues at the first process"},
+	{name: "the first still admits what a withdrawn key signed", process: "first", method: "Check", after: "Withdraw", nth: 1, stale: admits,
+		want: "the first process still publishes a withdrawn key, or admits what it signed, within"},
 	{name: "the second refuses what the first issued at a page delivered after it started", process: "second", method: "Check", stale: absent, audience: "conformance-production-replica-late",
 		want: "the second process refuses what the first issued at a page delivered after the second started"},
 	{name: "the second admits a capability at a page withdrawn through the first", process: "second", method: "Check", after: "withdrawal", nth: 1, stale: admits,
@@ -136,17 +176,20 @@ var replicaFaults = []replicaFault{
 	{name: "the second goes on signing with the key before the promotion", process: "second", method: "Issue", after: "Promote", nth: 1, stale: replays,
 		want: "the second process does not sign with the key promoted through the first within"},
 	{name: "the second still publishes a withdrawn key", process: "second", method: "Keys", after: "Withdraw", nth: 1, stale: replays,
-		want: "the second process still publishes a key withdrawn through the first, or admits what it signed, within"},
+		want: "the second process still publishes a withdrawn key, or admits what it signed, within"},
 	{name: "the second still admits what a withdrawn key signed", process: "second", method: "Check", after: "Withdraw", nth: 1, stale: admits,
-		want: "the second process still publishes a key withdrawn through the first, or admits what it signed, within"},
+		want: "the second process still publishes a withdrawn key, or admits what it signed, within"},
 }
 
 // Fixtures a host must not get past, and a pair that shares nothing.
 var replicaMisuses = map[string]string{
-	"a pair that shares no state":                       "when the second process starts",
-	"a fixture that names both a refusal and a replica": "exactly one of Restart.SecondProcess",
-	"a fixture that names neither":                      "exactly one of Restart.SecondProcess",
-	"a replica fixture that declares no bound on keys":  "Restart.ReplicaKeysWithin",
+	"a pair that shares no state":                                    "when the second process starts",
+	"a fixture that names both a refusal and a replica":              "exactly one of Restart.SecondProcess",
+	"a fixture that names neither":                                   "exactly one of Restart.SecondProcess",
+	"a replica fixture that declares no bound on keys":               "Restart.ReplicaKeysWithin",
+	"a replica fixture that declares a bound over what any host may": "over the 1m0s any host may declare",
+	"a replica fixture that cannot stop the first process":           "Restart.StopFirst",
+	"a replica that is the first process over again":                 "once the first process is stopped",
 }
 
 // replicaPair is two connections to a host, watched: what was asked and
@@ -160,18 +203,45 @@ type replicaPair struct {
 	stands   map[string]string
 	refusals map[string]error
 	answers  map[string][]byte
+	// calls counts what the pair has seen, in order; seenAt is that count
+	// when an event happened, each time; sessions is every session opened,
+	// by its bearer: where, and at which count.
+	calls    int
+	seenAt   map[string][]int
+	sessions map[string]opened
+}
+
+// opened is where and when a session was opened.
+type opened struct {
+	process string
+	at      int
 }
 
 func (p *replicaPair) saw(event string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.seen[event]++
+	p.happened(event)
 }
 
-// armed is whether the fault applies to method asked of process now.
-func (p *replicaPair) armed(process, method string) bool {
+// happened counts event. Caller holds mu.
+func (p *replicaPair) happened(event string) {
+	p.calls++
+	p.seen[event]++
+	p.seenAt[event] = append(p.seenAt[event], p.calls)
+}
+
+// armed is whether the fault applies to method asked of process now, under
+// the session bearer names.
+func (p *replicaPair) armed(process, method, bearer string) bool {
 	f := p.fault
-	return f != nil && f.method == method && (f.process == process || f.process == "both") && (f.after == "" || p.seen[f.after] >= f.nth)
+	if f == nil || f.method != method || (f.process != process && f.process != "both") || (f.after != "" && p.seen[f.after] < f.nth) {
+		return false
+	}
+	if f.sessions == openedBefore {
+		session, known := p.sessions[bearer]
+		return known && f.after != "" && session.at < p.seenAt[f.after][f.nth-1]
+	}
+	return true
 }
 
 // watched is one process's connection, as the pair watches it.
@@ -209,11 +279,20 @@ func (w *watched) Invoke(ctx context.Context, full string, args, reply any, opts
 	method := full[strings.LastIndex(full, "/")+1:]
 	request, answer := args.(proto.Message), reply.(proto.Message)
 	p := w.pair
+	bearer := ""
+	if md, ok := metadata.FromOutgoingContext(ctx); ok && len(md.Get("authorization")) > 0 {
+		bearer = strings.TrimPrefix(md.Get("authorization")[0], "Bearer ")
+	}
 	p.mu.Lock()
-	armed := p.armed(w.process, method)
+	armed := p.armed(w.process, method, bearer)
 	if armed {
 		f, token := p.fault, text(request, "token")
 		switch f.stale {
+		case refusesForeignSession:
+			if session, known := p.sessions[bearer]; known && session.process != w.process {
+				p.mu.Unlock()
+				return status.Error(codes.Unauthenticated, "this process opened no such session")
+			}
 		case admits:
 			if _, stands := p.stands[token]; stands {
 				p.mu.Unlock()
@@ -225,7 +304,7 @@ func (w *watched) Invoke(ctx context.Context, full string, args, reply any, opts
 				return status.Error(codes.Unauthenticated, "this process issued no such capability")
 			}
 		case lastRefusal:
-			if err := p.refusals[token]; err != nil {
+			if err := p.refusals[w.process+" "+token]; err != nil {
 				p.mu.Unlock()
 				return err
 			}
@@ -249,12 +328,12 @@ func (w *watched) Invoke(ctx context.Context, full string, args, reply any, opts
 	if !armed {
 		switch {
 		case err != nil && method == "Check":
-			p.refusals[text(request, "token")] = err
+			p.refusals[w.process+" "+text(request, "token")] = err
 		case err == nil && method == "Check":
 			if _, known := p.stands[text(request, "token")]; !known {
 				p.stands[text(request, "token")] = ""
 			}
-			delete(p.refusals, text(request, "token"))
+			delete(p.refusals, w.process+" "+text(request, "token"))
 		case err == nil && method == "Issue":
 			p.stands[text(answer, "token")] = w.process
 		}
@@ -283,7 +362,10 @@ func (w *watched) Invoke(ctx context.Context, full string, args, reply any, opts
 		}
 	}
 	if err == nil {
-		p.seen[method]++
+		p.happened(method)
+		if method == "SignIn" {
+			p.sessions[text(answer, "bearer")] = opened{process: w.process, at: p.calls}
+		}
 	}
 	return err
 }
@@ -296,7 +378,8 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 	if !child {
 		t.Skip("run by TestTheReplicaCaseFailsForEveryPropertyABrokenPairBreaks, one fault a process")
 	}
-	pair := &replicaPair{seen: map[string]int{}, stands: map[string]string{}, refusals: map[string]error{}, answers: map[string][]byte{}}
+	pair := &replicaPair{seen: map[string]int{}, stands: map[string]string{}, refusals: map[string]error{}, answers: map[string][]byte{},
+		seenAt: map[string][]int{}, sessions: map[string]opened{}}
 	for i, f := range replicaFaults {
 		if f.name == name {
 			pair.fault = &replicaFaults[i]
@@ -316,8 +399,15 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 	}
 	rotations := 0
 	first := &watched{ClientConnInterface: host.conn, pair: pair, process: "first"}
+	var answering grpc.ClientConnInterface = first
 	restart := &conformance.RestartCase{
 		ReplicaKeysWithin: 300 * time.Millisecond,
+		// The first face is taken down; the second, a server of its own
+		// over the same state, goes on.
+		StopFirst: func(*testing.T) {
+			host.stop()
+			pair.saw("StopFirst")
+		},
 		Uninstall: func(_ context.Context, id string) error {
 			defer pair.saw("Uninstall")
 			return host.kit.State.UninstallAsHost(id)
@@ -337,6 +427,7 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			answering = second
 			return second
 		},
 	}
@@ -351,9 +442,24 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 		restart.Replica = nil
 	case "a replica fixture that declares no bound on keys":
 		restart.ReplicaKeysWithin = 0
+	case "a replica fixture that declares a bound over what any host may":
+		restart.ReplicaKeysWithin = conformance.ReplicaKeysCeiling + time.Second
+	case "a replica fixture that cannot stop the first process":
+		restart.StopFirst = nil
+	case "a replica that is the first process over again":
+		// A host one process serves, answering a second connection to it.
+		restart.Replica = func(*testing.T) grpc.ClientConnInterface {
+			return &watched{ClientConnInterface: host.conn, pair: pair, process: "second"}
+		}
 	}
 	f := conformance.ProductionCase{
-		Connect:     func(*testing.T) grpc.ClientConnInterface { return first },
+		// The first process, and after it is stopped whichever serves.
+		Connect: func(*testing.T) grpc.ClientConnInterface {
+			if pair.seen["StopFirst"] > 0 {
+				return answering
+			}
+			return first
+		},
 		Descriptors: descriptors,
 		Host: conformance.Fixture{
 			Organization: "acme", AdminToken: "fixture-alex", ViewerToken: "fixture-maya",
@@ -362,6 +468,8 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 				// A withdrawal is the one delivery of the case that lists no workload.
 				if m, err := solutionhost.ManifestFromVerified(doc); err == nil && m.Removed {
 					defer pair.saw("withdrawal")
+				} else if err == nil && m.Alias == "conformance-production-replica-late" {
+					pair.saw("late page")
 				}
 				return solutionhost.SignEnvelope(doc, signer)
 			},

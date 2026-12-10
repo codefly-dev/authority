@@ -574,6 +574,22 @@ Stated so that a pass is not read as more than it is.
    organisation's installations alike at equal revisions that never go
    backwards.
 
+   "Next call" is asked where a stale process cannot hide. Each change is
+   probed under a session the process opened **before** the change, as well
+   as under a fresh one: a process that decides from what it learned when a
+   session opened passes every ask made under a session it opened
+   afterwards. A session is the host's and not a process's: one opened at
+   either process serves at the other, and ended at either is refused at the
+   other. And a change is asked of both processes, the one it was made
+   through included (a lifted suspension is checked at both; a withdrawn key
+   is refused by both).
+
+   **The second process is a process of its own.** The case ends by having
+   the host stop the first (`Restart.StopFirst`): the second goes on
+   deciding from the store, what stands and what was revoked alike. A host
+   one process serves that answered a second connection to itself for a
+   replica has nothing left to answer.
+
    An addition is held to the same rule as a removal: a replica decides
    from what the store holds now. One that composed its modules when it
    started and reads them again only later would have to read them on every
@@ -586,8 +602,11 @@ Stated so that a pass is not read as more than it is.
    process is another's within `Restart.ReplicaKeysWithin`, a duration the
    host states as it states a freshness, and no later: within it the second
    process publishes the next key, signs with the promoted one, and stops
-   publishing a withdrawn key and admitting what it signed. The bound is
-   required and is more than zero; the case waits no longer than it. Until
+   publishing a withdrawn key and admitting what it signed, as the first
+   does. The bound is required, is more than zero, and is at most 60 seconds
+   whatever the host (`conformance.ReplicaKeysCeiling`, the default ceiling
+   of a declared freshness): a withdrawn key a process went on honouring for
+   longer was not withdrawn. The case waits no longer than the bound. Until
    it passes, a process may still admit what a withdrawn key signed: a host
    that cannot accept that declares a small bound and meets it.
 
@@ -595,7 +614,12 @@ Stated so that a pass is not read as more than it is.
    (`TestTheReplicaCaseFailsForEveryPropertyABrokenPairBreaks`, in the local
    authority's tests): against a pair that shares nothing, and against a
    pair where one process answers one thing from a stale copy, one fault a
-   property, twenty-nine of them, with the pair that is not broken passing.
+   property, forty-one of them (a process stale only for sessions opened
+   before a change, and one that serves only the sessions it opened, among
+   them), with the pair that is not broken passing. Beside them, the
+   fixtures a host must not get past: both forms named, neither, no bound
+   on keys, a bound over the ceiling, no way to stop the first process, and
+   a "replica" that is the first process over again.
 
    **What the replica form does not prove**, and a replica host proves
    itself:
