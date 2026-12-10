@@ -257,9 +257,36 @@ Approvals were already kept, in the authority's store.
   `TestADeliveryCutShortAtAnyCommitIsReadAgainOrRefusedByAStartWithItsTrust`).
 
   A module whose delivery a start did not read again is refused by name
-  (`State.RefusedModule`: nothing is issued or checked at it, and its
-  workloads are not verified), and every other module, every organisation
-  and the kill switches are served. That is one rule on both starts:
+  (`State.RefusedModule`), and every other module, every organisation and
+  the kill switches are served. Refused means, here and for a module held
+  under an in-process profile the run does not state:
+
+  - nothing is issued at it, checked or advised at it, and no resources are
+    listed at it (`Issue`, `Check`, `Advise`, `ListResources`), and its
+    workloads are not verified, so it makes no hop;
+  - what it obtained before, for any other audience, is refused there too:
+    its own capability, an installation's, a hop it made, a synthetic
+    identity it minted (`authority.SourceModules`;
+    `TestWhatARefusedModuleObtainedIsRefusedAtEveryAudience`). Until
+    2026-12-10 the gate was on the audience alone, and those went on
+    checking elsewhere until they expired;
+  - one shape is not refused: a capability a signed-in person was issued
+    for another audience, with no hop made on it. It names no module,
+    because none obtained it; it is its person's until it expires, at most
+    15 minutes (`authority.DefaultMaxTTL`).
+
+  The kept record of a delivered module is never dropped while the core
+  holds the module. A replay the core refuses (the profile it declares is
+  no longer stated, say) used to delete the record of an admission still
+  marked unapplied, which is right only when the core never took it; cut at
+  its last commit, the core holds it, and with the record gone no later
+  start knew the module had been delivered. The record is now kept and the
+  module refused; a module's workloads are listed from the admission at the
+  generation the core holds; and a re-read on demand reads what a re-read
+  at a start does (`TestAReplayTheCoreRefusesKeepsTheRecordOfAModuleTheCoreHolds`,
+  `TestAModulesWorkloadsAreThoseOfTheGenerationTheCoreHolds`).
+
+  That is one rule on both starts:
 
   - **With no delivery trust directory** the start has nothing to read a
     delivery with, so every module a kept record names is refused
