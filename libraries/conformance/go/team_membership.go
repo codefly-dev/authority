@@ -232,7 +232,9 @@ func (sp *principalSuite) teamRace(t *testing.T) {
 			}
 			time.Sleep(200 * time.Microsecond)
 		}
+		mu.Lock()
 		before := len(children)
+		mu.Unlock()
 		widened := f.WidenMembershipChange != nil && round%2 == 0
 		restore := func() {}
 		if widened {
