@@ -45,6 +45,8 @@ var delegationModules = map[string][]string{
 	"kept":         {"first", "second", "third", "relay"},
 	"recorded":     {"page", "relay"},
 	"races":        {"page", "onward", "relay"},
+	// The production profile's delegation case (delegation_production.go).
+	"production": {"relay"},
 }
 
 // DelegationModules is the name of every module the delegation cases

@@ -125,7 +125,14 @@ func runProduction(t *testing.T, o *testkit.Outliving) {
 	}
 	rotations := 0
 	conformance.RunProduction(t, conformance.ProductionCase{
-		Connect:     func(*testing.T) grpc.ClientConnInterface { return host.conn },
+		Connect: func(*testing.T) grpc.ClientConnInterface {
+			// The process serving now, or that process with one fault
+			// (delegation_faults_test.go).
+			if productionConnection != nil {
+				return productionConnection(host.conn)
+			}
+			return host.conn
+		},
 		Descriptors: descriptors,
 		Host: conformance.Fixture{
 			Organization: "acme", AdminToken: "fixture-alex", ViewerToken: "fixture-maya",
@@ -282,3 +289,7 @@ func TestTheDurableLocalAuthorityHoldsGroupChangesToOnePersonOnItsPostgresStore(
 		testkit.GroupChangeRacingIssuance(t, onPostgres(t, testkit.NewOutliving(t)).Boot(t))
 	})
 }
+
+// productionConnection, set by the one test that proves the suite's cases
+// against a broken host, stands between the suite and the process serving.
+var productionConnection func(grpc.ClientConnInterface) grpc.ClientConnInterface

@@ -46,3 +46,46 @@ func init() {
 			make: tampers(func(_ memory, c *wireCall) bool { return c.method == "RevokeDelegation" }, func(_ memory, c *wireCall) { clearAt(c.answer, "delegation.delegation_id") })},
 	)
 }
+
+func init() {
+	// The process changes at the restart and the broken host's memory does
+	// not: after is what it has seen since the revocation, which the case
+	// asks once before the restart and once after.
+	nth := func(method string, n int) when {
+		return func(m memory, c *wireCall) bool {
+			if c.method != method {
+				return false
+			}
+			m["asked:"+method] += "."
+			return len(m["asked:"+method]) >= n
+		}
+	}
+	production := func(list ...wireFault) {
+		for i := range list {
+			list[i].suite = "production"
+		}
+		faults("a restart revives nothing a revoked or ended delegation issued or issues", list...)
+	}
+	production(
+		wireFault{name: "admits after a restart what a delegation revoked before it issued", want: "after the restart, Check of what the revoked delegation issued",
+			make: lenient(func(m memory, c *wireCall) bool {
+				if !(c.method == "Check" && ofDelegation(m, c) && m["revoked:"+m["delegated:"+presented(c)]] != "") {
+					return false
+				}
+				m["revoked checks"] += "."
+				return len(m["revoked checks"]) >= 2
+			})},
+		wireFault{name: "issues after a restart from a delegation revoked or ended before it", want: "after the restart, an issue from the revoked delegation",
+			make: lenient(func(m memory, c *wireCall) bool {
+				if !fromDelegation(c) || !since(m, "RevokeDelegation") {
+					return false
+				}
+				m["issues since"] += "."
+				// Before the restart the case asks four issues once one is
+				// revoked; the fifth is the first after it.
+				return len(m["issues since"]) >= 5
+			})},
+		wireFault{name: "reads a delegation's end differently after a restart", want: "after the restart the delegation granted until",
+			make: tampers(nth("GetDelegation", 4), shifted("expires_at_unix", 60))},
+	)
+}

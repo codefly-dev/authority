@@ -200,6 +200,7 @@ func RunProduction(t *testing.T, f ProductionCase) {
 	t.Run("a session ended before a restart stays ended after it", ran(p.restartEndedSession))
 	t.Run("a suspension placed before a restart stands after it, and one lifted before it stays lifted", ran(p.restartSuspension))
 	t.Run("a delegation revoked before a restart stays revoked after it, and another stands", ran(p.restartDelegation))
+	t.Run(caseDelegationRestart, ran(p.restartDelegationCapabilities))
 	t.Run("a second process over the host's durable state is refused while the first serves, or is a replica that decides from what the first wrote", ran(p.secondProcess))
 	t.Run("a person removed from an identity-provider group loses the team's roles on the next check", ran(p.groups))
 	t.Run("a team holds what the identity provider last said across a restart", ran(p.restartGroups))

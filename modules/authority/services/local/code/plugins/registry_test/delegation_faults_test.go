@@ -229,6 +229,22 @@ func TestADelegationCaseUnderOneFault(t *testing.T) {
 		}
 		return host
 	}
+	if os.Getenv(delegationFaultEnvironment+"_SUITE") == "production" {
+		// One memory across the restart: the broken host is the host, not
+		// one of its processes.
+		var host *faulty
+		productionConnection = func(conn grpc.ClientConnInterface) grpc.ClientConnInterface {
+			if host == nil {
+				host = wrap(conn).(*faulty)
+			}
+			host.mu.Lock()
+			defer host.mu.Unlock()
+			host.ClientConnInterface = conn
+			return host
+		}
+		runProduction(t, onPostgres(t, testkit.NewOutliving(t)))
+		return
+	}
 	if os.Getenv(delegationFaultEnvironment+"_SUITE") == "principal" {
 		principalConnection = wrap
 		solutionPrincipalTarget(t, inMemory, func(*testkit.Kit, *conformance.SolutionPrincipalCase) {})
@@ -281,6 +297,9 @@ func TestEveryDelegationCaseFailsOnAHostThatBreaksItsProperty(t *testing.T) {
 	}
 	for kase, of := range cases {
 		t.Run("unbroken: "+kase, func(t *testing.T) {
+			if of.suite == "production" && !claimsProduction() {
+				t.Skip(storeEnvironment + " unset: the production profile's cases run on a Postgres")
+			}
 			t.Parallel()
 			if out, err := run(of, "none :: "+kase); err != nil || !ran(out, "PASS", kase) {
 				t.Fatalf("the case does not pass on the host unbroken, so no fault below proves anything: %v\n%s", err, out)
@@ -289,6 +308,9 @@ func TestEveryDelegationCaseFailsOnAHostThatBreaksItsProperty(t *testing.T) {
 	}
 	for _, f := range delegationFaults {
 		t.Run(f.kase+" :: "+f.name, func(t *testing.T) {
+			if f.suite == "production" && !claimsProduction() {
+				t.Skip(storeEnvironment + " unset: the production profile's cases run on a Postgres, and so do their faults")
+			}
 			t.Parallel()
 			out, err := run(f, f.kase+" :: "+f.name)
 			if err == nil || !ran(out, "FAIL", f.kase) {
