@@ -92,7 +92,15 @@ func checkProof(t *testing.T, admitted, proof, token string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	md := metadata.Pairs("x-codefly-hop-proof", proof, "x-codefly-work-context", token, "x-codefly-hop-context", digestOf(token))
+	// Beside the digest of the token delivered, and beside the digest the
+	// proof signed: a swapped token must be refused under either.
+	checkProofBeside(t, signer, admitted, proof, token, digestOf(token))
+	checkProofBeside(t, signer, admitted, proof, token, digestOf(fuzzToken))
+}
+
+func checkProofBeside(t *testing.T, signer *Signer, admitted, proof, token, context string) {
+	t.Helper()
+	md := metadata.Pairs("x-codefly-hop-proof", proof, "x-codefly-work-context", token, "x-codefly-hop-context", context)
 	call, err := Check(md, signer.PublicKey(), fuzzMethod, fuzzAudience, time.Unix(fuzzNow, 0))
 	// SignedBy and WellFormed are the two cheaper questions a verifier asks
 	// first; neither may say yes where Check's own signature test says no.
@@ -173,7 +181,7 @@ func FuzzCheckRegistration(f *testing.F) {
 	if got, err := CheckRegistration(accepted, public, credential, audience, time.Unix(fuzzNow, 0)); err != nil || got.Nonce != nonce {
 		f.Fatalf("the seed proof is refused: %v", err)
 	}
-	f.Fuzz(func(t *testing.T, proof string) {
+	check := func(t *testing.T, proof string) {
 		got, err := CheckRegistration(proof, public, credential, audience, time.Unix(fuzzNow, 0))
 		if err != nil {
 			if got != (Registration{}) {
@@ -184,5 +192,19 @@ func FuzzCheckRegistration(f *testing.F) {
 		if proof != accepted {
 			t.Fatalf("a registration proof the key never signed is accepted: %q", proof)
 		}
-	})
+	}
+	// The accepted payload under another key's signature, and every
+	// single-byte edit of the accepted proof, as seeds: `go test` runs them,
+	// so a check that stops reading the signature fails without a fuzz run.
+	payload, _, _ := strings.Cut(accepted, ".")
+	rawPayload, _ := base64.RawURLEncoding.DecodeString(payload)
+	f.Add(payload + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(ed25519.NewKeyFromSeed(make([]byte, 32)), rawPayload)))
+	for position := range len(accepted) {
+		flipped := []byte(accepted)
+		flipped[position] ^= 1
+		f.Add(string(flipped))
+		f.Add(accepted[:position] + accepted[position+1:])
+		f.Add(accepted[:position] + "A" + accepted[position:])
+	}
+	f.Fuzz(check)
 }

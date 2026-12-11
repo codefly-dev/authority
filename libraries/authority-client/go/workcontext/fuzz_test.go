@@ -42,13 +42,26 @@ type fuzzWorld struct {
 
 func newFuzzWorld(t testing.TB) fuzzWorld {
 	t.Helper()
-	var rows []struct{ Token string }
+	// Which seeds are the authority's as they stand is read from the vectors'
+	// own verdicts, never from the reader under test: a vector the file
+	// accepts, or refuses only for the clock, audience, issuer or key set it
+	// is judged with, is a signed token; one it refuses for what the token IS
+	// (a signed payload that is not canonical, say) is not, whatever this
+	// build answers on it.
+	circumstance := map[string]bool{"": true, "not_yet_valid": true, "expired": true, "audience": true, "issuer": true, "unknown_key": true}
+	var rows []struct {
+		Token  string
+		Reason string
+	}
 	for _, path := range []string{"../../testdata/vectors.json", "../../testdata/claims.json"} {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var more []struct{ Token string }
+		var more []struct {
+			Token  string
+			Reason string
+		}
 		if err := json.Unmarshal(data, &more); err != nil {
 			t.Fatal(err)
 		}
@@ -69,9 +82,12 @@ func newFuzzWorld(t testing.TB) fuzzWorld {
 	at := time.Unix(c.GetNotBeforeUnix(), 0).Add(time.Second)
 	w.audience = c.GetAudience()
 	w.trust = reader.Trust{Issuer: c.GetIssuer(), Keys: map[string]ed25519.PublicKey{c.GetKeyId(): w.public}, Now: func() time.Time { return at }}
-	for _, seed := range w.seeds {
-		if _, err := reader.AuthenticateToken(seed, w.audience, w.trust); err == nil {
-			w.signed[seed] = true
+	for _, row := range rows {
+		if !circumstance[row.Reason] {
+			continue
+		}
+		if _, err := reader.AuthenticateToken(row.Token, w.audience, w.trust); err == nil {
+			w.signed[row.Token] = true
 		}
 	}
 	// The properties below are vacuous over a world that accepts nothing.
