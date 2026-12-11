@@ -3,9 +3,11 @@ package authority
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
+	"github.com/codefly-dev/core/workcontext"
 )
 
 // A module this host does not serve.
@@ -53,11 +55,17 @@ import (
 //   - what it obtained before is refused at every audience: a capability
 //     that came through it (SourceModules: its own, an installation's, a
 //     hop it made, a synthetic identity it minted) is refused wherever one
-//     is presented. That is decided once, in the verification every entry
-//     point passes through (heldToOwner): Check and CheckMethod, advised or
-//     enforced, ListResources, the access service's questions
-//     (AccessCaller), an attachment, a transfer, and an issue on a parent
-//     (IssueChild), so no hop is made on it either.
+//     is presented. That is decided in the one verification every entry
+//     point passes through (verifyPresented): Check and CheckMethod,
+//     advised or enforced, ListResources, the access service's questions
+//     (AccessCaller), an attachment, a transfer, an artifact approval
+//     (DecideArtifact, whose parent came through the page it was made on),
+//     and an issue on a parent (IssueChild), so no hop is made on it
+//     either. It is decided there after the token is authenticated and
+//     before it is verified whole, so nothing of the capability is spent
+//     on the refusal: a single-use one refused while a module was held is
+//     admitted, once, when the module is served again, at every one of
+//     those entry points.
 //
 // One capability is beyond it, by construction: one a signed-in person was
 // issued for another audience, with no hop made on it. It names no module,
@@ -70,22 +78,35 @@ import (
 // workload credential the host attested. A token that proves nothing is
 // answered as one is anywhere (Unauthenticated), and learns neither that the
 // module is composed nor that it is not served, nor why.
+//
+// The rule fails closed: where the store does not answer whether a module is
+// composed, that is the store's error and nothing is admitted on it.
 
 // errUnserved marks a refusal for a module this host does not serve.
 var errUnserved = errors.New("module not served")
 
 // unservedModule refuses named, a composed module's name or principal, when
 // this host does not serve it; nil for a module it serves and for a name
-// that is no composed module's.
+// that is no composed module's. A store that fails is an error, never
+// "no such module": the rule fails closed.
 func (s *Service) unservedModule(tx Tx, named string) error {
 	if named == "" {
 		return nil
 	}
 	m, err := tx.Module(named)
+	if errors.Is(err, domain.ErrNotFound) {
+		m, err = tx.ModuleNamed(named)
+	}
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
 	if err != nil {
-		if m, err = tx.ModuleNamed(named); err != nil {
-			return nil
-		}
+		// The store did not answer. That is not "no such module": read as
+		// one, an outage served every module this host holds, at every
+		// gate and at each of the host's own services that ask
+		// (ServedModule). It is an error, the store's, and nothing is
+		// admitted on it.
+		return fmt.Errorf("authority: whether this host serves %s could not be read: %w", named, err)
 	}
 	if m.Enforcement == domain.EnforcementInProcess && !s.permitsInProcess(m.Name) {
 		return &domain.Refusal{Code: domain.Denied, Cause: errUnserved,
@@ -103,6 +124,8 @@ func (s *Service) unservedModule(tx Tx, named string) error {
 // nil when this host serves named, a composed module's name or principal
 // (and for a name that is no composed module's), and otherwise the refusal
 // every gate of the core gives, PermissionDenied naming the module and why.
+// Where the store cannot be read it answers the store's error, which is no
+// refusal (domain.CodeOf answers false): a host serves nothing on it.
 // A host service that admits a module's workload on its credential alone,
 // with no capability for the core to verify (an audit trail's Emit, a
 // notification), asks it once the credential is attested, so the host
@@ -114,14 +137,17 @@ func (s *Service) ServedModule(ctx context.Context, named string) error {
 	return s.store.Read(ctx, func(tx Tx) error { return s.unservedModule(tx, named) })
 }
 
-// unservedAudience refuses a token presented at audience, a module this
-// host does not serve, before anything of the token is spent: but only a
-// token that is authentic there (this authority's signature, that audience,
-// its window). One that is not is left to the verification that follows,
-// which answers it as it answers any token that proves nothing, so a forged
-// or unreadable token learns nothing of the module. A single-use capability
-// is not spent on the refusal: inspection reads no replay store.
-func (s *Service) unservedAudience(ctx context.Context, token, audience string) error {
+// unservedPresented refuses a token presented at audience before anything
+// of it is spent, when it is addressed to a module this host does not serve
+// or came through one: but only a token that is authentic there (this
+// authority's signature, that audience, its window). One that is not is
+// left to the verification that follows, which answers it as it answers any
+// token that proves nothing, so a forged or unreadable token learns nothing
+// of any module. A single-use capability is not spent on the refusal:
+// inspection reads no replay store. It is called from the one place every
+// presented capability is verified (verifyPresented), so no entry point
+// orders the two differently.
+func (s *Service) unservedPresented(ctx context.Context, token, audience string) error {
 	v, err := s.verifier(ctx, audience)
 	if err != nil {
 		return err
@@ -130,7 +156,11 @@ func (s *Service) unservedAudience(ctx context.Context, token, audience string) 
 	if _, err := inspector.Inspect(token, audience); err != nil {
 		return nil
 	}
-	return s.ServedModule(ctx, audience)
+	decoded, err := workcontext.Decode(token)
+	if err != nil {
+		return nil
+	}
+	return s.served(ctx, decoded.Context())
 }
 
 // unservedCapability refuses a capability addressed to a module this host

@@ -375,7 +375,19 @@ func (s *Service) Verify(ctx context.Context, token, audience string) (*workcont
 // and the session ledger admitted (a revoked delegation, a suspension, what
 // its owner is held to), still answers that capability beside the refusal:
 // what a decision told to the host names as proven.
+//
+// The order is fixed here, for every entry point, and nowhere else: the
+// token is authenticated without anything of it being spent, the rule for a
+// module this host does not serve is applied to its audience and to every
+// module it came through (unserved.go, unservedPresented), and only then is
+// it verified whole, which is where a single-use capability is consumed. A
+// capability refused because a module is held is therefore never spent on
+// the refusal, at Check, at an attachment, at a transfer or as a hop's
+// parent alike, and is admitted, once, when the module is served again.
 func (s *Service) verifyPresented(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
+	if err := s.unservedPresented(ctx, token, audience); err != nil {
+		return nil, err
+	}
 	verified, err := s.verifyMinted(ctx, token, audience)
 	if err != nil {
 		return verified, err
@@ -392,10 +404,10 @@ func (s *Service) verifyPresented(ctx context.Context, token, audience string) (
 func (s *Service) heldToOwner(ctx context.Context, verified *workcontext.Verified) error {
 	wc := verified.Context()
 	// A capability addressed to a module this host does not serve, or that
-	// came through one, is admitted nowhere (unserved.go). It is decided
-	// here, in the verification every entry point passes through: a check,
-	// advised or enforced, a listing of resources, an access question, a
-	// hop on a parent, an attachment, a transfer, an artifact approval.
+	// came through one, is admitted nowhere (unserved.go). It was decided
+	// before anything of it was spent (verifyPresented), and is read again
+	// here, with what its owner is held to, in the same snapshot: a module
+	// held between the two reads is refused all the same.
 	if err := s.store.Read(ctx, func(tx Tx) error {
 		if err := s.unservedCapability(tx, wc); err != nil {
 			return err
