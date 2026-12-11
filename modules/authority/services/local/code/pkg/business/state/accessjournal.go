@@ -31,7 +31,11 @@ const AccessChangesKept = 1024
 // reference hundreds of characters long, an uninstall naming many grants)
 // is kept in short: its kind, organization, actor and subject, each cut to
 // accessChangeFieldBytes, its size, and the SHA-256 of the whole record, so
-// the full record a deployed host or a log holds can be held to it.
+// the full record a deployed host or a log holds can be held to it. Of the
+// grants it ended it keeps how many and the digest of their ids
+// (access.GrantIDsDigest), and names none: that is at about a dozen grants
+// here, far below the 256 the core's record names (access.JournaledGrantsLimit),
+// which is a bound of this host's journal and not of the contract.
 const AccessChangeMaxBytes = 704
 
 // accessChangeFieldBytes is what a change kept in short keeps of each name.
@@ -88,8 +92,21 @@ func recordAccessChange(_ context.Context, tx access.Tx, e domain.Event) error {
 	if len(data) > AccessChangeMaxBytes {
 		whole := sha256.Sum256(data)
 		clip := func(name string) string { return name[:min(len(name), accessChangeFieldBytes)] }
-		if data, err = json.Marshal(domain.Event{Kind: e.Kind, Organization: clip(e.Organization), Actor: clip(e.Actor), Subject: clip(e.Subject),
-			Detail: map[string]string{"kept_in_short": "true", "bytes": strconv.Itoa(len(data)), "sha256": hex.EncodeToString(whole[:])}}); err != nil {
+		detail := map[string]string{"kept_in_short": "true", "bytes": strconv.Itoa(len(data)), "sha256": hex.EncodeToString(whole[:])}
+		// The grants a change ended are too many names for this record
+		// well before the core stops naming them (an uninstall of a dozen
+		// grants is past AccessChangeMaxBytes; the core names each up to
+		// access.JournaledGrantsLimit). So the short form says of them
+		// what the core's own record says past its limit: how many, and
+		// the digest anyone holding the ids can hold them to.
+		if len(e.Ended) > 0 {
+			ids := make([]string, len(e.Ended))
+			for i, g := range e.Ended {
+				ids[i] = g.ID
+			}
+			detail["grants"], detail["grant_ids_sha256"] = strconv.Itoa(len(ids)), access.GrantIDsDigest(ids)
+		}
+		if data, err = json.Marshal(domain.Event{Kind: e.Kind, Organization: clip(e.Organization), Actor: clip(e.Actor), Subject: clip(e.Subject), Detail: detail}); err != nil {
 			return err
 		}
 	}

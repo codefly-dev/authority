@@ -1322,6 +1322,12 @@ organization, the actor and a subject, and in its detail:
 | a module forgetting a reference | `access.forgotten` | the resource's id | `module`, `kind`, `resource_id`, `version`, `every_version`, `grants` (how many), `grant_ids` and `subjects` (`kind:id`), one entry a grant, in one order |
 | an uninstall | `access.forgotten` | the installation's id | `reason` (`installation.uninstalled`), `subject_kind`, `subject_id`, `grants`, `grant_ids` and `references` (`kind/id` or `kind/id@version`), one entry a grant, in one order |
 
+Each list is joined by commas, with a `%` inside a name written `%25` and
+a `,` written `%2C` (`access.JoinNames`; `access.SplitNames` reads it
+back): a resource id or a subject's id may hold a comma, and joined bare
+the two lists of one record stopped lining up. A name with neither
+character is written as it always was.
+
 A record names every grant its change ended, or none. Where the change
 ended at most `access.JournaledGrantsLimit` (256) grants, each is named.
 Where it ended more, a forget's record and an uninstall's alike name no
@@ -1339,7 +1345,10 @@ lost to the limit. The local authority does not store that list: its
 journal lives in an image rewritten at every commit, keeps each change in
 at most 704 bytes of JSON (`state.AccessChangeMaxBytes`), and a change
 larger than that as its kind, organization, actor and subject, its size
-and the SHA-256 of the whole record. Nothing is
+and the SHA-256 of the whole record, with, for a change that ended grants,
+how many (`grants`) and `grant_ids_sha256`, and no grant named. That is
+reached at about a dozen grants, far below the 256 the core's record names:
+a bound of the local journal, not of the contract. Nothing is
 journaled for a change that changed nothing. Until 2026-12-10 `granted_by`
 was in no record, and a module's forget recorded a count alone.
 
