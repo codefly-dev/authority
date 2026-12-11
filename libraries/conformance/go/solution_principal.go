@@ -634,6 +634,7 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 		})
 	})
 	sp.teamMembership(t)
+	sp.delegationMembership(t)
 	t.Run("a member of two teams granted different roles on one installation holds both roles and the union of their scopes at every audience; cast onto one team they hold that team's alone; revoking one team's role leaves the other's and ends the capabilities issued before", func(t *testing.T) {
 		if f.SecondTeam == "" || f.SecondTeam == f.Team || f.TwoTeamMember == "" {
 			t.Fatal("required conformance fixture missing: SecondTeam, another team than Team, and TwoTeamMember, a member of both")
@@ -755,6 +756,7 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 	t.Run("a role view and a cast stay the session of the person who opened them: neither is another person's, and what each is issued is owned by the caller", func(t *testing.T) {
 		sp.sessionsStayTheCallers(t)
 	})
+	leaver := sp.delegationLeaver(t)
 	t.Run("a person leaving the organization loses the solution's data at once", func(t *testing.T) {
 		sp.grant(t, A, "user", sp.person(t, f.OrgLeaver))
 		before := sp.must(t)(sp.through(t, f.OrgLeaver, A, "store"))
@@ -763,6 +765,7 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 		}
 		refused(t, sp.check(before), codes.PermissionDenied, "revoked")
 	})
+	sp.run(t, caseDelegationLeaver, leaver)
 	t.Run("uninstalling disables the principal at once and its data stays owned; old capabilities stay dead after reinstall and re-grant", func(t *testing.T) {
 		sp.grant(t, A, "user", sp.person(t, f.UserHolder))
 		sp.grant(t, A, "admin", sp.person(t, f.Administrator))

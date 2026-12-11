@@ -170,6 +170,10 @@ var hostCases = map[string]Profile{
 // the host suite's are: one that is not fails by name when it runs, and a
 // claimed one that never ran fails the claim.
 var principalCases = map[string]Profile{
+	// The delegation cases that need the host's own membership
+	// (delegation_membership.go).
+	caseDelegationTeamLeft: Installations,
+	caseDelegationLeaver:   Installations,
 	"a member put back in a team is issued afresh, and nothing issued before they left is revived":                        Installations,
 	"a membership change racing issuance leaves no capability standing":                                                   Installations,
 	"a role held through a team is the team's role and no more, for its members and nobody else":                          Installations,

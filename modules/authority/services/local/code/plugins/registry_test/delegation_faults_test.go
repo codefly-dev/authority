@@ -25,6 +25,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+
+	"gateway/pkg/business/testkit"
 )
 
 // delegationFaultEnvironment names the fault the child process runs one case
@@ -56,6 +58,12 @@ type broken func(c *wireCall) error
 type wireFault struct {
 	// kase opens the name of the case it must fail.
 	kase string
+	// suite is the entry point the case belongs to: empty for the host
+	// suite, "principal" for RunSolutionPrincipalTarget.
+	suite string
+	// with opens the name of another case of that entry point the case
+	// cannot run without: the one that makes the change it is about.
+	with string
 	// name is what the host does.
 	name string
 	// want is what the case says of it.
@@ -205,26 +213,34 @@ func TestADelegationCaseUnderOneFault(t *testing.T) {
 	if !child {
 		t.Skip("run by TestEveryDelegationCaseFailsOnAHostThatBreaksItsProperty, one fault a process")
 	}
-	clock := conformance.NewClock(time.Now().UTC())
-	conn, descriptors, fixture := localConformanceFixture(t, clock)
-	fixture.Clock = clock
-	host := &faulty{ClientConnInterface: conn, answer: func(c *wireCall) error { return c.forward() }}
-	found := strings.HasPrefix(name, "none :: ")
+	fault, found := wireFault{}, strings.HasPrefix(name, "none :: ")
 	for _, f := range delegationFaults {
 		if f.kase+" :: "+f.name == name {
-			found = true
-			if f.make != nil {
-				host.answer = f.make()
-			}
-			if f.hooks != nil {
-				f.hooks(&fixture)
-			}
+			fault, found = f, true
 		}
 	}
 	if !found {
 		t.Fatalf("no such fault: %q", name)
 	}
-	conformance.Run(t, host, descriptors, fixture)
+	wrap := func(conn grpc.ClientConnInterface) grpc.ClientConnInterface {
+		host := &faulty{ClientConnInterface: conn, answer: func(c *wireCall) error { return c.forward() }}
+		if fault.make != nil {
+			host.answer = fault.make()
+		}
+		return host
+	}
+	if os.Getenv(delegationFaultEnvironment+"_SUITE") == "principal" {
+		principalConnection = wrap
+		solutionPrincipalTarget(t, inMemory, func(*testkit.Kit, *conformance.SolutionPrincipalCase) {})
+		return
+	}
+	clock := conformance.NewClock(time.Now().UTC())
+	conn, descriptors, fixture := localConformanceFixture(t, clock)
+	fixture.Clock = clock
+	if fault.hooks != nil {
+		fault.hooks(&fixture)
+	}
+	conformance.Run(t, wrap(conn), descriptors, fixture)
 }
 
 // subtest is a case's name as go test names its subtest, as a pattern.
@@ -240,29 +256,33 @@ func TestEveryDelegationCaseFailsOnAHostThatBreaksItsProperty(t *testing.T) {
 	if _, child := os.LookupEnv(delegationFaultEnvironment); child {
 		t.Skip("this is the child process")
 	}
-	run := func(kase, fault string) (string, error) {
-		cmd := exec.Command(os.Args[0], "-test.run", "^TestADelegationCaseUnderOneFault$/^"+subtest(kase), "-test.count", "1", "-test.v")
+	run := func(of wireFault, fault string) (string, error) {
+		pattern := "^" + subtest(of.kase)
+		if of.with != "" {
+			pattern = "^(" + subtest(of.kase) + "|" + subtest(of.with) + ")"
+		}
+		cmd := exec.Command(os.Args[0], "-test.run", "^TestADelegationCaseUnderOneFault$/"+pattern, "-test.count", "1", "-test.v")
 		// A narrowed run of this binary: it claims nothing.
 		for _, kv := range os.Environ() {
 			if !strings.HasPrefix(kv, "CONFORMANCE_REQUIRE_CLAIM=") && !strings.HasPrefix(kv, "CI=") {
 				cmd.Env = append(cmd.Env, kv)
 			}
 		}
-		cmd.Env = append(cmd.Env, delegationFaultEnvironment+"="+fault)
+		cmd.Env = append(cmd.Env, delegationFaultEnvironment+"="+fault, delegationFaultEnvironment+"_SUITE="+of.suite)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
 	ran := func(out, verdict, kase string) bool {
 		return strings.Contains(out, "--- "+verdict+": TestADelegationCaseUnderOneFault/"+strings.ReplaceAll(kase, " ", "_"))
 	}
-	cases := map[string]bool{}
+	cases := map[string]wireFault{}
 	for _, f := range delegationFaults {
-		cases[f.kase] = true
+		cases[f.kase] = f
 	}
-	for kase := range cases {
+	for kase, of := range cases {
 		t.Run("unbroken: "+kase, func(t *testing.T) {
 			t.Parallel()
-			if out, err := run(kase, "none :: "+kase); err != nil || !ran(out, "PASS", kase) {
+			if out, err := run(of, "none :: "+kase); err != nil || !ran(out, "PASS", kase) {
 				t.Fatalf("the case does not pass on the host unbroken, so no fault below proves anything: %v\n%s", err, out)
 			}
 		})
@@ -270,7 +290,7 @@ func TestEveryDelegationCaseFailsOnAHostThatBreaksItsProperty(t *testing.T) {
 	for _, f := range delegationFaults {
 		t.Run(f.kase+" :: "+f.name, func(t *testing.T) {
 			t.Parallel()
-			out, err := run(f.kase, f.kase+" :: "+f.name)
+			out, err := run(f, f.kase+" :: "+f.name)
 			if err == nil || !ran(out, "FAIL", f.kase) {
 				t.Fatalf("the case passes on a host that %s: it does not assert that property\n%s", f.name, out)
 			}

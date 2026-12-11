@@ -131,6 +131,12 @@ people:
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	// The suite's connection, or that connection with one fault
+	// (delegation_faults_test.go).
+	var suite grpc.ClientConnInterface = conn
+	if principalConnection != nil {
+		suite = principalConnection(conn)
+	}
 	_, file, _, _ := runtime.Caller(0)
 	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
 	if err != nil {
@@ -160,5 +166,9 @@ people:
 		WidenMembershipChange: k.State.WidenMembershipChange,
 	}
 	membership(k, &f)
-	conformance.RunSolutionPrincipalTarget(t, conn, descriptors, f)
+	conformance.RunSolutionPrincipalTarget(t, suite, descriptors, f)
 }
+
+// principalConnection, set by the one test that proves the suite's cases
+// against a broken host, stands between the suite and the local authority.
+var principalConnection func(grpc.ClientConnInterface) grpc.ClientConnInterface
