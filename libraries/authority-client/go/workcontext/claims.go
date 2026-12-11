@@ -125,9 +125,14 @@ func CheckKeys(keys map[string]ed25519.PublicKey, typed core.VerificationKeys) e
 // instead of it. A signature that is not 64 bytes is not an Ed25519 one
 // (ML-DSA-87's is 4627) and is Core's to judge. It answers refusal.Signature.
 func CheckSignature(token string) error {
+	// Nothing is decoded that is not the size of an Ed25519 signature: an
+	// oversized token costs this check a scan for its separator and no more.
+	if len(token) > core.MaxTokenSize {
+		return nil // Core refuses it for its size
+	}
 	_, segment, found := strings.Cut(token, ".")
-	if !found {
-		return nil // not a token: Core refuses it as malformed
+	if !found || len(segment) != base64.RawURLEncoding.EncodedLen(ed25519.SignatureSize) {
+		return nil // not a token, or no Ed25519 signature: Core's to judge
 	}
 	signature, err := base64.RawURLEncoding.Strict().DecodeString(segment)
 	if err != nil || len(signature) != ed25519.SignatureSize {

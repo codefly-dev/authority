@@ -16,6 +16,7 @@ command you run.
 | Where | Target or test | What it holds |
 |---|---|---|
 | `libraries/authority-client/go/workcontext` | `FuzzAuthenticateToken`, `FuzzEditedSignedToken`, `TestEverySingleByteEditOfASignedTokenIsRefused` | No input panics. A token that decodes is its own canonical spelling: its payload is the deterministic encoding of the claims it decodes to, both segments canonical base64url. A token that authenticates is one the authority signed, its signature verifies over the presented bytes, and the claims handed back re-encode to those bytes. Every single-byte edit of a signed token is refused. |
+| same | `TestATokenOverTheSizeBoundIsRefusedWhateverItSays`, `TestAnOversizedTokenIsRefusedBeforeAnyWorkThatGrowsWithIt` | Core's `MaxTokenSize`: a token over it is refused whatever it says, by `AuthenticateToken`, `Decode`, `Inspect` and `Verify`, and before any work that grows with the token. |
 | same | `FuzzCoreVerify`, `TestEverySingleByteEditOfAVerifiedTokenIsRefused` | The same, for Core's full `Verifier` (the check an authority runs on a presented parent), with the fixtures' live state. |
 | same | `FuzzAllowsAgainstTheReference`, `TestAllowsMatchesTheReferenceOnGeneratedCapabilities` | `Claims.AllowsOwned`, `Claims.Allows`, Core's `ScopeContained` and `ScopesAttenuate` answer as the reference `mayPerform` does, for every request of a small universe on generated grants. |
 | `libraries/authority-client/go/stamp` | `FuzzCheck`, `FuzzCheckRegistration`, `TestEverySingleByteEditOfAnAdmittedProofIsRefused` | No input panics. Only the proof the hop signed is admitted, only beside its token, under either digest header. A refusal carries a reason and no call. |
@@ -248,5 +249,11 @@ The pinned Core (`github.com/codefly-dev/core/workcontext`) is not this
 repository's to mutate with a tool. Five mutations of a writable copy were
 made by hand, through a `replace` in a scratch `-modfile`: accepting
 non-canonical base64url, accepting non-canonical protobuf, accepting unknown
-fields and accepting any Ed25519 signature each fail the tests above; removing
-the token size bound fails none of them.
+fields, accepting any Ed25519 signature and removing the token size bound.
+Each fails the tests above. The size bound was the one nothing asserted; it
+is now held by `workcontext.TestATokenOverTheSizeBoundIsRefusedWhateverItSays`
+(a validly signed, canonical token one byte over the bound, beside the same
+token one resource id smaller, which authenticates) and
+`TestAnOversizedTokenIsRefusedBeforeAnyWorkThatGrowsWithIt` (a 32 MiB token
+is refused in constant memory and time). With the bound removed from a copy
+of Core, the first is answered `<nil>` and the second reads 92 MB a call.
