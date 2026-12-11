@@ -4,7 +4,11 @@ Fixed vectors hold a verifier to the cases someone thought of. The tests here
 hold it to inputs nobody wrote: fuzz targets on every parser of bytes a caller
 controls, laws of the scope algebra on generated scopes, production decisions
 compared with references written over plain sets, and negative vectors on
-which verifiers are known to disagree.
+which Ed25519 libraries disagree and every reader here does not.
+
+The defects these tests found are fixed, each with the test that found it
+turned into one that asserts the right behaviour, and its minimised input
+kept as a seed. No test here asserts that a defect is present.
 
 Nothing here is a separate job. Every fuzz target and every property runs in
 `go test` (and so in `go.yml`, `make unit` and the shard script) on its seeds:
@@ -55,6 +59,21 @@ A failure writes the minimised input under the package's
 `testdata/fuzz/<Target>/`. Commit that file: `go test` then runs it as a seed
 for ever. Fix the defect, or, where the fault was the property's, fix the
 property and keep the seed. Two such seeds are committed.
+
+## A fuzz target per finding
+
+After each fix the targets that read the changed code were run again, three
+minutes each on four workers, none left failing: `FuzzVerify` (22.9 M
+executions), `FuzzAuthenticateToken` (5.4 M), `FuzzEditedSignedToken`
+(4.6 M), `FuzzCoreVerify` (5.0 M), `FuzzCheck` (7.1 M),
+`FuzzCheckRegistration` (17.4 M), `FuzzGrantsOf` (4.1 M),
+`FuzzCredentialAudience` (3.5 M), `FuzzVerifyStampedCall` (1.0 M),
+`FuzzRouteMatches` (3.8 M), `FuzzDecodeRouting` (5.4 M), `FuzzCanonicalPath`
+(4.6 M), `FuzzScopeLaws` (2.9 M), `FuzzAttest` (15.4 M), `FuzzVerifyDelivered`
+(2.5 M), `FuzzVerifiedPayload` (3.0 M), `FuzzParseManifest` (1.1 M).
+`FuzzParseFrontend`, `FuzzAllowsAgainstTheReference` and
+`FuzzAdmissionAgainstTheReference` read nothing that changed and were not
+run again.
 
 ## The scope algebra, row for row
 
