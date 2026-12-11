@@ -233,6 +233,15 @@ func (s *State) Reread(ctx context.Context, m Manifest) (bool, error) {
 	}
 	// The core holds this process's reading of the generation it held.
 	s.readHere(m.Name)
+	// What this start refused for the in-process profile was found before
+	// anything was read again (Start). A reading that composes the module
+	// under another profile (a delivery that declares none, on a run whose
+	// composition states none for it) leaves it held under that profile no
+	// longer, and the core serves it: this host's own gate says the same,
+	// or RefusedModule and the core would disagree until the next start.
+	if err := s.refuseUnpermitted(ctx); err != nil {
+		return reread, err
+	}
 	return reread, nil
 }
 
@@ -265,6 +274,10 @@ func (s *State) ApplyDelivered(ctx context.Context, coordinate string, carrier *
 	if err != nil {
 		return nil, err
 	}
+	// A delivery this process verified may leave the module composed under
+	// another profile than the start found it under, whether it ends well
+	// or is cut: this host's own gate follows the core (Reread says why).
+	defer func() { _ = s.refuseUnpermitted(ctx) }()
 	s.mu.Lock()
 	record, err := s.admitDeliveryLocked(coordinate, carrier, envelope, sidecar, candidate, m)
 	if err == nil {
@@ -454,10 +467,12 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 	// withdrawal after the generation the core holds, whatever this host
 	// kept or lost of its deliveries. One thing is not: a module this
 	// run's composition composed, which no delivery ever named. An unknown
-	// tombstone must not erase an unrelated transitional sketch.
+	// tombstone must not erase an unrelated transitional sketch, and a
+	// stand-in is one whether this start has read it again or not: unread,
+	// it is refused, never erasable.
 	if candidate.Removed && previous == nil {
 		if composed, exists := s.Module(candidate.Alias); exists {
-			if composed.Source == "" && !s.isUnread(candidate.Alias) {
+			if composed.StandIn || (composed.Source == "" && !s.isUnread(candidate.Alias)) {
 				return nil, fmt.Errorf("%w: withdrawal has no admitted binding for %s", ErrForbidden, candidate.Alias)
 			}
 			if candidate.Generation <= composed.Generation {

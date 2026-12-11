@@ -8,13 +8,17 @@ import (
 	"crypto"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
+	"gateway/pkg/business/state"
 	"gateway/pkg/business/testkit"
 	compositionv1 "gateway/pkg/gen/host/composition/v1"
 	"gateway/plugins/composition"
@@ -81,7 +85,7 @@ func cutDelivery(t *testing.T, module string, before, generation uint64, commit 
 // did not make: the module is composed, not refused, and either its
 // workloads are verified, a check reaches it, or it still serves what only
 // the older binary read.
-func refusedOrAbsent(t *testing.T, k *testkit.Kit, module string) {
+func refusedOrAbsent(t *testing.T, o *testkit.Outliving, k *testkit.Kit, module string) {
 	t.Helper()
 	if _, composed := k.State.Module(module); !composed {
 		return
@@ -92,8 +96,13 @@ func refusedOrAbsent(t *testing.T, k *testkit.Kit, module string) {
 	if _, err := k.State.VerifyWorkload(context.Background(), k.Credential(t, module)); err == nil {
 		t.Fatalf("a workload of %s, whose kept delivery was not read again, is verified", module)
 	}
-	if _, err := k.Issuer.Check(context.Background(), "any", module, ""); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
-		t.Fatalf("a check at %s, whose kept delivery was not read again: %v", module, err)
+	// A capability the host itself signed for the module is told why it is
+	// refused; a token that proves nothing is refused and told nothing.
+	if err := o.CheckAt(t, k, module); !testkit.NotServed(err) || !strings.Contains(err.Error(), "held from an earlier start") {
+		t.Fatalf("a check of a capability at %s, whose kept delivery was not read again: %v", module, err)
+	}
+	if _, err := k.Issuer.Check(context.Background(), "any", module, ""); err == nil || testkit.NotServed(err) {
+		t.Fatalf("a check of a token that proves nothing at %s, which the host does not serve: %v; want it refused and told nothing of the module", module, err)
 	}
 }
 
@@ -117,7 +126,7 @@ func TestADeliveryCutShortAtAnyCommitIsNeverServedUnreadByAStartWithNoTrust(t *t
 				third = third || c.third
 				k := c.o.Boot(t)
 				refused := k.State.UnreadModules()
-				t.Run(fmt.Sprintf("cut at commit %d", commit), func(t *testing.T) { refusedOrAbsent(t, k, module) })
+				t.Run(fmt.Sprintf("cut at commit %d", commit), func(t *testing.T) { refusedOrAbsent(t, c.o, k, module) })
 				if _, composed := k.State.Module(module); composed && len(refused) != 1 {
 					t.Fatalf("cut at commit %d, the start refuses %v, want %s alone", commit, refused, module)
 				}
@@ -163,7 +172,7 @@ func TestADeliveryCutShortAtAnyCommitIsReadAgainOrRefusedByAStartWithItsTrust(t 
 						}
 					}
 				} else {
-					refusedOrAbsent(t, host.kit, module)
+					refusedOrAbsent(t, c.o, host.kit, module)
 				}
 				// Delivered again, the generation is finished and served.
 				if err := deliver(t, host, c.signer, module, generations[1], false); err != nil {
@@ -215,7 +224,7 @@ func TestAStartThatCannotReadOneKeptDeliveryAgainRefusesItsModuleAndServesTheRes
 	if _, composed := k.State.Module(module); !composed {
 		t.Fatal("the delivered module's records are gone: the case would prove nothing")
 	}
-	refusedOrAbsent(t, k, module)
+	refusedOrAbsent(t, o, k, module)
 	// The delivery read without a document, and everything else, is served.
 	for _, served := range []string{other, "records"} {
 		if err := k.State.RefusedModule(served); err != nil {
@@ -237,7 +246,7 @@ func TestAStartThatCannotReadOneKeptDeliveryAgainRefusesItsModuleAndServesTheRes
 	if err := deliverInProcess(t, host, signer, module, 1); err == nil {
 		t.Fatal("a delivery whose authority document does not verify was admitted")
 	}
-	refusedOrAbsent(t, k, module)
+	refusedOrAbsent(t, o, k, module)
 	// Verified by a reader that pins the key, the same delivery is a replay
 	// the core reads again, and the module is served.
 	// The store holds an older binary's reading of it, which the replay
@@ -268,7 +277,7 @@ func TestAStartThatCannotReadOneKeptDeliveryAgainRefusesItsModuleAndServesTheRes
 
 	// A start without the key refuses it again; one that pins it serves it.
 	host = servePinning(t, o, verifier, map[string]crypto.PublicKey{})
-	refusedOrAbsent(t, host.kit, module)
+	refusedOrAbsent(t, o, host.kit, module)
 	host.stop()
 	host = serve(t, o, signer, verifier)
 	if err := host.kit.State.RefusedModule(module); err != nil {
@@ -345,7 +354,7 @@ func TestAReplayTheCoreRefusesKeepsTheRecordOfAModuleTheCoreHolds(t *testing.T) 
 		if len(refused) != 1 || refused[0] != module {
 			t.Fatalf("a start with no trust, over a module whose replay the core refused, refuses %v: the kept record of the module is gone", refused)
 		}
-		refusedOrAbsent(t, k, module)
+		refusedOrAbsent(t, c.o, k, module)
 	})
 	t.Run("the next start with its trust reads it again, verifies only its listed workloads and takes its withdrawal", func(t *testing.T) {
 		c := refusedReplay(t, module)
@@ -583,7 +592,7 @@ func TestADeliveryDeliveredAgainUnderANewKeyOutlivesTheOldKeysUnpinning(t *testi
 	}
 	host.stop()
 	host = servePinning(t, other, onlyNext, nextKeys)
-	refusedOrAbsent(t, host.kit, module)
+	refusedOrAbsent(t, other, host.kit, module)
 	if err := deliverInProcess(t, host, next, module, 1); err != nil {
 		t.Fatalf("the refused module, delivered again under the key pinned: %v", err)
 	}
@@ -616,7 +625,7 @@ func TestAKeptDeliveryWithNoAuthorityDocumentIsNotServedUnderAKeyNoLongerPinned(
 	host.stop()
 
 	host = servePinning(t, o, onlyNext, nextKeys)
-	refusedOrAbsent(t, host.kit, module)
+	refusedOrAbsent(t, o, host.kit, module)
 	if _, composed := host.kit.State.Module(module); !composed {
 		t.Fatal("the delivered module's records are gone: the case would prove nothing")
 	}
@@ -628,5 +637,51 @@ func TestAKeptDeliveryWithNoAuthorityDocumentIsNotServedUnderAKeyNoLongerPinned(
 	host = servePinning(t, o, both, bothKeys)
 	if err := host.kit.State.RefusedModule(module); err != nil {
 		t.Fatalf("a start that pins the key again refuses the module: %v", err)
+	}
+}
+
+// A stand-in this start has not read again is refused, and is never
+// erasable: a signed withdrawal naming its alias, from a binding no delivery
+// of it ever held, is refused as it is for a stand-in the start serves. An
+// unread module is withdrawable record or no record because a delivery
+// composed it; nothing delivered a stand-in, so being unread opens nothing.
+// (The unread stand-in is reached by the shipped start alone: the kit's own
+// boot applies its modules again at every start.)
+func TestAStandInHeldUnreadIsNotErasedByAWithdrawalNamingItsAlias(t *testing.T) {
+	document := func(actions string) []byte {
+		return []byte("schema: " + state.CompositionSchema + "\nmodules:\n  - module: model\n    kinds:\n      - {kind: modelservice.profiles, actions: [" + actions + "]}\n")
+	}
+	signer, verifier := testkit.NewRelease(t, "local")
+	for name, restarted := range map[string][]byte{
+		"served by the start that composed it":    nil,
+		"unread: its document states it no more":  []byte("schema: " + state.CompositionSchema + "\n"),
+		"unread: its document states it another":  document("read, invoke, write"),
+		"read again by a start that states it so": document("read, invoke"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := testkit.NewOutliving(t)
+			o.Shipped, o.Composition = true, document("read, invoke")
+			// The first case is served by the start that composes the
+			// stand-in; every other by a start after it.
+			if restarted != nil {
+				o.Boot(t)
+				o.Composition = restarted
+			}
+			host := serve(t, o, signer, verifier)
+			if host.kit.State.Restarted() != (restarted != nil) {
+				t.Fatalf("the start serving is a restart=%v, and this case means %v", host.kit.State.Restarted(), restarted != nil)
+			}
+			unread := slices.Contains(host.kit.State.UnreadModules(), "model")
+			if want := strings.HasPrefix(name, "unread"); unread != want {
+				t.Fatalf("the stand-in is unread=%v, and this case means %v", unread, want)
+			}
+			err := deliver(t, host, signer, "model", 2, true)
+			if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "no admitted binding") {
+				t.Fatalf("a withdrawal naming a stand-in's alias: %v", err)
+			}
+			if held, composed := host.kit.State.Module("model"); !composed || !held.StandIn {
+				t.Fatalf("the withdrawal erased the stand-in: %+v (composed %v)", held, composed)
+			}
+		})
 	}
 }

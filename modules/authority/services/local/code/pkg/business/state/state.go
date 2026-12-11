@@ -216,7 +216,7 @@ type State struct {
 	// store, by name, that this process has not read since (unread.go): each
 	// is refused until the core re-reads or replaces it here. Guarded by
 	// profilesMu.
-	unread map[string]bool
+	unread map[string]string
 
 	mu         sync.RWMutex
 	store      *memstore.Store
@@ -600,12 +600,21 @@ func (s *State) installFixture(ctx context.Context, f fixtureFile) error {
 		}
 	}
 	for _, fm := range f.Modules {
-		if _, composed := s.Module(fm.Module); composed {
-			continue
-		}
 		m := Manifest{Name: fm.Module, Principal: fm.Module, Kind: domain.KindModule, Generation: 1, Bindings: map[string]Binding{}, StandIn: true}
 		for _, k := range fm.Kinds {
 			m.ResourceKinds = append(m.ResourceKinds, &basev1.WorkScopeV1{ResourceKind: k.Kind, Actions: slices.Clone(k.Actions)})
+		}
+		if held, composed := s.Module(fm.Module); composed {
+			// Composed already: by a delivery, which a sketch never
+			// replaces, or by the start that seeded this store, which is
+			// the only one that applies a stand-in. A later start reads
+			// the stand-in again here, from the document, or nothing of
+			// a plain restart would and it would be refused for ever
+			// (unread.go).
+			if err := s.readStandIn(held, s.enforced(m)); err != nil {
+				return fmt.Errorf("fixture module %s: %w", m.Name, err)
+			}
+			continue
 		}
 		if _, err := s.ApplyManifest(m); err != nil {
 			return fmt.Errorf("fixture module %s: %w", m.Name, err)
@@ -1263,6 +1272,16 @@ func (s *State) VerifyWorkload(ctx context.Context, credential string) (Manifest
 	m, ok := s.Module(attestation.Workload.Module)
 	if !ok {
 		return Manifest{}, fmt.Errorf("%w: module %q is not composed", ErrUnknown, attestation.Workload.Module)
+	}
+	// A module this host does not serve is answered nothing on its workload
+	// credential: the core's own question (authority.Service.ServedModule),
+	// asked now, so a module unlisted or held while this process runs is
+	// refused here as it is at every gate of the core, and this host's
+	// services that admit a workload on its credential alone (the audit
+	// trail, notifications) decide nothing themselves. RefusedModule says
+	// the same of what this start refused, in this host's own words.
+	if err := s.svc.ServedModule(ctx, m.Name); err != nil {
+		return Manifest{}, classify(err)
 	}
 	if err := s.RefusedModule(m.Name); err != nil {
 		return Manifest{}, err

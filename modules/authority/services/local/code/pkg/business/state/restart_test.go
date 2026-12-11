@@ -281,3 +281,135 @@ func TestAnEndedSessionIsKeptOnlyUntilNothingIssuedUnderItCanBeAlive(t *testing.
 		t.Fatalf("after a restart the store keeps %v, and kept %v before it", got, window)
 	}
 }
+
+// standInDocument is a composition document that states one stand-in, the
+// model, serving actions of its one kind.
+func standInDocument(actions string) []byte {
+	return []byte("schema: " + state.CompositionSchema + "\nmodules:\n  - module: model\n    kinds:\n      - {kind: modelservice.profiles, actions: [" + actions + "]}\n")
+}
+
+// servedAt is what the host answers a capability a person holds at module:
+// a real one, minted with the host's own key and checked through the host's
+// Check, so the answer is the core's and not a gate's guess. A stand-in
+// declares no roles, so a person's own capability at it is refused for
+// that, served or not: a test reads the reason, and holds a restart to the
+// answer of the start before it.
+func servedAt(t *testing.T, o *testkit.Outliving, k *testkit.Kit, module, kind string) error {
+	t.Helper()
+	token, err := o.SingleUse(k, "acme", "maya", module, testkit.Scope(kind, "read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = k.Issuer.Check(context.Background(), token, module, "")
+	if err == nil {
+		t.Fatalf("a person's own capability at %s, which declares no roles, was admitted", module)
+	}
+	return err
+}
+
+// notServed is whether a refusal is the one of a module this host does not
+// serve.
+func notServed(err error) bool { return strings.Contains(err.Error(), "it is not served") }
+
+// A plain restart serves the stand-ins its documents state. A stand-in (a
+// module the fixture or the composition document declares until its own
+// delivery replaces it) is composed once, by the start that seeds the
+// store; every later start finds it composed and applies nothing. Every
+// module the core holds is unread when a process opens its store
+// (unread.go), and a stand-in has no kept delivery to be read again from:
+// the document that states it reads it again, or a restart with nothing
+// changed refuses it for ever, under a reason naming a delivery it never
+// had.
+//
+// Every boot here is the shipped service's start and nothing more
+// (testkit.Outliving.Shipped: LoadFixture, then ApplyComposition, as
+// work.go). The kit's own boot applies its modules through ApplyManifest at
+// every start, which the service never does, and that read each of them
+// again where the service read none: this is the test that boot hid.
+func TestAPlainRestartThroughTheShippedStartServesTheStandInsItsDocumentsState(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	o.Shipped = true
+	o.Composition = standInDocument("read, invoke")
+	first := o.Boot(t)
+	if held, ok := first.State.Module("model"); !ok || !held.StandIn {
+		t.Fatalf("the first start composes the document's stand-in: %+v (composed %v)", held, ok)
+	}
+	served := servedAt(t, o, first, "model", "modelservice.profiles")
+	if notServed(served) {
+		t.Fatalf("the start that composed the stand-in does not serve it: %v", served)
+	}
+
+	// The restart: the same documents, nothing else happened.
+	second := o.Boot(t)
+	if !second.State.Restarted() {
+		t.Fatal("the second start did not find the store seeded: this is no restart")
+	}
+	if got := second.State.UnreadModules(); len(got) != 0 {
+		t.Fatalf("a plain restart holds %v unread: nothing read the stand-ins its own documents state", got)
+	}
+	if err := second.State.RefusedModule("model"); err != nil {
+		t.Fatalf("a plain restart refuses the stand-in its composition states: %v", err)
+	}
+	if err := servedAt(t, o, second, "model", "modelservice.profiles"); err.Error() != served.Error() {
+		t.Fatalf("a plain restart answers at the stand-in its composition states\n  %v\nand the start before it answered\n  %v", err, served)
+	}
+
+	// A document that states another declaration reads nothing: the store
+	// is the state, nothing of the difference is applied, and the stand-in
+	// is refused under a reason that names the document, not a delivery.
+	o.Composition = standInDocument("read, invoke, write")
+	changed := o.Boot(t)
+	if got := changed.State.UnreadModules(); !slices.Equal(got, []string{"model"}) {
+		t.Fatalf("a start whose document states another declaration holds %v unread, want the stand-in", got)
+	}
+	if held, _ := changed.State.Module("model"); len(held.ResourceKinds) != 1 || slices.Contains(held.ResourceKinds[0].GetActions(), "write") {
+		t.Fatalf("a changed document was applied over a seeded store: %v", held.ResourceKinds)
+	}
+	for name, err := range map[string]error{"the host's gate": changed.State.RefusedModule("model"), "a check with a capability at it": servedAt(t, o, changed, "model", "modelservice.profiles")} {
+		if err == nil || !notServed(err) || !strings.Contains(err.Error(), "declares differently") || strings.Contains(err.Error(), "kept delivery") {
+			t.Fatalf("%s, for a stand-in the document states differently: %v", name, err)
+		}
+	}
+
+	// A document that no longer states it reads nothing either.
+	o.Composition = []byte("schema: " + state.CompositionSchema + "\n")
+	dropped := o.Boot(t)
+	if err := servedAt(t, o, dropped, "model", "modelservice.profiles"); !strings.Contains(err.Error(), "no fixture or composition document of this start declares") || strings.Contains(err.Error(), "kept delivery") {
+		t.Fatalf("a stand-in no document of this start states: %v", err)
+	}
+
+	// Stated again as the store holds it, it is served again: held, never
+	// lost.
+	o.Composition = standInDocument("read, invoke")
+	if err := servedAt(t, o, o.Boot(t), "model", "modelservice.profiles"); err.Error() != served.Error() {
+		t.Fatalf("the stand-in stated again as the store holds it answers\n  %v\nand the start that composed it answered\n  %v", err, served)
+	}
+}
+
+// The same of a stand-in the fixture states (`modules:`), which takes
+// LoadFixture's path and not the composition document's: the fourth review's
+// reproduction, kept. The boot is the kit's own here, so the kit's modules
+// are read again by ApplyManifest; the fixture's stand-in is not one of
+// them, and nothing but the fixture reads it.
+func TestAPlainRestartServesTheStandInItsFixtureStates(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	o.Extra = []byte("modules:\n  - module: oracle\n    kinds: [{kind: oracle.answers, actions: [read]}]\n")
+	first := o.Boot(t)
+	if got := first.State.UnreadModules(); len(got) != 0 {
+		t.Fatalf("the first start holds %v unread", got)
+	}
+	if err := first.State.RefusedModule("oracle"); err != nil {
+		t.Fatalf("the first start refuses the stand-in: %v", err)
+	}
+	served := servedAt(t, o, first, "oracle", "oracle.answers")
+	second := o.Boot(t)
+	if got := second.State.UnreadModules(); len(got) != 0 {
+		t.Fatalf("a plain restart holds %v unread", got)
+	}
+	if err := second.State.RefusedModule("oracle"); err != nil {
+		t.Fatalf("a plain restart refuses the fixture's own stand-in: %v", err)
+	}
+	if err := servedAt(t, o, second, "oracle", "oracle.answers"); notServed(err) || err.Error() != served.Error() {
+		t.Fatalf("a plain restart answers at the fixture's stand-in\n  %v\nand the start before it answered\n  %v", err, served)
+	}
+}
