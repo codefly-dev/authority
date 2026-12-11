@@ -1,4 +1,20 @@
-package solutionhost_test
+// Package solutionhostfuzz_test holds the generated-input tests of
+// libraries/solutionhost/go: the delivery documents a host reads from bytes it
+// did not write, and the native workload credential.
+//
+// They live in this module, not beside the code they test, for one reason:
+// solutionhost's tree is a RELEASED one (docs/release-order.json records its
+// digest at v0.1.0), and the release order reads any file added to it, a test
+// included, as a version of the library to come that every module building
+// it must then require. This module builds solutionhost from the checkout and
+// its own tree is already to come, so the tests cost nobody a release here.
+// Move them beside the code when solutionhost next names a version.
+//
+// The tests use solutionhost's exported API only. `go test` runs each target
+// on its seeds; a long run is
+//
+//	go test ./solutionhostfuzz -run '^$' -fuzz '^FuzzVerifyDelivered$' -fuzztime 10m
+package solutionhostfuzz_test
 
 import (
 	"bytes"
@@ -14,12 +30,49 @@ import (
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
 )
 
-// Generated-input tests of the delivery documents a host reads from bytes it
-// did not write: the module manifest (YAML or canonical JSON), the module
-// envelope, the signature carrier and the DSSE envelope inside it. `go test`
-// runs each target on its seeds; a long run is
-//
-//	go test . -run '^$' -fuzz '^FuzzVerifyDelivered$' -fuzztime 10m
+const (
+	testDomain = "obin"
+	testKeyID  = "release"
+)
+
+// validYAML is the manifest solutionhost's own tests start from (its
+// helpers_test.go), as a renderer would write it.
+const validYAML = `schema: codefly/module-manifest/v1
+binding: acme.local.wiki
+alias: wiki
+kind: module
+generation: 7
+host: {coordinate: obin/local/dev, domain: obin}
+release: {publisher: obin, name: wiki, version: 0.1.0}
+frontend:
+  title: Wiki
+  order: 10
+  exposed_module: ./Page
+  host_contract: 1
+  payload:
+    artifact: wiki-frontend
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000001
+    media_type: application/gzip
+workloads:
+  - service: backend
+    container: backend
+  - service: indexer
+    container: indexer
+endpoints:
+  - {name: rest, service: backend, api: rest, address: "http://localhost:5123"}
+  - {name: grpc, service: indexer, api: grpc, address: "localhost:5124"}
+authority:
+  principal: wiki
+  bindings:
+    - id: model
+      audience: modelservice
+      operations:
+        invoke: [modelservice.profiles:invoke, modelservice.profiles:read]
+        headless: [modelservice.profiles:invoke]
+  queues: [wiki.index]
+  namespaces: [wiki]
+  resource_kinds: [wiki.pages]
+`
 
 // envelopeSeed is a canonical module envelope for the test host.
 const envelopeSeed = `{"host":{"coordinate":"obin/local/dev","domain":"obin"},"principals":{"indexer":{},"wiki":{"audience":"modelservice","scopes":["modelservice.profiles:invoke"]}},"revision":3,"schema":"codefly/module-envelope/v1"}`
@@ -151,7 +204,7 @@ func newSignedWorld(t testing.TB) signedWorld {
 			t.Fatal(err)
 		}
 	}
-	// The key signerFor(t, testKeyID) derives, pinned as testVerifier pins it.
+	// The key solutionhost's own tests sign with, pinned as they pin it.
 	seed := sha256.Sum256([]byte("solutionhost test key " + testKeyID))
 	signer, err := solutionhost.NewInMemorySigner(testKeyID, ed25519.NewKeyFromSeed(seed[:]))
 	must(err)

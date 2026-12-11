@@ -23,10 +23,18 @@ command you run.
 | same | `FuzzGrantsOf`, `FuzzCredentialAudience` | Decoding never panics; decoded grants encode to one canonical value that decodes to itself. |
 | same | `FuzzAdmissionAgainstTheReference`, `TestAdmissionMatchesTheReferenceOnGeneratedCalls` | `Admission.Required`, `Carried`, their owner-selected forms and `Whole` answer as "every declared permission is held by some grant" does. |
 | `libraries/hop/go/routing` | `FuzzRouteMatches`, `TestRouteMatchesAgreesWithTheTemplatesMeaningOnGeneratedRoutes`, `FuzzCanonicalPath`, `FuzzDecodeRouting` | The matcher agrees with a regular expression built from the template grammar; a non-canonical path never matches; a decoded snapshot is valid, round trips, and resolves a call only to an endpoint of the audience asked for that publishes a matching route. |
-| `libraries/solutionhost/go` | `FuzzParseManifest`, `FuzzVerifiedPayload`, `FuzzParseFrontend`, `FuzzVerifyDelivered`, `TestEverySingleByteEditOfASignedDocumentIsRefused` | No input panics. A manifest that parses has one canonical encoding, a fixed point. A verified payload is its document's canonical bytes and is one document kind. A carrier that verifies carries a payload the pinned key signed; an edit of the document, the payload, the signature, the payload type or the key id is refused. |
-| `libraries/solutionhost/go/workloadidentity/native` | `FuzzAttest`, `TestEverySingleByteEditOfANativeCredentialIsRefusedOrAKnownRespelling` | Only the credential the launcher issued attests, for its audience (see the known defect below). |
+| `libraries/authority-core/go/solutionhostfuzz` (tests of `libraries/solutionhost/go`) | `FuzzParseManifest`, `FuzzVerifiedPayload`, `FuzzParseFrontend`, `FuzzVerifyDelivered`, `TestEverySingleByteEditOfASignedDocumentIsRefused` | No input panics. A manifest that parses has one canonical encoding, a fixed point. A verified payload is its document's canonical bytes and is one document kind. A carrier that verifies carries a payload the pinned key signed; an edit of the document, the payload, the signature, the payload type or the key id is refused. |
+| same (tests of `solutionhost/go/workloadidentity/native`) | `FuzzAttest`, `TestEverySingleByteEditOfANativeCredentialIsRefusedOrAKnownRespelling` | Only the credential the launcher issued attests, for its audience (see the known defect below). |
 | `libraries/authority-core/go/scope` | `FuzzScopeLaws`, `TestScopeLawsOnGeneratedScopes` | The laws listed in `scope/laws_test.go`: `Intersect` is commutative, associative, idempotent, the greatest lower bound and monotone; `Attenuates` is a preorder and holds exactly when the meet is the narrower side; `Normalize` keeps the meaning and is a sorted normal form; `Constrain` and `Project` never widen; along a generated chain every hop is within every ancestor's limits; the issuer's `Attenuates` and the verifier's `ScopesAttenuate` agree. |
 | `libraries/authority-client/testdata/vectors.json` | the `Ed25519: ...` and `protobuf ...` rows, replayed by the Go, Python and TypeScript readers | Thirteen negative vectors every reader is required to refuse. |
+
+The tests of `libraries/solutionhost/go` live in the authority-core module.
+solutionhost's tree is a released one: `docs/release-order.json` records its
+digest, and the release order reads any file added to it, a test included, as
+a version of the library to come that every module building it must then
+require. authority-core builds solutionhost from the checkout and is itself to
+come, so the tests cost no release there. They use solutionhost's exported API
+only; move them beside the code when solutionhost next names a version.
 
 No property-testing library is used. The generators read a byte string, so the
 same body serves a seeded run in `go test` and Go's native fuzzer, which
@@ -62,7 +70,7 @@ the property and is removed with the same test.
 
 | Test | Defect |
 |---|---|
-| `native.TestKnownDefectANativeCredentialHasManySpellings` | The native attester decodes a credential's segments without requiring canonical base64url, so one issued credential attests with CR or LF inside its signature segment, or nonzero unused bits in its last character. Malleability, not forgery. |
+| `solutionhostfuzz.TestKnownDefectANativeCredentialHasManySpellings` | The native attester decodes a credential's segments without requiring canonical base64url, so one issued credential attests with CR or LF inside its signature segment, or nonzero unused bits in its last character. Malleability, not forgery. |
 | `routing.TestKnownDefectRouteMatchingIsExponentialInASegmentsVariables` | Matching one path segment against a template segment naming n variables takes time exponential in n. The path is the caller's; the template is the publisher's. |
 | `routing.TestKnownDefectAVariableBeforeASpanningVariableIsIgnored` | `/a/{x}-{rest=**}` matches `/a/zzz`: everything before the first `{` of a last segment holding `{name=**}` is dropped. |
 | `stamp.TestKnownDefectASmallOrderAdmissionKeyVerifiesEverything` | Under the identity point as admission key, a registration proof and an admission written with no private key both verify. |
