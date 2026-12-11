@@ -79,7 +79,9 @@ func TestADelegationIssuesAsItsGrantorUntilRevoked(t *testing.T) {
 	if _, err := k.Issuer.Check(context.Background(), out.GetToken(), "records", ""); err != nil {
 		t.Fatalf("the issued capability checks at its audience: %v", err)
 	}
-	if _, err := issue("records"); !errors.Is(err, issuer.ErrRefused) {
+	// Another module learns nothing of it: it is answered as for a
+	// delegation nobody granted.
+	if _, err := issue("records"); !errors.Is(err, state.ErrUnknown) {
 		t.Fatalf("another module presents the delegation: %v", err)
 	}
 	// Someone else, neither its grantor nor an administrator, learns nothing of it.

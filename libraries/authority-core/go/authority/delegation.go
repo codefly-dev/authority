@@ -109,7 +109,7 @@ func (s *Service) RevokeDelegation(ctx context.Context, who Person, id string) (
 	err := s.store.Write(ctx, func(tx Tx) error {
 		var err error
 		if d, err = tx.Delegation(id); err != nil {
-			return notFound(err)
+			return noDelegation(id, err)
 		}
 		if d.Grantor != who.ID {
 			admin, err := memberAs(tx, who, d.Organization)
@@ -117,7 +117,7 @@ func (s *Service) RevokeDelegation(ctx context.Context, who Person, id string) (
 				return err
 			}
 			if err != nil || !decide.IsAdministrator(admin) {
-				return domain.Missing("delegation %q", id)
+				return noDelegation(id, nil)
 			}
 		}
 		// A suspended person does nothing, ending their own delegation
@@ -153,14 +153,14 @@ func (s *Service) Delegation(ctx context.Context, id string, who *Person, module
 		switch {
 		case err == nil && who != nil && who.ID == d.Grantor:
 			return personSuspended(tx, d.Organization, who.ID)
-		case err == nil && module != nil && module.Module == d.Module:
+		case err == nil && module != nil && module.Module == d.Module && (module.Organization == "" || module.Organization == d.Organization):
 			m, err := tx.ModuleNamed(d.Module)
 			if err != nil {
 				return notFound(err)
 			}
 			return workloadSuspended(tx, d.Organization, m)
 		}
-		return domain.Missing("delegation %q", id)
+		return noDelegation(id, err)
 	})
 	return d, err
 }
@@ -168,6 +168,12 @@ func (s *Service) Delegation(ctx context.Context, id string, who *Person, module
 // IssueForDelegation issues for a delegation's grantor through the module it
 // was granted to: what was delegated, cut to what the grantor holds at the
 // audience now and to the binding. No live capability is presented.
+//
+// Only that module learns anything of the delegation. Any other caller, and
+// the module itself when its workload is bound to another organization or
+// its ask names another organization than the delegation's, is answered
+// exactly as for an id nobody granted (noDelegation): NotFound, in the same
+// words. An ask naming no organization is answered in the delegation's.
 func (s *Service) IssueForDelegation(ctx context.Context, id string, actor Workload, r IssueRequest) (Issued, error) {
 	told := Decision{Kind: DecisionIssueDelegation, Actor: actor.Module, Audience: r.Audience, Binding: r.Binding, Operation: r.Operation, Delegation: id}
 	out, err := s.issueForDelegation(ctx, id, actor, r, &told)
@@ -184,20 +190,34 @@ func (s *Service) issueForDelegation(ctx context.Context, id string, actor Workl
 	var sealTo string
 	err := s.store.Read(ctx, func(tx Tx) error {
 		var err error
-		if d, err = tx.Delegation(id); err != nil {
+		// The asking module first: what it is told of itself is the same
+		// whatever delegation it names.
+		if am, err = tx.ModuleNamed(actor.Module); err != nil {
 			return notFound(err)
 		}
+		// A caller that may not read the delegation is answered as for an id
+		// nobody granted (noDelegation), before anything of it is read: a
+		// module it is not granted to, a workload bound to another
+		// organization than its own, and an ask in another organization's
+		// name. The id travels in the chain of every capability issued under
+		// it, so any module called under a delegation holds it.
+		// The host's own record of the decision still names whose delegation
+		// was asked (seen.resolved): that is told to the host, never to the
+		// caller.
+		if d, err = tx.Delegation(id); err != nil {
+			return noDelegation(id, err)
+		}
+		if am.Name != d.Module ||
+			actor.Organization != "" && actor.Organization != d.Organization ||
+			r.Organization != "" && r.Organization != d.Organization {
+			return noDelegation(id, nil)
+		}
+		// Its own module learns that it no longer stands, and why.
 		if d.Revoked {
 			return domain.Refuse("delegation %s is revoked", id)
 		}
 		if !d.Active(s.cfg.Clock()) {
 			return domain.Refuse("delegation %s expired at %s", id, d.ExpiresAt.Format(time.RFC3339))
-		}
-		if am, err = tx.ModuleNamed(actor.Module); err != nil {
-			return notFound(err)
-		}
-		if am.Name != d.Module {
-			return domain.Refuse("delegation %s is granted to %s, not %s", id, d.Module, am.Name)
 		}
 		if r.Binding == "" {
 			return domain.Refuse("an issue from a delegation names the binding it exercises")
@@ -298,6 +318,20 @@ func (s *Service) issueForDelegation(ctx context.Context, id string, actor Workl
 		return Issued{}, domain.Refuse("actor binding changed during issuance")
 	}
 	return Issued{token, signed}, nil
+}
+
+// noDelegation is the one answer to a caller naming a delegation it may not
+// read, whether or not anybody granted it: the same code and the same words,
+// naming nothing but the id the caller itself gave. A delegation that does
+// not exist, one granted to another module, one of another organization, one
+// the caller may not end, and a revoked or expired one asked by anybody but
+// its module or grantor are all this. err is the store's answer when the
+// lookup failed: its own failure is returned as it is, never as an absence.
+func noDelegation(id string, err error) error {
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	return domain.Missing("delegation %q", id)
 }
 
 // delegableScopes is the one ceiling for a person's delegation: what they hold

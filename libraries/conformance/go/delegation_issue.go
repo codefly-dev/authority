@@ -66,14 +66,18 @@ func (c *client) delegationIssue(t *testing.T, ctx context.Context, f Fixture) {
 			_, err := w.from(id, relay, "target", page, map[string]any{"actor": unproven.actor})
 			denied(t, "Issue from the delegation with "+unproven.what, err, refusedUnproven...)
 		}
-		// Another module, proving itself, in order with a delegation of its
-		// own to the same binding: refused with this one. A host may answer
-		// it as it answers an id nobody granted.
-		_, err := w.from(id, other, "target", page)
-		denied(t, "Issue from a delegation by a module it is not granted to", err, codes.PermissionDenied, codes.NotFound)
 		// An id nobody granted, asked by the delegate, which is in order.
-		_, err = w.from("conformance-no-such-delegation", relay, "target", page)
+		const absent = "conformance-no-such-delegation"
+		_, err := w.from(absent, relay, "target", page)
 		denied(t, "Issue from a delegation nobody granted", err, codes.NotFound)
+		// Another module, proving itself, in order with a delegation of its
+		// own to the same binding: refused with this one, and with the one
+		// answer an id nobody granted gets. It holds the id (every capability
+		// issued under a delegation names it), and learns nothing by asking.
+		_, never := w.from(absent, other, "target", page)
+		_, err = w.from(id, other, "target", page)
+		denied(t, "Issue from a delegation by a module it is not granted to", err, codes.NotFound)
+		sameRefusal(t, "Issue from a delegation by a module it is not granted to, and from one nobody granted", err, never, id, absent)
 		// The same holds a hop to the module's own credential: a capability
 		// is not the credential of the module it is addressed to.
 		if _, err := w.hop(held, page, "onward", onward); err != nil {
@@ -277,15 +281,24 @@ func (c *client) delegationIssue(t *testing.T, ctx context.Context, f Fixture) {
 		tenant("a hop on the delegation's capability", str(msg(child, "context"), "organization_id"), str(msg(child, "context"), "tenant_id"))
 
 		// Asked in another organisation's name, neither is answered: not
-		// there, and not here either, since the caller asked for there.
-		gap(t, f, "an issue from a delegation naming another organisation is refused", func(t *testing.T) error {
+		// there, and not here either, since the caller asked for there. The
+		// issue is answered as a delegation nobody granted is: in that
+		// organisation there is none by this id, and the answer says no more.
+		gap(t, f, "an issue from a delegation naming another organisation is refused as a delegation nobody granted is", func(t *testing.T) error {
+			const absent = "conformance-no-such-delegation"
+			_, never := w.from(absent, relay, "target", page, in(elsewhere))
+			denied(t, "an issue from a delegation nobody granted, naming another organisation", never, codes.NotFound)
 			out, err := w.from(id, relay, "target", page, in(elsewhere))
 			if err == nil {
 				return errf("an issue from %s's delegation asked with organization_id %s is answered, in tenant %q", f.Organization, elsewhere, str(msg(out, "context"), "tenant_id"))
 			}
-			denied(t, "an issue from a delegation naming another organisation", err, codes.PermissionDenied, codes.InvalidArgument, codes.NotFound, codes.FailedPrecondition)
-			return nil
+			if status.Code(err) != codes.NotFound {
+				return errf("an issue from %s's delegation asked with organization_id %s is refused %v, where an id nobody granted is NotFound: the code tells that it exists", f.Organization, elsewhere, err)
+			}
+			return told("an issue naming another organisation, from a delegation of this one and from one nobody granted", err, never, id, absent)
 		})
+		// The refused ask ended nothing: in its own organisation it issues.
+		w.mustFrom(id, relay, "target", page, in(f.Organization))
 		gap(t, f, "a hop on a delegation's capability naming another organisation is refused", func(t *testing.T) error {
 			out, err := w.hop(held, page, "onward", onward, in(elsewhere))
 			if err == nil {

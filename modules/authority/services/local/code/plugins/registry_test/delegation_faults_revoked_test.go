@@ -113,6 +113,9 @@ func init() {
 				}
 				return true, refused
 			})},
+		wireFault{name: "words the refusal to end a delegation the caller may not end differently from one nobody granted", want: "RevokeDelegation of another member's delegation and of one nobody granted",
+			make: hiddenAs(func(_ memory, c *wireCall) bool { return revoking(c) }, func(c *wireCall) string { return textAt(c.request, "delegation_id") },
+				codes.NotFound, ": it is not yours to end", nil)},
 		wireFault{name: "lets only its grantor end a delegation", want: "RevokeDelegation by an administrator of its organisation",
 			make: strict(codes.NotFound, func(m memory, c *wireCall) bool {
 				return revoking(c) && m["grantor:"+textAt(c.request, "delegation_id")] != c.bearer && m["grantor:"+textAt(c.request, "delegation_id")] != ""

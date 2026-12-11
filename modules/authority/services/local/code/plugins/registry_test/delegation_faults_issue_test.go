@@ -143,6 +143,10 @@ func init() {
 			make: unauthenticated(func(m memory, credential string) bool { return m["token:"+credential] != "" })},
 		wireFault{name: "issues from a delegation to any module that proves itself", want: "Issue from a delegation by a module it is not granted to",
 			make: unauthenticated(func(m memory, credential string) bool { return m["good:"+workloadOf(credential)] != "" })},
+		wireFault{name: "refuses a module a delegation is not granted to with a code of its own", want: "Issue from a delegation by a module it is not granted to: want [NotFound]",
+			make: hiddenAs(func(_ memory, c *wireCall) bool { return fromDelegation(c) }, issuedFrom, codes.PermissionDenied, "", nil)},
+		wireFault{name: "tells a module that a delegation it is not granted to exists", want: "Issue from a delegation by a module it is not granted to, and from one nobody granted",
+			make: hiddenAs(func(_ memory, c *wireCall) bool { return fromDelegation(c) }, issuedFrom, codes.NotFound, ": it is granted to another module", nil)},
 		wireFault{name: "issues from a delegation nobody granted", want: "Issue from a delegation nobody granted",
 			make: remembering(learnIssued, func(m memory, c *wireCall) (bool, error) {
 				if !fromDelegation(c) {
@@ -310,10 +314,20 @@ func init() {
 			}},
 	)
 
+	// elsewhere is an issue from a delegation asked in another organisation's name.
+	elsewhere := func(c *wireCall) bool {
+		return fromDelegation(c) && textAt(c.request, "organization_id") != "" && textAt(c.request, "organization_id") != "acme"
+	}
 	faults("delegation: an issue from a delegation, and a hop on what it issued, are answered in the delegation's organisation",
 		wireFault{name: "answers a hop asked in another organisation's name in the parent's", want: "a hop on a capability of acme asked with organization_id globex is answered",
 			make: rewrites(func(c *wireCall) bool { return onParent(c) && textAt(c.request, "organization_id") != "acme" },
 				func(c *wireCall) { clearAt(c.request, "organization_id") })},
+		wireFault{name: "answers an issue from a delegation asked in another organisation's name in the delegation's", want: "delegation asked with organization_id globex is answered",
+			make: rewrites(elsewhere, func(c *wireCall) { clearAt(c.request, "organization_id") })},
+		wireFault{name: "refuses an issue asked in another organisation's name with a code of its own", want: "where an id nobody granted is NotFound",
+			make: hiddenAs(func(_ memory, c *wireCall) bool { return elsewhere(c) }, issuedFrom, codes.PermissionDenied, "", nil)},
+		wireFault{name: "tells an issue asked in another organisation's name that the delegation is not that organisation's", want: "an issue naming another organisation, from a delegation of this one and from one nobody granted",
+			make: hiddenAs(func(_ memory, c *wireCall) bool { return elsewhere(c) }, issuedFrom, codes.NotFound, ": it is another organisation's", nil)},
 		wireFault{name: "issues from a delegation in another organisation's tenant", want: "is answered in organisation",
 			make: func() broken {
 				return func(c *wireCall) error {

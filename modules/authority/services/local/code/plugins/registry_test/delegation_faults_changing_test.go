@@ -58,6 +58,36 @@ func worded(applies when, word func(m memory, c *wireCall) string) func() broken
 	})
 }
 
+// refusedAs is a host that answers a refusal as another: as is given the
+// refusal the real host made of a call that applies, and answers the one the
+// broken host makes of it.
+func refusedAs(applies when, as func(m memory, c *wireCall, err error) error) func() broken {
+	return remembering(learnIssued, func(m memory, c *wireCall) (bool, error) {
+		if !applies(m, c) {
+			return false, nil
+		}
+		err := c.forward()
+		if err == nil {
+			learnIssued(m, c)
+			return true, nil
+		}
+		return true, as(m, c, err)
+	})
+}
+
+// hiddenAs is a host that answers a caller who may not read a delegation
+// that exists (the real host answers NotFound) with another code, or with
+// more words: what a host that discloses it looks like. only narrows it to
+// some of those delegations; nil is all of them.
+func hiddenAs(applies when, id func(c *wireCall) string, code codes.Code, words string, only func(m memory, id string) bool) func() broken {
+	return refusedAs(applies, func(m memory, c *wireCall, err error) error {
+		if status.Code(err) != codes.NotFound || m["grantor:"+id(c)] == "" || only != nil && !only(m, id(c)) {
+			return err
+		}
+		return status.Error(code, status.Convert(err).Message()+words)
+	})
+}
+
 // shifted moves the end a delegation is answered with.
 func shifted(path string, by int64) func(m memory, c *wireCall) {
 	return func(_ memory, c *wireCall) { setInt(c.answer, path, intAt(c.answer, path)+by) }
@@ -194,6 +224,13 @@ func init() {
 			})},
 		wireFault{name: "answers an issue from a delegation nobody granted as a refusal of the caller", want: "Issue by a module from a delegation nobody granted",
 			make: strict(codes.PermissionDenied, func(_ memory, c *wireCall) bool { return fromDelegation(c) && issuedFrom(c) == absent })},
+		wireFault{name: "refuses an issue by a module a delegation is not granted to with a code of its own", want: "Issue by a module from another module's delegation and from one nobody granted",
+			make: hiddenAs(func(_ memory, c *wireCall) bool { return fromDelegation(c) }, issuedFrom, codes.PermissionDenied, "", nil)},
+		wireFault{name: "tells a module that a delegation it is not granted to is another module's", want: "Issue by a module from another module's delegation and from one nobody granted",
+			make: hiddenAs(func(_ memory, c *wireCall) bool { return fromDelegation(c) }, issuedFrom, codes.NotFound, ": it is granted to another module", nil)},
+		wireFault{name: "tells a module that a delegation it is not granted to is revoked", want: "Issue by a module from another module's standing delegation and from its revoked one",
+			make: hiddenAs(func(_ memory, c *wireCall) bool { return fromDelegation(c) }, issuedFrom, codes.NotFound, ": it is revoked",
+				func(m memory, id string) bool { return m["revoked:"+id] != "" })},
 	)
 
 	const tenYears = int64(10 * 365 * 24 * 3600)
