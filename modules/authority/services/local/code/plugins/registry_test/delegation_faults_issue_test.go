@@ -47,13 +47,22 @@ func learnIssued(m memory, c *wireCall) {
 		return
 	}
 	m["token:"+textAt(c.answer, "token")] = "issued"
+	m["addressed:"+textAt(c.answer, "token")] = textAt(c.answer, "context.audience")
+	if has(c.request, "person") {
+		m["own:"+textAt(c.answer, "context.audience")] = textAt(c.answer, "token")
+	}
 	credential, id := credentialOf(c), textAt(c.request, "delegation.delegation_id")
 	if credential == "" {
 		return
 	}
-	m["good:"+workloadOf(credential)] = "seen"
+	actor := workloadOf(credential)
+	m["good:"+actor] = "seen"
+	binding, audience := textAt(c.request, "operation_binding_id"), textAt(c.request, "audience")
+	m["binding:"+actor+" "+audience] = binding
+	m["audience:"+actor+" "+binding] = audience
 	if onParent(c) {
 		m["hopper"] = credential
+		m["hopper:"+textAt(c.request, "parent_token")] = credential
 	}
 	if id == "" {
 		return
@@ -62,9 +71,10 @@ func learnIssued(m memory, c *wireCall) {
 		m["first"] = id
 	}
 	m["delegate:"+id] = credential
-	binding, audience := textAt(c.request, "operation_binding_id"), textAt(c.request, "audience")
-	m["binding:"+workloadOf(credential)+" "+audience] = binding
-	m["audience:"+workloadOf(credential)+" "+binding] = audience
+	m["delegated:"+textAt(c.answer, "token")] = id
+	if !strings.Contains(m["delegations:"+actor], id) {
+		m["delegations:"+actor] += id + " "
+	}
 	if _, known := m["a binding"]; !known {
 		m["a binding"], m["an audience"] = binding, audience
 	}

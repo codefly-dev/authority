@@ -16,6 +16,9 @@ var delegationModules = map[string][]string{
 	"window":    {"page", "relay"},
 	"session":   {"page", "relay"},
 	"org":       {"page", "onward", "relay"},
+	"hop":       {"start", "first", "second", "relay"},
+	"ceiling":   {"start", "onward", "relay"},
+	"addressed": {"page", "other", "onward", "relay"},
 }
 
 // DelegationModules is the name of every module the delegation cases

@@ -9,4 +9,5 @@ import (
 // important first: issuing from a delegation, then what bounds it.
 func (c *client) delegationCases(t *testing.T, ctx context.Context, f Fixture) {
 	c.delegationIssue(t, ctx, f)
+	c.delegationChain(t, ctx, f)
 }

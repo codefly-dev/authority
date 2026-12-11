@@ -87,9 +87,18 @@ func to(id, audience string, actions ...string) solutionhost.AuthorityBinding {
 // organisation.
 func (w *delegationWorld) page(alias string, generation uint64, kind string, served, user []string, bindings ...solutionhost.AuthorityBinding) string {
 	w.t.Helper()
-	all := []any{scopeAsk(kind, served, nil)}
-	document := map[string]any{"scope_ceilings": all, "installation_role": "none",
-		"roles": []any{map[string]any{"name": "admin", "scopes": all}, map[string]any{"name": "user", "scopes": []any{scopeAsk(kind, user, nil)}}}}
+	return w.pageReaching(alias, generation, kind, served, user, nil, bindings...)
+}
+
+// pageReaching is page whose roles also name reach: scopes of kinds other
+// pages serve, which a person seated here holds through this page's
+// bindings to them.
+func (w *delegationWorld) pageReaching(alias string, generation uint64, kind string, served, user []string, reach []any, bindings ...solutionhost.AuthorityBinding) string {
+	w.t.Helper()
+	ceilings := []any{scopeAsk(kind, served, nil)}
+	document := map[string]any{"scope_ceilings": ceilings, "installation_role": "none",
+		"roles": []any{map[string]any{"name": "admin", "scopes": append(slices.Clone(ceilings), reach...)},
+			map[string]any{"name": "user", "scopes": append([]any{scopeAsk(kind, user, nil)}, reach...)}}}
 	page := &solutionhost.Frontend{Title: "Conformance " + alias, ExposedModule: "./Page", HostContract: 1, Payload: w.f.PagePayload}
 	if _, err := w.c.deliverPage(w.ctx, w.f, page, alias, "module", generation, []string{kind}, document, 0, bindings...); err != nil {
 		w.t.Fatalf("deliver %s at generation %d as a module page: %v", alias, generation, err)
