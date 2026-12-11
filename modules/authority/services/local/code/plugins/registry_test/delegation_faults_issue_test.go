@@ -43,6 +43,22 @@ func actorOf(c *wireCall) string { return workloadOf(credentialOf(c)) }
 // good, the binding each credential used at each audience and the audience
 // each of its bindings addressed.
 func learnIssued(m memory, c *wireCall) {
+	m["log"] += c.method + " "
+	if c.method == "Delegate" {
+		id := textAt(c.answer, "delegation_id")
+		m["grantor:"+id], m["a session"], m["latest"] = c.bearer, c.bearer, id
+		m["module:"+id] = textAt(c.request, "module")
+		if _, known := m["first grantor"]; !known {
+			m["first grantor"], m["first granted"] = c.bearer, id
+		}
+		m["granted "+kindsOf(c.request)] = textAt(c.request, "module")
+	}
+	if c.method == "RevokeDelegation" {
+		m["revoked:"+textAt(c.request, "delegation_id")] = "revoked"
+		if _, known := m["a revoker"]; !known {
+			m["a revoker"] = c.bearer
+		}
+	}
 	if c.method != "Issue" {
 		return
 	}
@@ -50,6 +66,10 @@ func learnIssued(m memory, c *wireCall) {
 	m["addressed:"+textAt(c.answer, "token")] = textAt(c.answer, "context.audience")
 	if has(c.request, "person") {
 		m["own:"+textAt(c.answer, "context.audience")] = textAt(c.answer, "token")
+		m["person:"+textAt(c.answer, "token")] = c.bearer
+	}
+	if has(c.request, "installation") {
+		m["installation:"+textAt(c.answer, "token")] = "its own work"
 	}
 	credential, id := credentialOf(c), textAt(c.request, "delegation.delegation_id")
 	if credential == "" {
@@ -63,6 +83,7 @@ func learnIssued(m memory, c *wireCall) {
 	if onParent(c) {
 		m["hopper"] = credential
 		m["hopper:"+textAt(c.request, "parent_token")] = credential
+		m["child:"+textAt(c.answer, "token")] = textAt(c.request, "parent_token")
 	}
 	if id == "" {
 		return

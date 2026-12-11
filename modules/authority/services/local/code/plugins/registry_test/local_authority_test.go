@@ -333,7 +333,9 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 // core it decides with, do not hold yet: each is a finding of the delegation
 // cases, kept failing in the open until the contract's owner decides it.
 var localGaps = map[string]string{
-	"an issue from a delegation naming another organisation is refused": "DEL-ISSUE-014: the core's IssueForDelegation never reads IssueRequest.organization_id, so it answers in the delegation's organisation whatever was asked; the person, workload and hop paths refuse a mismatch",
+	"a capability a delegation issued is refused on the next check once its grantor's role is revoked": "DEL-GRC-001: a capability issued from a delegation is sealed to the delegate's installation; RevokeRole moves the grantor's epoch on the role's installation and on those its bindings reach, not on an installation that binds to it, and Check re-reads no role, so the capability is admitted at the audience until it expires. No hop is issued on it and its children are refused",
+	"RevokeDelegation answers a delegation the caller may not end as it answers one nobody granted":    "DEL-ISO-004: the core answers a delegation that does not exist `delegation \"x\": not found` and one the caller may not end `delegation \"x\"`, both NotFound: the words tell a caller which ids exist",
+	"an issue from a delegation naming another organisation is refused":                                "DEL-ISSUE-014: the core's IssueForDelegation never reads IssueRequest.organization_id, so it answers in the delegation's organisation whatever was asked; the person, workload and hop paths refuse a mismatch",
 }
 
 // directGrants replaces each team's grant of role on installation id with the

@@ -58,16 +58,26 @@ var hostCases = map[string]Profile{
 
 	// The delegation cases (delegation_*.go), each delivering its own pages
 	// and relays and granting roles on their installations.
-	caseDelegationProof:        Installations,
-	caseDelegationBinding:      Installations,
-	caseDelegationOperation:    Installations,
-	caseDelegationAsk:          Installations,
-	caseDelegationWindow:       Installations,
-	caseDelegationSession:      Installations,
-	caseDelegationOrganisation: Installations,
-	caseDelegationHop:          Installations,
-	caseDelegationCeiling:      Installations,
-	caseDelegationAddressed:    Installations,
+	caseDelegationProof:             Installations,
+	caseDelegationBinding:           Installations,
+	caseDelegationOperation:         Installations,
+	caseDelegationAsk:               Installations,
+	caseDelegationWindow:            Installations,
+	caseDelegationSession:           Installations,
+	caseDelegationOrganisation:      Installations,
+	caseDelegationHop:               Installations,
+	caseDelegationCeiling:           Installations,
+	caseDelegationAddressed:         Installations,
+	caseDelegationRevokedEverywhere: Installations,
+	caseDelegationRevocationNarrow:  Installations,
+	caseDelegationRevokers:          Installations,
+	caseDelegationCarry:             Installations,
+	caseDelegationRoleRevoked:       Installations,
+	caseDelegationNeverGrows:        Installations,
+	caseDelegationRoleNarrowed:      Installations,
+	caseDelegationAnswered:          Installations,
+	caseDelegationSignedIn:          Installations,
+	caseDelegationRefusedGrants:     Installations,
 
 	// Kill switches. The two that also stop an installation's own work, or
 	// call the installation interface, are Installations.

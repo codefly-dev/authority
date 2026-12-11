@@ -19,6 +19,16 @@ var delegationModules = map[string][]string{
 	"hop":       {"start", "first", "second", "relay"},
 	"ceiling":   {"start", "onward", "relay"},
 	"addressed": {"page", "other", "onward", "relay"},
+	"revoked":   {"page", "onward", "relay"},
+	"narrow":    {"page", "relay"},
+	"revokers":  {"page", "relay"},
+	"carry":     {"page", "elsewhere", "relay", "reaching"},
+	"role":      {"page", "onward", "relay"},
+	"grows":     {"page", "relay"},
+	"narrowed":  {"page", "relay"},
+	"answered":  {"page", "relay"},
+	"signedin":  {"page", "relay"},
+	"refused":   {"page", "relay", "gone"},
 }
 
 // DelegationModules is the name of every module the delegation cases

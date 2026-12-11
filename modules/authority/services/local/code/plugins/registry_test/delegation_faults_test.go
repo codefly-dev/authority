@@ -20,7 +20,9 @@ import (
 
 	conformance "github.com/codefly-dev/authority/libraries/conformance/go"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -267,4 +269,98 @@ func TestEveryDelegationCaseFailsOnAHostThatBreaksItsProperty(t *testing.T) {
 			}
 		})
 	}
+}
+
+// --- what broken hosts are made of ----------------------------------------
+
+// scopesIn is the scopes of a request or answer, as messages to read or edit.
+func scopesIn(m protoreflect.Message, name string) protoreflect.List {
+	fd := fieldOf(m, name)
+	if fd == nil || !fd.IsList() {
+		return nil
+	}
+	return m.Mutable(fd).List()
+}
+
+// kindsOf is the resource kinds a request's scopes name, in order.
+func kindsOf(request protoreflect.Message) string {
+	var kinds []string
+	if list := scopesIn(request, "scopes"); list != nil {
+		for i := range list.Len() {
+			kinds = append(kinds, textAt(list.Get(i).Message(), "resource_kind"))
+		}
+	}
+	return strings.Join(kinds, " ")
+}
+
+// effective is the scopes a capability's answer says it effectively
+// carries: its last actor's grant.
+func effective(answer protoreflect.Message) protoreflect.List {
+	wc, fd, ok := at(answer, "context.actor_chain", false)
+	if !ok || wc.Mutable(fd).List().Len() == 0 {
+		return nil
+	}
+	chain := wc.Mutable(fd).List()
+	return scopesIn(chain.Get(chain.Len()-1).Message(), "granted_scopes")
+}
+
+// since is whether the host has answered each of events, in that order.
+func since(m memory, events ...string) bool {
+	log, from := m["log"], 0
+	for _, event := range events {
+		i := strings.Index(log[from:], event+" ")
+		if i < 0 {
+			return false
+		}
+		from += i + len(event) + 1
+	}
+	return true
+}
+
+// when is which calls a fault applies to, given what the host has seen.
+type when func(m memory, c *wireCall) bool
+
+// lenient is a host that answers, without error and with nothing, a call it
+// should refuse: every case holds a refusal to its code, so an answer where
+// a refusal belongs is what a host that lacks the check looks like.
+func lenient(applies when) func() broken {
+	return remembering(learnIssued, func(m memory, c *wireCall) (bool, error) {
+		if !applies(m, c) {
+			return false, nil
+		}
+		if err := c.forward(); err == nil {
+			learnIssued(m, c)
+		}
+		return true, nil
+	})
+}
+
+// strict is a host that refuses, with code, a call it should answer.
+func strict(code codes.Code, applies when) func() broken {
+	return remembering(learnIssued, func(m memory, c *wireCall) (bool, error) {
+		if applies(m, c) {
+			return true, status.Error(code, "refused by a host that is wrong")
+		}
+		return false, nil
+	})
+}
+
+// tampers is a host that answers a call it admitted with something else.
+func tampers(applies when, edit func(m memory, c *wireCall)) func() broken {
+	return remembering(learnIssued, func(m memory, c *wireCall) (bool, error) {
+		if !applies(m, c) {
+			return false, nil
+		}
+		err := c.forward()
+		if err == nil {
+			learnIssued(m, c)
+			edit(m, c)
+		}
+		return true, err
+	})
+}
+
+// bearing is a call's context as another bearer's.
+func bearing(bearer string) context.Context {
+	return metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+bearer)
 }
