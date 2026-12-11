@@ -7,12 +7,12 @@ require (
 	buf.build/go/protovalidate v1.4.1
 	connectrpc.com/connect v1.21.1
 	connectrpc.com/vanguard v0.4.0
-	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.0
-	github.com/codefly-dev/authority/libraries/authority-core/go v0.5.0
-	github.com/codefly-dev/authority/libraries/conformance/go v0.2.0
+	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.1
+	github.com/codefly-dev/authority/libraries/authority-core/go v0.6.0
+	github.com/codefly-dev/authority/libraries/conformance/go v0.3.0
 	github.com/codefly-dev/authority/libraries/delivery/go v0.0.0-20261209223401-7d5e322fb126
 	github.com/codefly-dev/authority/libraries/fixture-composition/go v0.1.0
-	github.com/codefly-dev/authority/libraries/hop/go v0.5.0
+	github.com/codefly-dev/authority/libraries/hop/go v0.5.1
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261209223401-7d5e322fb126
 	github.com/codefly-dev/authority/libraries/solutionhost/go v0.1.0
 	github.com/codefly-dev/core v0.19.42

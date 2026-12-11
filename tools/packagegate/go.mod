@@ -3,7 +3,7 @@ module github.com/codefly-dev/authority/tools/packagegate
 go 1.27.4
 
 require (
-	github.com/codefly-dev/authority/libraries/hop/go v0.5.0
+	github.com/codefly-dev/authority/libraries/hop/go v0.5.1
 	github.com/codefly-dev/core v0.19.42
 	golang.org/x/mod v0.43.0
 	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2

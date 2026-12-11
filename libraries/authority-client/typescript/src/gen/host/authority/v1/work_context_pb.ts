@@ -98,7 +98,16 @@ export type WorkContextV1 = Message<"host.authority.v1.WorkContextV1"> & {
   nonce: string;
 
   /**
-   * authorization_revision is the issuer's current membership/policy revision.
+   * authorization_revision is the revision of the capability's organization
+   * at the issuer when it was minted; a capability sealed to an earlier one
+   * is refused. It moves when what every capability of the organization
+   * rests on changes: an installation uninstalled, a resource detached, a
+   * delivery that narrows, an approved upgrade, a re-convergence. It does
+   * not move on a change to one principal. A role revoked, a delegation
+   * revoked and a change to one person's team membership each end that
+   * principal's capabilities through the principal's own epoch, which the
+   * seal carries, and end nobody else's: a host that moves this revision on
+   * a team membership change revokes more than the contract allows.
    *
    * @generated from field: uint64 authorization_revision = 10;
    */

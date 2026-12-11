@@ -188,7 +188,17 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 		// The local authority requires a profile of every module serving
 		// methods and holds a declared freshness to the core's default ceiling.
 		Enforcement: &conformance.EnforcementCase{Decisions: k.ConformanceDecisions,
-			MaxFreshnessSeconds: uint32(core.DefaultMaxFreshness.Seconds()), RequiresEnforcement: true},
+			MaxFreshnessSeconds: uint32(core.DefaultMaxFreshness.Seconds()), RequiresEnforcement: true,
+			// The composition states which modules the in-process profile is
+			// for; the case changes what it states for one of its own.
+			ListInProcess: func(_ context.Context, module string, listed bool) error {
+				profile := ""
+				if listed {
+					profile = domain.EnforcementInProcess
+				}
+				k.State.StateEnforcement(module, profile)
+				return nil
+			}},
 		InstallationResources: &conformance.InstallationResourcesCase{
 			Owner: "fixture-alex", User: "fixture-maya", Generation: 2,
 			A:     conformance.OwnedInstallation{Solution: "conformance-owner-a", Credential: k.Credential(t, "conformance-owner-a"), Installation: owned["conformance-owner-a"]},

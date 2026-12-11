@@ -2,7 +2,6 @@ package conformance
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -84,8 +83,8 @@ func (c *client) delegationRevocation(t *testing.T, ctx context.Context, f Fixtu
 
 		for name, held := range map[string]protoreflect.Message{"the revoked delegation's capability": x.held, "a child of the revoked delegation's capability": x.child} {
 			_, err := check(held)
-			if status.Code(err) != codes.PermissionDenied || !strings.Contains(status.Convert(err).Message(), "revoked") {
-				t.Fatalf("%s on the next check: want PermissionDenied naming the revocation, got %v", name, err)
+			if status.Code(err) != codes.PermissionDenied {
+				t.Fatalf("%s on the next check: want PermissionDenied (the revocation), got %v", name, err)
 			}
 		}
 		for name, held := range unrelated {

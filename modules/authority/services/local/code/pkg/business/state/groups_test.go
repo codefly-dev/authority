@@ -5,7 +5,9 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 
@@ -151,5 +153,100 @@ func TestAGroupFedTeamIsNotChangedByTheHostsOwnMembershipCalls(t *testing.T) {
 		if err := k.State.LoadFixture(ctx, []byte(fixture)); err == nil {
 			t.Errorf("%s was loaded", name)
 		}
+	}
+}
+
+// The per-person revocation rule (the contract, 9 December) on teams the
+// identity provider feeds, on this host with its store in memory and on a
+// store that outlives it, where each change is journaled before it stands
+// (testkit.GroupSyncEndsOnePersonsCapabilities; the Postgres store runs the
+// same beside the production profile, in plugins/registry_test).
+func TestAGroupSyncThatRemovesOnePersonEndsThatPersonsCapabilitiesAndNobodyElses(t *testing.T) {
+	t.Run("on its store in memory", func(t *testing.T) {
+		testkit.GroupSyncEndsOnePersonsCapabilities(t, testkit.New(t))
+	})
+	t.Run("on a store that outlives it", func(t *testing.T) {
+		testkit.GroupSyncEndsOnePersonsCapabilities(t, testkit.NewOutliving(t).Boot(t))
+	})
+}
+
+// A group change racing issuance leaves no capability standing, on both
+// stores (testkit.GroupChangeRacingIssuance).
+func TestAGroupChangeRacingIssuanceLeavesNoCapabilityStanding(t *testing.T) {
+	t.Run("on its store in memory", func(t *testing.T) {
+		testkit.GroupChangeRacingIssuance(t, testkit.New(t))
+	})
+	t.Run("on a store that outlives it", func(t *testing.T) {
+		testkit.GroupChangeRacingIssuance(t, testkit.NewOutliving(t).Boot(t))
+	})
+}
+
+// Two changes of one person's teams, the provider's and this host's own,
+// leave this host's copy of the person as the store holds them, whichever
+// finishes last. Each wrote the copy from what its own transaction had
+// computed, after it committed: held between the two steps, the first
+// change to commit was the last to write, and the copy kept a team the store
+// no longer held. A sign-in read that copy, so sessions carried the stale
+// team until a restart, and JoinTeam, which trusted it, did nothing.
+func TestTwoChangesOfOnePersonsTeamsLeaveTheHostsCopyAsTheStoreHoldsThem(t *testing.T) {
+	k := grouped(t)
+	ctx := context.Background()
+	if _, err := k.State.Service().GrantRoleAsHost(ctx, authority.RoleRequest{Organization: "acme", InstallationID: state.InstallationID("acme", "wiki"), Role: "user", TeamID: "book-club"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(teamsOf(k, "gus"), ","); got != "book-club,wiki-readers" {
+		t.Fatalf("gus starts in %q", got)
+	}
+	// The provider's removal is held after its commit; the host's own
+	// change, made meanwhile, is not held.
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	restore := k.State.WidenMembershipChange(func() {
+		first := false
+		once.Do(func() { first = true })
+		if first {
+			close(entered)
+			<-release
+		}
+	})
+	defer restore()
+	provider := make(chan error, 1)
+	go func() { provider <- k.State.SetGroupMember(ctx, "acme", "idp-wiki-readers", "gus", false) }()
+	select {
+	case <-entered:
+	case err := <-provider:
+		t.Fatalf("the provider's change returned without being held: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the provider's change was never held")
+	}
+	if err := k.State.LeaveTeam(ctx, "gus", "book-club"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-provider; err != nil {
+		t.Fatal(err)
+	}
+
+	// The store holds gus in no team; so does the host's copy, and a
+	// session opened now.
+	if _, err := k.PersonIssue(t, "gus", "wiki"); err == nil || !strings.Contains(err.Error(), "holds no role") {
+		t.Fatalf("out of both teams, gus is issued at the wiki: %v", err)
+	}
+	if got := strings.Join(teamsOf(k, "gus"), ","); got != "" {
+		t.Fatalf("after both changes the host's copy of gus names %q, and the store holds no team for them", got)
+	}
+	sess, err := k.State.SignIn("fixture-gus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sess.Teams) != 0 {
+		t.Fatalf("a session opened after both changes carries the teams %v", sess.Teams)
+	}
+	// And joining a team they are no longer in puts them in it.
+	if err := k.State.JoinTeam(ctx, "gus", "book-club"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.PersonIssue(t, "gus", "wiki"); err != nil {
+		t.Fatalf("put back in the team by the host's own call, gus is issued nothing through it: the call trusted a stale copy and did nothing: %v", err)
 	}
 }

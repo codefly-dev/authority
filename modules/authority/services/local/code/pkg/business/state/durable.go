@@ -31,7 +31,7 @@ import (
 // does not hold (sign-in tokens, display names, which group feeds which team,
 // who a row seats on an installation not seated yet).
 //
-// Three marks and two records of this host's own are journaled with the
+// These marks and records of this host's own are journaled with the
 // store's (memstore.Mark, memstore.RecordWriter):
 //
 //   - seededMark: a process finished booting on this store.
@@ -52,6 +52,10 @@ import (
 //     It is what admission decides from: the generation a binding stands at,
 //     a withdrawal, which is terminal, and the workloads a generation lists.
 //     It is kept before the core applies what it admits.
+//   - accessChangesRecord: the journal of the access grants, the newest
+//     AccessChangesKept changes, each written in the transaction that made
+//     it (accessjournal.go): a grant the store holds after a restart is one
+//     whose record it holds too.
 //   - unattendedRecord: the synthetic identities configured, each agent's
 //     tool declarations and whether agent bounds are observed, as they stand:
 //     a synthetic identity removed is not configured again by the fixture,
@@ -281,6 +285,7 @@ func (s *State) readDeliveries() error {
 				return fmt.Errorf("state: finishing the withdrawal of %s: %w", manifest.Alias, err)
 			}
 		}
+		s.readHere(manifest.Alias)
 		if record.unapplied {
 			record.unapplied, record.replaced, finished = false, nil, true
 		}
@@ -456,16 +461,21 @@ func (s *State) RefusedModules() []string {
 	return slices.Compact(slices.Sorted(maps.Values(s.unpermitted)))
 }
 
-// RefusedModule is the refusal of a module this host does not serve
-// (RefusedModules), named by its name or its principal; nil for any other.
+// RefusedModule is the refusal of a module this host does not serve, named
+// by its name or its principal; nil for any other. Two things make one: the
+// store holds it under the in-process enforcement profile and this run's
+// composition does not state it (RefusedModules), or it is held from an
+// earlier start that this one has not read again (unread.go). The core
+// applies both wherever a capability is issued or presented; this is what
+// the host's own gate, the verification of a workload, asks.
 func (s *State) RefusedModule(module string) error {
 	s.profilesMu.RLock()
 	name, refused := s.unpermitted[module]
 	s.profilesMu.RUnlock()
-	if !refused {
-		return nil
+	if refused {
+		return fmt.Errorf("%w: %s is held under the in-process enforcement profile, which this run's composition does not state for it: it is not served until the composition states the profile for it, or it is delivered behind the hop", ErrForbidden, name)
 	}
-	return fmt.Errorf("%w: %s is held under the in-process enforcement profile, which this run's composition does not state for it: it is not served until the composition states the profile for it, or it is delivered behind the hop", ErrForbidden, name)
+	return s.refusedUnread(module)
 }
 
 // fixtureDigest names one fixture document by its content.

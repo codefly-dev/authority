@@ -56,12 +56,30 @@ var skipRereadAtStart = false
 
 func serve(t *testing.T, o *testkit.Outliving, signer *solutionhost.InMemorySigner, verifier *solutionhost.Verifier) *served {
 	t.Helper()
-	k := o.Boot(t)
-	composed := &composition.Plugin{State: k.State, Coordinate: "local", Verifier: verifier, Carrier: k.CarrierAuthority, Keys: map[string]crypto.PublicKey{signer.KeyID(): signer.Public()}}
+	return servePinning(t, o, verifier, map[string]crypto.PublicKey{signer.KeyID(): signer.Public()})
+}
+
+// servePinning is serve on a host that pins keys for the authority's
+// documents: what a start whose trust directory changed reads with.
+func servePinning(t *testing.T, o *testkit.Outliving, verifier *solutionhost.Verifier, keys map[string]crypto.PublicKey) *served {
+	t.Helper()
+	return serving(t, o.Boot(t), verifier, keys)
+}
+
+// serving is one more face of a booted local authority: the four interfaces
+// the suite drives, served over k. Called twice on one kit it is two
+// connections to one process, which decide alike because they are one.
+func serving(t *testing.T, k *testkit.Kit, verifier *solutionhost.Verifier, keys map[string]crypto.PublicKey) *served {
+	t.Helper()
+	composed := &composition.Plugin{State: k.State, Coordinate: "local", Verifier: verifier, Carrier: k.CarrierAuthority, Keys: keys}
 	// A start over deliveries an earlier process kept reads each again, as
 	// the service does when it starts on its store (work.go).
 	if !skipRereadAtStart {
-		for _, problem := range composed.RereadKept(context.Background()) {
+		problems, err := composed.RereadKept(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, problem := range problems {
 			t.Logf("re-read at start: %s", problem)
 		}
 	}
@@ -173,10 +191,20 @@ func runProduction(t *testing.T, o *testkit.Outliving) {
 // do across a restart is still proven without one, by pkg/business/state
 // restart_test.go and the core's own tests.
 func TestTheLocalAuthorityMeetsTheProductionProfileOnItsPostgresStore(t *testing.T) {
-	dsn := os.Getenv(storeEnvironment)
 	if !claimsProduction() {
 		t.Skip(storeEnvironment + " unset: no Postgres to keep the authority's state in, so this run does not claim the production profile")
 	}
+	runProduction(t, onPostgres(t, testkit.NewOutliving(t)))
+}
+
+// onPostgres puts what outlives a local authority in its own Postgres store,
+// a database of the test's own with the store's migrations applied: its
+// records, the hop's registrations and its replay store, as a run with
+// host-profile DURABILITY=store keeps them. It is for a run that claims the
+// production profile (claimsProduction).
+func onPostgres(t *testing.T, o *testkit.Outliving) *testkit.Outliving {
+	t.Helper()
+	dsn := os.Getenv(storeEnvironment)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -231,9 +259,26 @@ func TestTheLocalAuthorityMeetsTheProductionProfileOnItsPostgresStore(t *testing
 	}
 	t.Cleanup(pool.Close)
 
-	o := testkit.NewOutliving(t)
 	o.Journal = postgres.NewJournal(pool, postgres.StoreImage)
 	o.Admissions = postgres.NewJournal(pool, postgres.AdmissionsImage)
 	o.Replay = postgres.NewReplay(pool, o.Clock)
-	runProduction(t, o)
+	return o
+}
+
+// The group path of the per-person revocation rule, and a group change
+// racing issuance, on the host that claims the production profile: its
+// Postgres store, where the membership and the person's epoch are one
+// commit of the store and this host's copy of the person follows it. The
+// same two run on its store in memory and on a journaled store with every
+// go test (pkg/business/state).
+func TestTheDurableLocalAuthorityHoldsGroupChangesToOnePersonOnItsPostgresStore(t *testing.T) {
+	if os.Getenv(storeEnvironment) == "" {
+		t.Skip(storeEnvironment + " unset: no Postgres to keep the authority's state in")
+	}
+	t.Run("a group sync that removes one person ends that person's capabilities and nobody else's", func(t *testing.T) {
+		testkit.GroupSyncEndsOnePersonsCapabilities(t, onPostgres(t, testkit.NewOutliving(t)).Boot(t))
+	})
+	t.Run("a group change racing issuance leaves no capability standing", func(t *testing.T) {
+		testkit.GroupChangeRacingIssuance(t, onPostgres(t, testkit.NewOutliving(t)).Boot(t))
+	})
 }

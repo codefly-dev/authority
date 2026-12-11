@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto"
 	"errors"
 	"fmt"
 	"os"
@@ -15,12 +16,15 @@ import (
 	"gateway/pkg/business/delivery"
 	"gateway/pkg/business/state"
 	"gateway/pkg/business/testkit"
+	compositionv1 "gateway/pkg/gen/host/composition/v1"
 	"gateway/pkg/wiring"
+	"gateway/plugins/composition"
 
 	"github.com/codefly-dev/authority/libraries/authority-client/go/stamp"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
+	solutionhost "github.com/codefly-dev/authority/libraries/solutionhost/go"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity/native"
 	"github.com/codefly-dev/core/configurations"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
@@ -298,6 +302,89 @@ func TestTheDurableLocalAuthorityKeepsItsInstallationsAcrossARestart(t *testing.
 	}
 }
 
+// The service itself, started durable with no delivery trust directory over
+// a store that kept a delivery: it has nothing to read that delivery again
+// with, so it refuses the module the delivery composed, by name, and serves
+// everything else. It read nothing again and served the module on the
+// earlier process's reading before: the re-read at start sat behind the
+// trust directory, and a start without one skipped it in silence.
+func TestTheDurableLocalAuthorityStartedWithoutDeliveryTrustRefusesTheModulesOfItsKeptDeliveries(t *testing.T) {
+	connection := storeDatabase(t)
+	ctx := context.Background()
+	const module = "conformance-production-late"
+	key, _ := bootEnvironment(t)
+	t.Setenv(key("durability"), "store")
+	t.Setenv(resources.ServiceSecretConfigurationKeyFromUnique(resources.ServiceUnique("authority", "store"), "postgres", "read-write-connection"), connection)
+
+	signedAt := signingAsTheStart(t)
+	stop, err := configureLocalAuthority(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A delivery admitted by this process, as one started with its trust
+	// directory admits it: verified against the release key, kept in the store.
+	signer, verifier := testkit.NewRelease(t, "local")
+	m := &solutionhost.ModuleManifest{
+		Schema: solutionhost.SchemaModuleManifestV1, Binding: module, Alias: module, Kind: solutionhost.Kind("module"), Generation: 1,
+		Host:      solutionhost.HostTarget{Coordinate: "local", Domain: "local"},
+		Release:   solutionhost.Release{Publisher: "conformance", Name: module, Version: "0.1.0"},
+		Workloads: []solutionhost.Workload{{Service: module, Container: "app"}},
+		Authority: &solutionhost.Authority{Principal: module, ResourceKinds: []string{"conformance.production-withdrawn"}},
+	}
+	payload, err := solutionhost.SignedPayload(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := solutionhost.SignEnvelope(payload, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admitting := &composition.Plugin{State: wiring.State(), Coordinate: "local", Verifier: verifier,
+		Carrier: func(context.Context, string, string) error { return nil }}
+	if _, err := admitting.ApplyManifest(ctx, &compositionv1.ApplyManifestRequest{
+		Carrier: &compositionv1.SignedManifestV1{Document: payload, Envelope: envelope}, Credential: "the module's delivery workload"}); err != nil {
+		t.Fatalf("delivering %s: %v", module, err)
+	}
+	if err := wiring.State().RefusedModule(module); err != nil {
+		t.Fatalf("the process that admitted the delivery refuses its module: %v", err)
+	}
+	stop()
+
+	// The next start, with no trust directory (bootEnvironment names none).
+	stop, err = configureLocalAuthority(ctx, nil)
+	if err != nil {
+		t.Fatalf("a durable start with no delivery trust did not start: it must serve everything but the delivered modules: %v", err)
+	}
+	defer stop()
+	second := wiring.State()
+	if _, composed := second.Module(module); !composed {
+		t.Fatal("the delivered module's records are gone: the case would prove nothing")
+	}
+	if err := second.RefusedModule(module); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
+		t.Fatalf("a durable start with no delivery trust serves the module of a kept delivery it did not read again: %v", err)
+	}
+	// A capability this start finds authentic at the module is told why it
+	// is refused, by the core; a token that proves nothing is refused there
+	// and told nothing of the module.
+	if _, err := wiring.Issuer().Check(ctx, signedAt(module), module, ""); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
+		t.Fatalf("a check, at that module, of a capability the host signed for it: %v; want it refused for the module being held", err)
+	}
+	if _, err := wiring.Issuer().Check(ctx, "any", module, ""); err == nil || strings.Contains(err.Error(), "held from an earlier start") {
+		t.Fatalf("a check of a token that proves nothing at that module: %v; want it refused and told nothing of the module", err)
+	}
+	// Everything else is served.
+	for _, other := range []string{"wiki", "records"} {
+		if _, composed := second.Module(other); composed {
+			if err := second.RefusedModule(other); err != nil {
+				t.Fatalf("%s, which no delivery composed, is refused: %v", other, err)
+			}
+		}
+	}
+	if _, err := second.SignIn("dev-alice"); err != nil {
+		t.Fatalf("a person of the fixture does not sign in: %v", err)
+	}
+}
+
 // A durable local authority that loses its hold on the store ends its
 // process: it refuses everything from that moment, and does not stay up
 // that way.
@@ -511,4 +598,37 @@ func TestAFirstStartOfTheServiceThatDiesAtAnyCommitIsSeededWholeByTheNext(t *tes
 		}
 	}
 	t.Fatal("the first start never ran out of commits to fail")
+}
+
+// signingAsTheStart holds the key each start of the service signs with from
+// here on, and answers a capability the last start finds authentic at a
+// module: a person's, signed with that start's own key, addressed to the
+// module. It is how a test of the service asks the core, through Check, why
+// a module is held: a token that proves nothing is told nothing.
+func signingAsTheStart(t *testing.T) func(module string) string {
+	t.Helper()
+	var last crypto.Signer
+	made := runSigner
+	runSigner = func(algorithm string) (crypto.Signer, error) {
+		signer, err := made(algorithm)
+		last = signer
+		return signer, err
+	}
+	t.Cleanup(func() { runSigner = made })
+	return func(module string) string {
+		t.Helper()
+		id, err := runKeyID(last)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc := wiring.State().Service()
+		minter := &workcontext.Authority{Issuer: issuerName, KeyID: id, Signer: last, Revisions: svc.Revisions(), Seals: svc.Seals(), MaxTTL: authority.DefaultMaxTTL, Now: time.Now}
+		token, _, err := minter.Start(context.Background(), workcontext.StartInput{TenantID: "acme", OrganizationID: "acme",
+			OwnerPrincipalID: "alice", OwnerPrincipalKind: "human", TaskID: "signed-at-" + module, SessionID: "signed-at-" + module, Audience: module,
+			InstallationID: state.InstallationID("acme", module), TTL: 5 * time.Minute, ReplayPolicy: workcontext.ReplayIdempotent})
+		if err != nil {
+			t.Fatalf("signing a capability at %s with the start's own key: %v", module, err)
+		}
+		return token
+	}
 }

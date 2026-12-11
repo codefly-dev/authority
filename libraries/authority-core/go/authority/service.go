@@ -140,6 +140,16 @@ type Config struct {
 	// profile existed. A host turns it on once the deliveries it is handed
 	// carry the profile.
 	RequireEnforcement bool
+	// Unserved says why this host does not serve the composed module of that
+	// name, and "" when it serves it: a reason of the host's own, beside the
+	// one the core knows (a module held under the in-process profile that
+	// PermitsInProcess no longer lists). The answer completes the sentence
+	// "<module> …" in the refusal. The core applies the rule everywhere a
+	// module is reached or what it obtained is presented (unserved.go), so
+	// a host states which modules and re-implements nothing. It is asked
+	// inside a read of the store, on every issue and check: it answers from
+	// memory, and calls nothing of the Service. nil: none.
+	Unserved func(module string) (why string)
 	// PermitsInProcess says whether this host permits the module of that
 	// name to declare the in-process enforcement profile. A delivery naming
 	// the profile from any other module is refused: the profile trusts the
@@ -333,6 +343,16 @@ func (s *Service) verifier(ctx context.Context, audience string) (*workcontext.V
 	return &workcontext.Verifier{Issuer: s.cfg.Issuer, Audience: audience, Keys: keys, VerificationKeys: typed, Revisions: s.src, Replay: s.cfg.Replay, Seals: s.src, Grants: grants, Now: s.cfg.Clock}, nil
 }
 
+// inspectorOf is the inspector that authenticates a token under the keys v
+// verifies with: every key source v holds, the legacy map and the typed
+// keys alike. It is the one place an inspector is made from a verifier. The
+// setup path made its own from the legacy map alone, so a host that
+// supplies typed keys (Config.VerificationKeys) verified no setup
+// credential.
+func inspectorOf(v *workcontext.Verifier) workcontext.Inspector {
+	return workcontext.Inspector{Issuer: v.Issuer, Keys: v.Keys, VerificationKeys: v.VerificationKeys, Now: v.Now}
+}
+
 // Verify checks a capability presented to the authority for the audience the
 // caller is. It is the one verification every presented capability passes,
 // whatever is then asked of it (a check, a resource listing, a hop, an
@@ -355,7 +375,19 @@ func (s *Service) Verify(ctx context.Context, token, audience string) (*workcont
 // and the session ledger admitted (a revoked delegation, a suspension, what
 // its owner is held to), still answers that capability beside the refusal:
 // what a decision told to the host names as proven.
+//
+// The order is fixed here, for every entry point, and nowhere else: the
+// token is authenticated without anything of it being spent, the rule for a
+// module this host does not serve is applied to its audience and to every
+// module it came through (unserved.go, unservedPresented), and only then is
+// it verified whole, which is where a single-use capability is consumed. A
+// capability refused because a module is held is therefore never spent on
+// the refusal, at Check, at an attachment, at a transfer or as a hop's
+// parent alike, and is admitted, once, when the module is served again.
 func (s *Service) verifyPresented(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
+	if err := s.unservedPresented(ctx, token, audience); err != nil {
+		return nil, err
+	}
 	verified, err := s.verifyMinted(ctx, token, audience)
 	if err != nil {
 		return verified, err
@@ -363,13 +395,25 @@ func (s *Service) verifyPresented(ctx context.Context, token, audience string) (
 	return verified, s.heldToOwner(ctx, verified)
 }
 
-// heldToOwner holds a verified capability to what its owner is now: a
+// heldToOwner holds a verified capability to what it names now: the modules
+// it is addressed to and came through, which this host must still serve, and
+// its owner: a
 // synthetic identity's to its configuration (syntheticOfClaims), an agent's
 // to what its tools declare (agentBoundOfClaims), which the local profile's
 // rollout mode observes instead of enforcing.
 func (s *Service) heldToOwner(ctx context.Context, verified *workcontext.Verified) error {
 	wc := verified.Context()
-	if err := s.store.Read(ctx, func(tx Tx) error { return syntheticOfClaims(tx, wc) }); err != nil {
+	// A capability addressed to a module this host does not serve, or that
+	// came through one, is admitted nowhere (unserved.go). It was decided
+	// before anything of it was spent (verifyPresented), and is read again
+	// here, with what its owner is held to, in the same snapshot: a module
+	// held between the two reads is refused all the same.
+	if err := s.store.Read(ctx, func(tx Tx) error {
+		if err := s.unservedCapability(tx, wc); err != nil {
+			return err
+		}
+		return syntheticOfClaims(tx, wc)
+	}); err != nil {
 		return err
 	}
 	refusal, err := s.agentBoundOfClaims(ctx, wc, verified.EffectiveScopes())

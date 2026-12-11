@@ -35,6 +35,10 @@ type Library struct {
 	// Tree is the digest of the module's tree at Released (TreeDigest),
 	// recorded when Next is Released: the checkout's tree must still be it.
 	Tree string `json:"tree,omitempty"`
+	// Carries says, in a few words, what the version to come carries that
+	// Released does not: what the README tells the person who pushes it.
+	// Set while Next is after Released, and only then.
+	Carries string `json:"carries,omitempty"`
 }
 
 type releaseOrder struct {
@@ -86,8 +90,15 @@ func ReleaseOrder(root string) ([]string, error) {
 		return nil, err
 	}
 	position := map[string]int{}
+	directories := map[string]bool{}
 	var broken []string
 	for i, l := range libraries {
+		// One entry a library: a second one would be held to nothing, since
+		// every check below reads the last entry of a module.
+		if _, twice := position[l.Module]; twice || directories[l.Directory] {
+			broken = append(broken, fmt.Sprintf("%s: %s (%s) is listed twice; a library has one entry, and one place in the order", ReleaseOrderFile, l.Module, l.Directory))
+		}
+		directories[l.Directory] = true
 		position[l.Module] = i
 		if !semver.IsValid(l.Released) || !semver.IsValid(l.Next) || semver.Compare(l.Next, l.Released) < 0 {
 			broken = append(broken, fmt.Sprintf("%s: %s is released at %q and next %q; both are versions and next is not before released", ReleaseOrderFile, l.Module, l.Released, l.Next))
@@ -98,7 +109,15 @@ func ReleaseOrder(root string) ([]string, error) {
 			continue
 		}
 		if l.Next != l.Released {
+			if strings.TrimSpace(l.Carries) == "" {
+				broken = append(broken, fmt.Sprintf("%s: %s names %s to come and does not say, in carries, what it carries that %s does not: the README tells the person who pushes the tag", ReleaseOrderFile, l.Module, l.Next, l.Released))
+			} else if why := notPlainText(l.Carries); why != "" {
+				broken = append(broken, fmt.Sprintf("%s: what %s says %s carries is written into the README as it stands, so it is one line of plain text: %s", ReleaseOrderFile, l.Module, l.Next, why))
+			}
 			continue
+		}
+		if l.Carries != "" {
+			broken = append(broken, fmt.Sprintf("%s: %s names no version to come and still says what one carries (%q): remove it when next is recorded as released", ReleaseOrderFile, l.Module, l.Carries))
 		}
 		// Nothing to come: the tree must be the one the released version
 		// carries.
@@ -154,13 +173,45 @@ func ReleaseOrder(root string) ([]string, error) {
 			case !replaced[l.Module] && semver.Compare(r.Mod.Version, l.Released) > 0:
 				broken = append(broken, fmt.Sprintf("%s requires %s %s with no replace; the last version that exists is %s, so nothing resolves it", name, l.Module, r.Mod.Version, l.Released))
 			}
-			if mine, isLibrary := position[mod.Module.Mod.Path]; isLibrary && mine < at {
-				broken = append(broken, fmt.Sprintf("%s: %s requires %s and is listed before it; a version comes to exist after every version it requires", ReleaseOrderFile, mod.Module.Mod.Path, l.Module))
+			if mine, isLibrary := position[mod.Module.Mod.Path]; isLibrary {
+				if mine < at {
+					broken = append(broken, fmt.Sprintf("%s: %s requires %s and is listed before it; a version comes to exist after every version it requires", ReleaseOrderFile, mod.Module.Mod.Path, l.Module))
+				}
+				// Released means the version exists, and a version exists
+				// only after every version it requires: a library recorded
+				// as released whose tree requires another's version to come
+				// was recorded too soon, or the other was not recorded.
+				if me := libraries[mine]; me.Next == me.Released && l.Next != l.Released && semver.Compare(r.Mod.Version, l.Released) > 0 {
+					broken = append(broken, fmt.Sprintf("%s: %s is recorded as released at %s, and its tree requires %s %s, which is still to come (released at %s): a version is released only after every version it requires", ReleaseOrderFile, me.Module, me.Released, l.Module, r.Mod.Version, l.Released))
+				}
 			}
 		}
 	}
 	sort.Strings(broken)
 	return broken, nil
+}
+
+// carriesMax is the longest a library's "carries" may be: a line of a table.
+const carriesMax = 240
+
+// notPlainText says why text is not one line of plain text, fit to stand in
+// a table of the README as it is; empty when it is. The README renders
+// Markdown and HTML, and what is written into it is not escaped: no control
+// character (a line break among them), no HTML (angle brackets, an entity's
+// ampersand), no table bar and no code mark, and not too long.
+func notPlainText(text string) string {
+	if len(text) > carriesMax {
+		return fmt.Sprintf("it is %d bytes, more than %d", len(text), carriesMax)
+	}
+	for _, r := range text {
+		switch {
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == '\u2028' || r == '\u2029':
+			return fmt.Sprintf("it holds the control character %U", r)
+		case strings.ContainsRune("<>&|`", r):
+			return fmt.Sprintf("it holds %q, which a table of Markdown and HTML reads as its own", r)
+		}
+	}
+	return ""
 }
 
 // TreeDigest is the digest of the module rooted at directory: every file it

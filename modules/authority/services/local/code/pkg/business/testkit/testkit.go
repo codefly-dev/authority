@@ -315,6 +315,48 @@ func NewRelease(t *testing.T, domain string) (*solutionhost.InMemorySigner, *sol
 	return signer, releaseVerifier(t, domain, signer)
 }
 
+// NewReleaseKey is a release key of its own, under id: what a publisher
+// that rotates its key signs with next.
+func NewReleaseKey(t *testing.T, id string) *solutionhost.InMemorySigner {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := solutionhost.NewInMemorySigner(id, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
+// Pinning is the trust of a host that pins exactly these release keys for
+// domain: the verifier of a delivery's manifest, and the keys by id for the
+// authority's document delivered with it.
+func Pinning(t *testing.T, domain string, signers ...*solutionhost.InMemorySigner) (*solutionhost.Verifier, map[string]crypto.PublicKey) {
+	t.Helper()
+	var pins []solutionhost.PinnedKey
+	keys := map[string]crypto.PublicKey{}
+	for _, signer := range signers {
+		der, err := x509.MarshalPKIXPublicKey(signer.Public())
+		if err != nil {
+			t.Fatal(err)
+		}
+		pins = append(pins, solutionhost.PinnedKey{KeyID: signer.KeyID(), PublicKeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
+			Kind: solutionhost.KeyKindRelease, OwnershipDomains: []string{domain}})
+		keys[signer.KeyID()] = signer.Public()
+	}
+	set, err := solutionhost.NewPinnedKeySet(pins...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := solutionhost.NewVerifier(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return verifier, keys
+}
+
 func releaseVerifier(t *testing.T, domain string, signer *solutionhost.InMemorySigner) *solutionhost.Verifier {
 	t.Helper()
 	der, err := x509.MarshalPKIXPublicKey(signer.Public())
@@ -543,7 +585,7 @@ func newLauncher(t *testing.T) *native.Issuer {
 	// manifests from their own workloads.
 	// robin and assistant are declared for the artifact tests, which compose
 	// them themselves.
-	for _, module := range []string{"conformance-production-withdrawn", "conformance-production-narrowed", "conformance-production-late", "conformance-production-revoked", "conformance-production-uninstalled", "conformance-production", "model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault", "conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended", "conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
+	for _, module := range []string{"conformance-production-withdrawn", "conformance-production-narrowed", "conformance-production-late", "conformance-production-revoked", "conformance-production-uninstalled", "conformance-production-replica-revoked", "conformance-production-replica-uninstalled", "conformance-production-replica-late", "conformance-fresh-unserved", "conformance-fresh-unserved-target", "conformance-fresh-unserved-onward", "conformance-production", "model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault", "conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended", "conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
 		launcher.Declare(Workload(module))
 	}
 	launcher.Declare(HopWorkload())

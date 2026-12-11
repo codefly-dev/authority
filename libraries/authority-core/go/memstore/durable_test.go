@@ -649,3 +649,42 @@ func TestAStartIsJournaledEntireOrNotAtAll(t *testing.T) {
 		}
 	}
 }
+
+// A cut is counted from where it is made. Two cuts in a row, with no commit
+// taken between them, are each cut at the commit they name: the second
+// takes its first commit and refuses its second. Counted on the journal's
+// own counter (FailOn's, which goes back to zero only at a commit made
+// while nothing is cut), the second cut refused its first commit, whatever
+// it named, and a test that meant "admitted, then cut before the core took
+// it" twice in a row tested "never admitted" the second time.
+func TestACutThatFollowsACutIsCutWhereItSays(t *testing.T) {
+	ctx := context.Background()
+	journal := &MemoryJournal{}
+	down := errors.New("the process died here")
+	sequence := uint64(0)
+	commit := func() error {
+		err := journal.Commit(ctx, sequence+1, []byte("image"))
+		if err == nil {
+			sequence++
+		}
+		return err
+	}
+	for cut := range 3 {
+		journal.FailFrom(2, down)
+		if err := commit(); err != nil {
+			t.Fatalf("cut %d, made at its second commit, refused its first: %v", cut+1, err)
+		}
+		for range 2 {
+			if err := commit(); !errors.Is(err, down) {
+				t.Fatalf("cut %d, made at its second commit, took a commit from there on: %v", cut+1, err)
+			}
+		}
+	}
+	journal.FailFrom(0, down)
+	if err := commit(); err != nil {
+		t.Fatalf("a cut cleared: %v", err)
+	}
+	if sequence != 4 {
+		t.Fatalf("the journal took %d commits, want the first of each of three cuts and one after", sequence)
+	}
+}

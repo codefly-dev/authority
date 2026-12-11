@@ -3,6 +3,7 @@ package authority_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // identities is a host's synthetic identities, as configuration it may change.
@@ -418,5 +420,44 @@ func TestAHopOfASyntheticCapabilityIsSynthetic(t *testing.T) {
 	person := s.must(s.svc.IssueForPerson(s.ctx, s.person("maya"), authority.IssueRequest{Audience: "a"}))
 	if authority.IsSynthetic(person.Context) {
 		t.Fatal("a person's capability reads as synthetic")
+	}
+}
+
+// A capability names every module it came through, in each shape the core
+// issues: what a host that stopped serving a module refuses by. A person's
+// own capability, with no hop on it, names none.
+func TestACapabilityNamesTheModulesItCameThrough(t *testing.T) {
+	s := newSynthetic(t)
+	minted, err := s.mint("store", smoke, authority.IssueRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := authority.SourceModules(minted.Context); !slices.Equal(got, []string{"store"}) {
+		t.Fatalf("a synthetic identity's capability names %v, want the module that minted it", got)
+	}
+	child, err := s.svc.IssueChild(s.ctx, minted.Token, authority.Workload{Module: "a"}, authority.IssueRequest{Binding: "store"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := authority.SourceModules(child.Context); !slices.Contains(got, "store") || !slices.Contains(got, "a") || len(got) != 2 {
+		t.Fatalf("a hop on it names %v, want the minter and the module that hopped", got)
+	}
+	actor := func(kind, id string) *basev1.WorkActorV1 {
+		return &basev1.WorkActorV1{PrincipalKind: kind, PrincipalId: id}
+	}
+	for name, tc := range map[string]struct {
+		claims *basev1.WorkContextV1
+		want   []string
+	}{
+		"a person's own": {&basev1.WorkContextV1{OwnerPrincipalKind: proto.String("human"), OwnerPrincipalId: "maya", SessionId: "a-session"}, nil},
+		"a module's own": {&basev1.WorkContextV1{OwnerPrincipalKind: proto.String("service"), OwnerPrincipalId: "records"}, []string{"records"}},
+		"an installation's": {&basev1.WorkContextV1{OwnerPrincipalKind: proto.String("agent"), OwnerPrincipalId: "principal-of-acme/robin", OwnerAgentId: proto.String("robin")},
+			[]string{"robin", "principal-of-acme/robin"}},
+		"a person's, hopped on twice": {&basev1.WorkContextV1{OwnerPrincipalKind: proto.String("human"), OwnerPrincipalId: "maya",
+			ActorChain: []*basev1.WorkActorV1{actor("service", "wiki"), actor("service", "documents")}}, []string{"wiki", "documents"}},
+	} {
+		if got := authority.SourceModules(tc.claims); !slices.Equal(got, tc.want) {
+			t.Errorf("%s capability names %v, want %v", name, got, tc.want)
+		}
 	}
 }

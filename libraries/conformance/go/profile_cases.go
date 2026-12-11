@@ -20,12 +20,12 @@ var hostCases = map[string]Profile{
 	"only the hop registers an admission key, published apart from the Work Context keys": Core,
 
 	// Issue and Check for a person.
-	"a person is issued, checked, and refused elsewhere":               Core,
-	"an empty ask means everything the owner holds at the audience":    Core,
-	"the permission matrix holds, allow and deny":                      Core,
-	"a person without grants cannot use an installed audience":         Core,
-	"every refusal reaches the caller with a reason":                   Core,
-	"the authority answers which resources a context covers, by grant": Core,
+	"a person is issued, checked, and refused elsewhere":                     Core,
+	"an empty ask means everything the owner holds at the audience":          Core,
+	"the permission matrix holds, allow and deny":                            Core,
+	"a person without grants cannot use an installed audience":               Core,
+	"every refusal reaches the caller as the status code the contract names": Core,
+	"the authority answers which resources a context covers, by grant":       Core,
 	// Its last step, a role revoked through the installation interface, runs
 	// when Installations is claimed too (client.claims).
 	"a callee refuses what does not verify, by name":                          Core,
@@ -94,6 +94,8 @@ var hostCases = map[string]Profile{
 	caseFreshnessDependency: Installations,
 	caseProfilesRecord:      Installations,
 	caseProfilesDelivery:    Installations,
+	// A module the host stops serving, and what it obtained (unserved.go).
+	caseUnserved: Installations,
 
 	// Installations: inventory, lifecycle, consent, isolation, their own work.
 	"a module tool binding carries the person's solution role":                                                                              Installations,
@@ -121,6 +123,18 @@ var hostCases = map[string]Profile{
 	// The two optional host interfaces, each a profile of its own.
 	"optional: a module files its own audit events (codefly.dev/audit)":            Audit,
 	"optional: a module asks its host to notify people (codefly.dev/notification)": Notifications,
+}
+
+// principalCases is the profile of each case RunSolutionPrincipalTarget
+// registers by name (team_membership.go): what a host that keeps real
+// people's teams is held to when membership changes. They are registered as
+// the host suite's are: one that is not fails by name when it runs, and a
+// claimed one that never ran fails the claim.
+var principalCases = map[string]Profile{
+	"a member put back in a team is issued afresh, and nothing issued before they left is revived":                        Installations,
+	"a membership change racing issuance leaves no capability standing":                                                   Installations,
+	"a role held through a team is the team's role and no more, for its members and nobody else":                          Installations,
+	"a team reaches nobody outside its organisation, and a membership change in one organisation ends nothing in another": Installations,
 }
 
 // casesOf is the host suite's cases of one profile, sorted.

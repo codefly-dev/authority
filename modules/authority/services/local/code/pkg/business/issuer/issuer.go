@@ -206,10 +206,6 @@ func (i *Issuer) checked(ctx context.Context, token, audience, method string, ad
 	if audience == "" {
 		return nil, fmt.Errorf("%w: a check names the audience the caller is", ErrRefused)
 	}
-	// A module this host does not serve admits nothing (state.RefusedModule).
-	if err := i.state.RefusedModule(audience); err != nil {
-		return nil, err
-	}
 	// The decision this check records is named here and returned to the
 	// enforcer that asked: a call it later serves on the same answer is
 	// recorded against it.
@@ -253,10 +249,6 @@ func (i *Issuer) Issue(ctx context.Context, req *authorityv1.IssueRequest) (*aut
 func (i *Issuer) issue(ctx context.Context, req *authorityv1.IssueRequest) (*authorityv1.IssueResponse, error) {
 	r := authority.IssueRequest{Audience: req.GetAudience(), Binding: req.GetOperationBindingId(), Operation: req.GetOperation(),
 		Organization: req.GetOrganizationId(), Scopes: FromWire(req.GetScopes()), TTL: time.Duration(req.GetTtlSeconds()) * time.Second}
-	// Nothing is issued at a module this host does not serve.
-	if err := i.state.RefusedModule(r.Audience); err != nil {
-		return nil, err
-	}
 	var out authority.Issued
 	var err error
 	switch as := req.GetAs().(type) {

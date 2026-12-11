@@ -212,6 +212,11 @@ type State struct {
 	// unpermitted are the modules this host refuses to serve, by name and
 	// by principal, each to its name (durable.go refuseUnpermitted).
 	unpermitted map[string]string
+	// unread are the modules the core held when this process opened the
+	// store, by name, that this process has not read since (unread.go): each
+	// is refused until the core re-reads or replaces it here. Guarded by
+	// profilesMu.
+	unread map[string]string
 
 	mu         sync.RWMutex
 	store      *memstore.Store
@@ -284,6 +289,9 @@ type State struct {
 	// unattended is the host's synthetic identities, agent tool declarations
 	// and the decisions it was told (unattended.go).
 	unattended *unattended
+	// membershipGap runs between the two steps of a removal from a team
+	// (WidenMembershipChange); nil outside a test.
+	membershipGap func()
 	// services is what modules filed through the optional host interfaces,
 	// audit and notification (hostservices.go): never read by a decision.
 	services *hostServices
@@ -339,13 +347,22 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 	// The in-process profile is composed only for a module the composition
 	// states so (StateEnforcement): the name on a delivery is never enough.
 	cfg.PermitsInProcess = func(module string) bool { return state.statedProfile(module) == domain.EnforcementInProcess }
+	// A module held from an earlier start is not served until this process
+	// has read it again (unread.go). The core applies that wherever a
+	// module is reached or what it obtained is presented.
+	cfg.Unserved = func(module string) string { return state.unreadWhy(module) }
 	// An uninstall forgets the installation's access grants in its own
 	// transaction: the store carries both, and a reinstall revives none.
-	cfg.Journal = forgetSeating(access.Journal(cfg.Journal))
-	// The local authority serves the kill switches. It keeps no journal of
-	// any change (the hook above forgets access grants and records nothing):
-	// its record of a suspension is the suspension history itself, which is
-	// never deleted (README, "Kill switches").
+	// The grants it ends are journaled through the access core's own hook,
+	// the one the access service is given below (recordAccessChange).
+	cfg.Journal = forgetSeating(access.JournalRecording(recordAccessChange, cfg.Journal))
+	// The local authority serves the kill switches. It keeps no journal of a
+	// change of authority (the hook above forgets access grants and records
+	// nothing): its record of a suspension is the suspension history itself,
+	// which is never deleted (README, "Kill switches"). Changes of the access
+	// grants are journaled through the access core's own hook, as this
+	// host's record in the store: kept across a restart where the store is
+	// (accessjournal.go).
 	cfg.Suspensions = true
 	// Work nobody is present for: the fixture's synthetic identities and
 	// agent tool declarations, and every decision kept (unattended.go).
@@ -382,7 +399,7 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 	// behind the store (FreezeAccessReads); the store is the newest state,
 	// which serves every revision minimum the reader has not reached.
 	lag := memstore.Lagging(store)
-	grants, err := access.New(svc, lag, access.Config{Clock: svc.Now, MinRevisions: true, Primary: store})
+	grants, err := access.New(svc, lag, access.Config{Clock: svc.Now, MinRevisions: true, Primary: store, Journal: recordAccessChange})
 	if err != nil {
 		return nil, err
 	}
@@ -393,6 +410,12 @@ func NewOn(store *memstore.Store, anchor native.Anchor, audience string, cfg aut
 		groupVersions: map[string]uint64{}, applied: map[string]authority.AppliedGroups{}, baselines: map[string]uint64{}, providerBaselines: map[string]uint64{}, ended: map[string]time.Time{}}
 	extras.unbound = state.unboundAgentTools
 	state.endedRetention = cmp.Or(cfg.MaxTTL, authority.DefaultMaxTTL) + endedAllowance
+	// Everything the core holds from an earlier start is unread until this
+	// process reads it again (unread.go): decided before anything is
+	// composed, from the core alone.
+	if err := state.holdUnread(); err != nil {
+		return nil, err
+	}
 	if err := state.readKept(); err != nil {
 		return nil, err
 	}
@@ -577,12 +600,21 @@ func (s *State) installFixture(ctx context.Context, f fixtureFile) error {
 		}
 	}
 	for _, fm := range f.Modules {
-		if _, composed := s.Module(fm.Module); composed {
-			continue
-		}
 		m := Manifest{Name: fm.Module, Principal: fm.Module, Kind: domain.KindModule, Generation: 1, Bindings: map[string]Binding{}, StandIn: true}
 		for _, k := range fm.Kinds {
 			m.ResourceKinds = append(m.ResourceKinds, &basev1.WorkScopeV1{ResourceKind: k.Kind, Actions: slices.Clone(k.Actions)})
+		}
+		if held, composed := s.Module(fm.Module); composed {
+			// Composed already: by a delivery, which a sketch never
+			// replaces, or by the start that seeded this store, which is
+			// the only one that applies a stand-in. A later start reads
+			// the stand-in again here, from the document, or nothing of
+			// a plain restart would and it would be refused for ever
+			// (unread.go).
+			if err := s.readStandIn(held, s.enforced(m)); err != nil {
+				return fmt.Errorf("fixture module %s: %w", m.Name, err)
+			}
+			continue
 		}
 		if _, err := s.ApplyManifest(m); err != nil {
 			return fmt.Errorf("fixture module %s: %w", m.Name, err)
@@ -789,7 +821,6 @@ func (s *State) LeaveTeam(ctx context.Context, person, team string) error {
 // both stand or neither does, whatever fails and wherever the process dies.
 // This host's own copy of the person follows once it committed.
 func (s *State) changeTeams(ctx context.Context, organization, person string, change func(teams []string) []string) error {
-	var after []string
 	err := s.svc.PeopleChangedWith(ctx, func(tx authority.Tx) ([]string, error) {
 		directory, ok := tx.(memstore.MemberWriter)
 		if !ok {
@@ -800,20 +831,74 @@ func (s *State) changeTeams(ctx context.Context, organization, person string, ch
 			return nil, fmt.Errorf("%w: person %q of %s", ErrUnknown, person, organization)
 		}
 		member.Teams = change(slices.Clone(member.Teams))
-		after = slices.Clone(member.Teams)
 		directory.PutMember(member)
 		return []string{person}, nil
 	})
 	if err != nil {
 		return classify(err)
 	}
+	// Two steps are left of a change: the store's, which committed, and this
+	// host's own copy of the person, which a sign-in reads. A test holds the
+	// change between them (WidenMembershipChange).
+	s.mu.RLock()
+	between := s.membershipGap
+	s.mu.RUnlock()
+	if between != nil {
+		between()
+	}
+	s.followStoredTeams(organization, person)
+	return nil
+}
+
+// followStoredTeams brings this host's copy of a person's teams to what the
+// store holds for them now, after a change committed. It is read from the
+// store here, under the lock the copy is written under, and not taken from
+// what the change's own transaction computed: two changes of one person
+// finish in either order, and the one that committed first, writing last,
+// would leave the copy at teams the store no longer holds.
+func (s *State) followStoredTeams(organization, person string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if p, ok := s.people[person]; ok && p.Organization == organization {
-		p.Teams = after
+	p, ok := s.people[person]
+	if !ok || p.Organization != organization {
+		return
+	}
+	if teams, ok := s.storedTeams(organization, person); ok {
+		p.Teams = teams
 		s.people[person] = p
 	}
-	return nil
+}
+
+// storedTeams is the teams the store holds person in, at organization.
+func (s *State) storedTeams(organization, person string) ([]string, bool) {
+	var teams []string
+	err := s.read(func(tx authority.Tx) error {
+		member, err := tx.Member(organization, person)
+		teams = slices.Clone(member.Teams)
+		return err
+	})
+	return teams, err == nil
+}
+
+// WidenMembershipChange makes every change of a person's teams, this host's
+// own (LeaveTeam, JoinTeam) and the identity provider's (SetGroupMember),
+// wait in pause between its two steps until restore is called: what a test, and the
+// conformance suite's race case
+// (SolutionPrincipalCase.WidenMembershipChange), use to hold the window open
+// that an issuance must not slip through. The steps are the store's
+// transaction, which writes the membership and moves the person's epoch
+// together, and this host's own copy of the person, which a sign-in reads:
+// held between them, the store says the person left and the copy says they
+// have not, and nothing issued in that window may stand.
+func (s *State) WidenMembershipChange(pause func()) (restore func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.membershipGap = pause
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.membershipGap = nil
+	}
 }
 
 // JoinTeam puts person in team, a team of their organisation's directory:
@@ -836,17 +921,12 @@ func (s *State) JoinTeam(ctx context.Context, person, team string) error {
 	if s.groupFed(p.Organization, team) {
 		return fmt.Errorf("%w: team %q is fed by an identity-provider group; its members change in the provider", ErrForbidden, team)
 	}
-	s.mu.Lock()
-	p, ok = s.people[person]
-	if !ok {
-		s.mu.Unlock()
-		return fmt.Errorf("%w: person %q", ErrUnknown, person)
-	}
-	if slices.Contains(p.Teams, team) {
-		s.mu.Unlock()
+	// Already a member, as the store holds them (never as this host's copy
+	// does, which follows the store and may be a change behind): left as
+	// they are, and nothing they were issued ends.
+	if teams, ok := s.storedTeams(p.Organization, person); ok && slices.Contains(teams, team) {
 		return nil
 	}
-	s.mu.Unlock()
 	return s.changeTeams(ctx, p.Organization, person, func(teams []string) []string {
 		if slices.Contains(teams, team) {
 			return teams
@@ -997,7 +1077,14 @@ func (s *State) ApplyManifest(m Manifest) ([]string, error) {
 		held, _ := record.carrier.Manifest()
 		if held.Alias == m.Name {
 			s.mu.Unlock()
-			return nil, fmt.Errorf("%w: %s is owned by signed binding %s; a sketch cannot replace it", ErrForbidden, m.Name, held.Binding)
+			if held.Removed {
+				// The module was delivered and then withdrawn, and a
+				// document of this start still states a sketch of it. A
+				// withdrawal is terminal: the sketch does not bring the
+				// module back, and the start says what does.
+				return nil, fmt.Errorf("%w: %s was delivered through signed binding %s and then withdrawn at generation %d, which is terminal, and a sketch of it is still stated: remove %s from the fixture and the composition document (the store keeps the withdrawal), or start on a new store to have the sketch again; a sketch cannot replace what a delivery owned", ErrForbidden, m.Name, held.Binding, held.Generation, m.Name)
+			}
+			return nil, fmt.Errorf("%w: %s is owned by signed binding %s; a sketch cannot replace it: remove %s from the fixture and the composition document, or withdraw the delivery first", ErrForbidden, m.Name, held.Binding, m.Name)
 		}
 	}
 	ids, pending, err := s.applyManifestLocked(m)
@@ -1024,6 +1111,8 @@ func (s *State) applyManifestLocked(m Manifest) ([]string, []FixtureInstallation
 	if err != nil {
 		return nil, nil, classify(err)
 	}
+	// The core holds this process's reading of the module now.
+	s.readHere(m.Name)
 	return ids, s.takePendingInstalls(m.Name), nil
 }
 
@@ -1191,11 +1280,22 @@ func (s *State) VerifyWorkload(ctx context.Context, credential string) (Manifest
 	if !ok {
 		return Manifest{}, fmt.Errorf("%w: module %q is not composed", ErrUnknown, attestation.Workload.Module)
 	}
+	// A module this host does not serve is answered nothing on its workload
+	// credential: the core's own question (authority.Service.ServedModule),
+	// asked now, so a module unlisted or held while this process runs is
+	// refused here as it is at every gate of the core, and this host's
+	// services that admit a workload on its credential alone (the audit
+	// trail, notifications) decide nothing themselves. RefusedModule says
+	// the same of what this start refused, in this host's own words.
+	if err := s.svc.ServedModule(ctx, m.Name); err != nil {
+		return Manifest{}, classify(err)
+	}
 	if err := s.RefusedModule(m.Name); err != nil {
 		return Manifest{}, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	named := false
 	for _, record := range s.deliveries {
 		manifest, err := record.carrier.Manifest()
 		if err != nil {
@@ -1204,9 +1304,51 @@ func (s *State) VerifyWorkload(ctx context.Context, credential string) (Manifest
 		if manifest.Alias != m.Name {
 			continue
 		}
+		named = true
+		// The workloads are those of the generation the core holds. A
+		// record still to apply does not say which that is (the core may
+		// hold it, or an admission before it), so the generation composed
+		// decides. A withdrawal admitted ends every workload at once,
+		// applied or not; and where no admission this process holds
+		// composes what the core holds, nothing lists its workloads and
+		// none is verified.
+		//
+		// The admissions before it are read as this process holds them,
+		// every one (replaced, and what that replaced): the store keeps one
+		// behind the newest, so a process that saw two admissions in a row
+		// cut before the core took them still holds the one the core
+		// composed, and goes on verifying the workloads of a module it
+		// serves. The next start reads one level, finds none, and its
+		// module is unread, which is refused above.
+		if record.unapplied && !manifest.Removed && manifest.Generation != m.Generation {
+			manifest = nil
+			for before := record.replaced; before != nil && manifest == nil; before = before.replaced {
+				held, err := before.carrier.Manifest()
+				if err != nil {
+					return Manifest{}, err
+				}
+				if held.Generation == m.Generation && !held.Removed {
+					manifest = held
+				}
+			}
+			if manifest == nil {
+				return Manifest{}, fmt.Errorf("%w: no delivery kept for %s composes the generation %d the core holds, so none lists its workloads", ErrForbidden, m.Name, m.Generation)
+			}
+		}
 		if _, listed := manifest.WorkloadNamed(attestation.Workload.Service); !listed || manifest.Removed {
 			return Manifest{}, fmt.Errorf("%w: service %q is not a live workload of %s", ErrForbidden, attestation.Workload.Service, m.Name)
 		}
+	}
+	// A module a delivery composed (the core kept its source) is held to
+	// the workloads a delivery lists. Where no record names it at all (the
+	// records were dropped by refused replays, or lost), nothing lists its
+	// workloads and none is verified: without this, every service that
+	// names the module was. Such a module is unread at a start, which is
+	// refused above; this holds it of itself, whatever read the module in
+	// this process. A stand-in and a module of the run's own composition
+	// list no workloads, and any service of theirs is verified, as before.
+	if !named && m.Source != "" {
+		return Manifest{}, fmt.Errorf("%w: no delivery is kept for %s, which a delivery composed, so none lists its workloads", ErrForbidden, m.Name)
 	}
 	return m, nil
 }

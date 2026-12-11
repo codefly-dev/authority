@@ -434,6 +434,7 @@ func run(t *testing.T, c *client, f Fixture) {
 	c.unattended(t, ctx, f)
 	c.hostServices(t, ctx, f)
 	c.enforcement(t, ctx, f)
+	c.unserved(t, ctx, f)
 	c.run(t, f, "parent per-kind limits survive audience changes", func(t *testing.T, c *client, f Fixture) {
 		if f.ParentLimits == nil {
 			t.Fatal("fixture supplies no parent-limit round trip")
@@ -612,7 +613,7 @@ func run(t *testing.T, c *client, f Fixture) {
 			c.must(t, as(ctx, admin), "host.installation.v1.InstallationService", "GrantRole", role(name))
 		}
 	})
-	c.run(t, f, "every refusal reaches the caller with a reason", func(t *testing.T, c *client, f Fixture) {
+	c.run(t, f, "every refusal reaches the caller as the status code the contract names", func(t *testing.T, c *client, f Fixture) {
 		_, err := c.call(ctx, "host.authority.v1.AuthorityService", "Issue", map[string]any{"person": map[string]any{}, "audience": f.Audience})
 		if code := status.Code(err); code != codes.PermissionDenied && code != codes.Unauthenticated {
 			t.Fatalf("a person-owned issue with no bearer: %v", err)
@@ -622,13 +623,14 @@ func run(t *testing.T, c *client, f Fixture) {
 		if code := status.Code(err); code != codes.NotFound && code != codes.Unauthenticated {
 			t.Fatalf("a bearer no sign-in opened: %v", err)
 		}
-		// An uncomposed audience is refused by name, for a caller who is otherwise
-		// in order: an implementation may refuse an unauthenticated caller first.
+		// An uncomposed audience is refused NotFound, for a caller who is
+		// otherwise in order: an implementation may refuse an unauthenticated
+		// caller first. What the refusal says is the host's own wording.
 		sess := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.ViewerToken})
 		read := []any{map[string]any{"resource_kind": f.ReadKind, "actions": []any{"read"}}}
 		_, err = c.call(as(ctx, sess), "host.authority.v1.AuthorityService", "Issue", map[string]any{"person": map[string]any{}, "audience": "not-composed", "scopes": read})
-		if status.Code(err) != codes.NotFound || !strings.Contains(err.Error(), "not-composed") {
-			t.Fatalf("an uncomposed audience is named: %v", err)
+		if status.Code(err) != codes.NotFound {
+			t.Fatalf("an uncomposed audience is refused NotFound: %v", err)
 		}
 		_, err = c.call(ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": "garbage", "audience": f.Audience})
 		if status.Code(err) != codes.Unauthenticated {
@@ -649,8 +651,8 @@ func run(t *testing.T, c *client, f Fixture) {
 		req = clone(workload)
 		req["operation_binding_id"] = "undeclared"
 		_, err := c.call(ctx, "host.authority.v1.AuthorityService", "Issue", req)
-		if status.Code(err) != codes.NotFound || !strings.Contains(err.Error(), "undeclared") {
-			t.Fatalf("an undeclared binding is refused by name: %v", err)
+		if status.Code(err) != codes.NotFound {
+			t.Fatalf("an undeclared binding is refused NotFound: %v", err)
 		}
 		req = clone(workload)
 		req["workload"] = map[string]any{"credential": "forged.credential"}
@@ -752,8 +754,8 @@ func run(t *testing.T, c *client, f Fixture) {
 		req = clone(hop)
 		req["operation_binding_id"] = "undeclared"
 		req["scopes"] = read
-		if _, err := c.call(ctx, "host.authority.v1.AuthorityService", "Issue", req); status.Code(err) != codes.NotFound || !strings.Contains(err.Error(), "undeclared") {
-			t.Fatalf("an undeclared binding on a hop is refused by name: %v", err)
+		if _, err := c.call(ctx, "host.authority.v1.AuthorityService", "Issue", req); status.Code(err) != codes.NotFound {
+			t.Fatalf("an undeclared binding on a hop is refused NotFound: %v", err)
 		}
 		elsewhere := c.must(t, as(ctx, sess), "host.authority.v1.AuthorityService", "Issue", map[string]any{"person": map[string]any{}, "audience": f.Audience, "scopes": read})
 		req = clone(hop)

@@ -47,7 +47,11 @@ func ringStates(ring *authority.Keyring) map[string]authority.KeyState {
 // published for Retention, and a call that arrives late takes one step, not
 // two, so a key is never created and promoted in one breath.
 func TestRotateTakesEachStepOfARotationWhenItIsDueAndNeverSkipsOne(t *testing.T) {
-	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	// The ring dates its first key by the wall clock (NewKeyring reads it
+	// before Clock is set), so the test's clock starts there too: started at
+	// a date written down, the test passed only while the day it ran was
+	// near that date.
+	now := time.Now()
 	_, first, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +135,11 @@ func TestRotateTakesEachStepOfARotationWhenItIsDueAndNeverSkipsOne(t *testing.T)
 // published, where two calls each reading "no next key" both asked the key
 // service for one and left an orphan version nobody published.
 func TestRotateCalledAtOnceCreatesOneVersion(t *testing.T) {
-	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	// The ring dates its first key by the wall clock (NewKeyring reads it
+	// before Clock is set), so the test's clock starts there too: started at
+	// a date written down, the test passed only while the day it ran was
+	// near that date.
+	now := time.Now()
 	_, first, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)

@@ -130,6 +130,7 @@ func (s *Service) AttachResource(ctx context.Context, r AttachmentRequest) (stri
 
 // DetachResource releases the serving module's deleted resource and invalidates
 // previously issued capabilities. The bound counts only currently attached ids.
+// A serving module this host does not serve detaches nothing (unserved.go).
 func (s *Service) DetachResource(ctx context.Context, caller Workload, org, kind, id string) (string, error) {
 	if err := decide.ValidResourceID(id); err != nil {
 		return "", err
@@ -142,6 +143,11 @@ func (s *Service) DetachResource(ctx context.Context, caller Workload, org, kind
 		owner = ""
 		server, err := attachmentServer(tx, caller, kind)
 		if err != nil {
+			return err
+		}
+		// The caller acts on its workload credential alone: a module this
+		// host does not serve is answered nothing on it (unserved.go).
+		if err := s.unservedModule(tx, server.Name); err != nil {
 			return err
 		}
 		if _, err := tx.Organization(org); err != nil {

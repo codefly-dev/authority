@@ -874,12 +874,25 @@ type InstallStep func(ctx context.Context, inst domain.Installation) error
 // by an administrator or by a holder of the page's admin role on its
 // installation (approver), which records the consent the receipt composition
 // took stood in for.
+// A target this host does not serve is refused, PermissionDenied naming it
+// and why (unserved.go): nothing is recorded, and the same approval installs
+// once the module is served again.
 func (s *Service) Install(ctx context.Context, caller Person, org, target, agentRole, installedBy string, approval *domain.ConsentApproval, step InstallStep) (domain.Installation, error) {
 	if approval != nil {
 		copy := *approval
 		approval = &copy
 	}
-	return s.install(ctx, func(tx Tx) error { return approver(tx, caller, org, target) }, caller, org, target, agentRole, installedBy, approval, step)
+	return s.install(ctx, func(tx Tx) error {
+		if err := approver(tx, caller, org, target); err != nil {
+			return err
+		}
+		// A person installs nothing of a module this host does not serve,
+		// and approves no upgrade of it: the step would set it up
+		// (unserved.go). Decided after the caller is authorized, so nobody
+		// else learns of it; a host's own setup (InstallAsHost) is not
+		// held to it.
+		return s.unservedModule(tx, target)
+	}, caller, org, target, agentRole, installedBy, approval, step)
 }
 
 // InstallAsHost is for trusted host setup, never a request handler. It installs

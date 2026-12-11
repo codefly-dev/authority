@@ -215,7 +215,9 @@ var endProcess = os.Exit
 
 // runSigner creates an ephemeral Work Context signing key for the selected
 // local profile. An invalid or unavailable algorithm prevents issuer startup.
-func runSigner(algorithm string) (crypto.Signer, error) {
+// A variable so that a test of the service can hold the key a start signs
+// with, and present the start a capability it will find authentic.
+var runSigner = func(algorithm string) (crypto.Signer, error) {
 	switch algorithm {
 	case workcontext.Algorithm:
 		_, signer, err := ed25519.GenerateKey(rand.Reader)
@@ -402,7 +404,8 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	// A delivery is verified against the policy the run wrote for its host, and
 	// carried only by the module's own delivery workload, attested by the
 	// anchor. With no policy the carrier path refuses by name and says so.
-	if dir := os.Getenv(delivery.TrustAnchorEnvironment); dir != "" {
+	dir := os.Getenv(delivery.TrustAnchorEnvironment)
+	if dir != "" {
 		coordinate, err := codefly.For(ctx).WorkspaceValue("federation", "SOLUTION_HOST_COORDINATE")
 		if err != nil || strings.TrimSpace(coordinate) == "" {
 			return nil, fmt.Errorf("signed delivery requires the host's federation/SOLUTION_HOST_COORDINATE configuration")
@@ -420,12 +423,18 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 		// ran before. Each is read again as this one reads a delivery, and
 		// re-read in the core: a declaration this reader reads more narrowly
 		// is narrowed now, without waiting for the module's next release,
-		// and nothing widens without an approval. A delivery that no longer
-		// reads stays as it was composed, and is named.
+		// and nothing widens without an approval. A module whose delivery
+		// no longer reads is refused, by name, as a start with no trust
+		// directory refuses every delivered module: it is not served on the
+		// earlier binary's reading. Every other module is served.
 		if profile.durable {
 			reader := &composition.Plugin{State: st, Coordinate: coordinate, Verifier: verifier, Keys: keys}
-			for _, problem := range reader.RereadKept(ctx) {
-				w.Warn("a delivery kept from an earlier start was not read again, and stays as it was composed: " + problem)
+			problems, err := reader.RereadKept(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, problem := range problems {
+				w.Warn("a delivery kept from an earlier start was not read again: " + problem)
 			}
 		}
 		wiring.SetDelivery(verifier, keys, func(ctx context.Context, credential, module string) error {
@@ -438,6 +447,21 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 			}
 			return nil
 		})
+	}
+	// What this start holds from an earlier one and has not read again is
+	// not served, whatever was kept of its deliveries (state, unread.go):
+	// with no trust directory, every module a delivery composed; with one,
+	// each whose kept delivery did not read. Refusing to start would take
+	// every organisation down with them; they are named instead.
+	for _, module := range st.UnreadModules() {
+		// The reason names what would read the module again: its kept
+		// delivery (the trust directory) for a delivered module, the fixture or composition
+		// document for a stand-in, which has no delivery.
+		why := "it is held from an earlier start and this start has not read it again"
+		if refusal := st.RefusedModule(module); refusal != nil {
+			why = refusal.Error()
+		}
+		w.Error("module " + module + " is refused (nothing is issued or checked at it, its workloads are not verified, and nothing it obtained is admitted): " + why + "; for a delivered module, " + delivery.TrustAnchorEnvironment + " names the trust directory; every other module is served")
 	}
 	booted = true
 	return clean, nil

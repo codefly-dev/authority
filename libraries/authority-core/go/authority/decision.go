@@ -227,6 +227,17 @@ func (s *Service) issued(ctx context.Context, d *Decision, out Issued, err error
 			out, err = Issued{}, refused
 		}
 	}
+	if err == nil {
+		// And nothing is issued at a module this host does not serve, to
+		// one, or on a capability that came through one (unserved.go): read
+		// off what was signed, which names the audience the binding
+		// resolved to, the module acting and every module before it.
+		if refused := s.served(ctx, out.Context); refused != nil {
+			d.of(out.Context)
+			d.Audience = out.Context.GetAudience()
+			out, err = Issued{}, refused
+		}
+	}
 
 	if s.cfg.Decisions == nil {
 		return out, err

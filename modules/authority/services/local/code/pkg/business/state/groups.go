@@ -322,7 +322,7 @@ func (s *State) SetGroupMember(ctx context.Context, organization, group, person 
 	s.groupVersions[person] = max(1, versionBefore) + 1
 	provider := s.groupsKeptLocked()
 	s.mu.Unlock()
-	change, err := s.svc.ApplyVerifiedGroups(ctx, s.groupSync(&provider), organization, person)
+	_, err := s.svc.ApplyVerifiedGroups(ctx, s.groupSync(&provider), organization, person)
 	if err != nil {
 		// Nothing was applied or journaled: the provider did not change.
 		s.mu.Lock()
@@ -335,12 +335,17 @@ func (s *State) SetGroupMember(ctx context.Context, organization, group, person 
 		s.mu.Unlock()
 		return classify(err)
 	}
-	// The store holds the membership now; this host's own copy follows.
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if p, ok := s.people[person]; ok {
-		p.Teams = slices.Clone(change.Teams)
-		s.people[person] = p
+	// The store holds the membership now; this host's own copy follows. As
+	// for a change this host makes itself (changeTeams), those are the two
+	// steps left of the change, and a test holds it between them
+	// (WidenMembershipChange): the store says what the provider said, and
+	// the copy a sign-in reads still says what it said before.
+	s.mu.RLock()
+	between := s.membershipGap
+	s.mu.RUnlock()
+	if between != nil {
+		between()
 	}
+	s.followStoredTeams(organization, person)
 	return nil
 }

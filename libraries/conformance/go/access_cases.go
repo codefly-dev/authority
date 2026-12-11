@@ -11,7 +11,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// cases are H1 to H24 and F1 to F4. Dana (Author) owns the documents shared, in C1, which
+// cases are H1 to H25 and F1 to F4. Dana (Author) owns the documents shared, in C1, which
 // A's principal owns; Carol (UserHolder) is who they are shared with. Every
 // case names resources of its own, so none reads another's grants.
 func (as *accessSuite) cases(t *testing.T) {
@@ -64,7 +64,7 @@ func (as *accessSuite) cases(t *testing.T) {
 		as.allowed(t, as.token(t, f.TeamMember, A), da, "BASIS_RESOURCE_GRANT")
 		as.allowed(t, as.token(t, f.TeamLeaver, A), da, "BASIS_RESOURCE_GRANT")
 		as.denied(t, as.token(t, carol, A), da)
-		before := as.token(t, f.TeamLeaver, A)
+		before, stays := as.token(t, f.TeamLeaver, A), as.token(t, f.TeamMember, A)
 		as.removeFromTeam(t, f.TeamLeaver, f.Team)
 		// What they were issued as a member decides nothing more, and a
 		// capability issued since is denied the team's grant.
@@ -72,6 +72,9 @@ func (as *accessSuite) cases(t *testing.T) {
 			t.Fatal("a capability issued before the member left the team is still allowed by the team's grant")
 		}
 		as.denied(t, as.token(t, f.TeamLeaver, A), da)
+		// The member who stayed is untouched: the capability they were issued
+		// before the change is still allowed, as a fresh one is.
+		as.allowed(t, stays, da, "BASIS_RESOURCE_GRANT")
 		as.allowed(t, as.token(t, f.TeamMember, A), da, "BASIS_RESOURCE_GRANT")
 	})
 	t.Run("H4 a grant expiring at T is held before T and not after the clock passes it", func(t *testing.T) {
@@ -97,7 +100,7 @@ func (as *accessSuite) cases(t *testing.T) {
 		as.wait(t, window+time.Second)
 		as.denied(t, as.token(t, carol, A), da)
 		_, err = as.unshare(as.token(t, dana, A), da, person(t, carol))
-		refused(t, err, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, err, codes.NotFound, reasonNothingRevoked)
 	})
 	t.Run("H5 a grant on a collection covers what sits under it, and ends when the document moves", func(t *testing.T) {
 		seated(t)
@@ -142,16 +145,16 @@ func (as *accessSuite) cases(t *testing.T) {
 		seated(t)
 		da := as.document(t, "h8-da", "", dana)
 		_, err := as.unshare(as.token(t, dana, A), da, person(t, carol))
-		refused(t, err, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, err, codes.NotFound, reasonNothingRevoked)
 		as.shared(t, as.token(t, dana, A), da, person(t, carol))
 		// The pinned grant is not the one that stands.
 		_, err = as.unshare(as.token(t, dana, A), atVersion(da, "v1"), person(t, carol))
-		refused(t, err, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, err, codes.NotFound, reasonNothingRevoked)
 		if _, err := as.unshare(as.token(t, dana, A), da, person(t, carol)); err != nil {
 			t.Fatalf("Revoke: %v", err)
 		}
 		_, err = as.unshare(as.token(t, dana, A), da, person(t, carol))
-		refused(t, err, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, err, codes.NotFound, reasonNothingRevoked)
 	})
 	t.Run("H9 a person who neither owns nor administers revokes nothing, and learns nothing of whether the grant exists", func(t *testing.T) {
 		seated(t)
@@ -457,7 +460,7 @@ func (as *accessSuite) cases(t *testing.T) {
 			t.Fatalf("Revoke: %v", err)
 		}
 		_, err = page(str(first, "next_page_token"))
-		refused(t, err, codes.Aborted, "stale_revision")
+		refusedNaming(t, err, codes.Aborted, reasonStaleRevision)
 		if got, want := mine(all()), []string{"h19-a", "h19-a@v1", "h19-b"}; !slices.Equal(got, want) {
 			t.Fatalf("after the restart the viewer's grants are %v, want %v", got, want)
 		}
@@ -519,7 +522,7 @@ func (as *accessSuite) cases(t *testing.T) {
 		as.shared(t, as.token(t, dana, A), da, person(t, tom))
 		_, owners := as.unshare(as.token(t, carol, A), da, person(t, tom))
 		_, absent := as.unshare(as.token(t, carol, A), da, person(t, f.AdminHolder))
-		refused(t, owners, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, owners, codes.NotFound, reasonNothingRevoked)
 		if status.Convert(owners).Message() != status.Convert(absent).Message() || status.Code(absent) != codes.NotFound {
 			t.Fatalf("revoking the owner's grant answers %v, an absent one %v", owners, absent)
 		}
@@ -606,7 +609,7 @@ func (as *accessSuite) cases(t *testing.T) {
 		below("Carol's share revoked")
 		// What stopped standing is nothing to revoke, and shares nothing on.
 		_, err := as.unshare(as.token(t, dana, A), da, person(t, bob))
-		refused(t, err, codes.NotFound, "nothing was revoked")
+		refusedNaming(t, err, codes.NotFound, reasonNothingRevoked)
 		_, err = as.share(as.token(t, bob, A), da, person(t, tom), 0, "read")
 		refused(t, err, codes.PermissionDenied, "")
 		// Restored, Carol's share is another grant: nothing that rested on
@@ -707,6 +710,57 @@ func (as *accessSuite) cases(t *testing.T) {
 			t.Fatalf("Forget answered %v, %v", out, err)
 		}
 		as.denied(t, as.token(t, carol, A), da)
+	})
+	// The access service takes a presented capability as Check does, so
+	// the rule for a module the host stops serving holds here too: what
+	// came through it is asked nothing and changes nothing, while the same
+	// person's capability through another solution decides as before, and
+	// the grants stand. Served again, the capability obtained before
+	// decides again. (A host that applies the rule at Check and Issue
+	// alone answers the three questions here.)
+	t.Run("H25 a capability that came through a solution the host stops serving is asked nothing, and decides again once it is served", func(t *testing.T) {
+		seated(t)
+		as.seat(t, B, "user", carol, dana)
+		da := as.document(t, "h25-da", "", dana)
+		as.shared(t, as.token(t, dana, A), da, person(t, carol))
+		as.shared(t, as.token(t, dana, A), da, as.installationOf(t, B))
+		throughB, throughA, sharing := as.token(t, carol, B), as.token(t, carol, A), as.token(t, dana, B)
+		as.allowed(t, throughB, da, "BASIS_RESOURCE_GRANT")
+		if !as.viewerHolds(t, throughB, "h25-da") {
+			t.Fatal("served, the viewer's grants through B do not list the document")
+		}
+		serve := func(yes bool) {
+			t.Helper()
+			if err := f.ListInProcess(as.ctx, B.Solution, yes); err != nil {
+				t.Fatalf("ListInProcess(%s, %v): %v", B.Solution, yes, err)
+			}
+		}
+		serve(false)
+		t.Cleanup(func() { _ = f.ListInProcess(as.ctx, B.Solution, true) })
+		questions := map[string]func() error{
+			"Check": func() error { _, err := as.ask(throughB, da); return err },
+			"ListViewerGrants": func() error {
+				_, err := as.c.call(as.ctx, accessService, "ListViewerGrants", map[string]any{"token": throughB, "actor": as.actor(), "resource_kinds": []any{f.Kind}, "action": "read"})
+				return err
+			},
+			"Grant": func() error { _, err := as.share(sharing, da, person(t, bob), 0, "read"); return err },
+		}
+		for name, ask := range questions {
+			if err := ask(); status.Code(err) != codes.PermissionDenied {
+				t.Fatalf("with %s not served, %s on a capability that came through it is answered %v; want PermissionDenied: what an unserved module obtained is admitted nowhere, the access service included", B.Solution, name, err)
+			}
+		}
+		// Through A, which the host serves, the same person is decided as
+		// before, and nothing the refused Grant asked was made.
+		as.allowed(t, throughA, da, "BASIS_RESOURCE_GRANT")
+		as.denied(t, as.token(t, bob, A), da)
+		serve(true)
+		as.allowed(t, throughB, da, "BASIS_RESOURCE_GRANT")
+		for name, ask := range questions {
+			if err := ask(); err != nil {
+				t.Fatalf("with %s served again, %s on the capability it obtained before: %v", B.Solution, name, err)
+			}
+		}
 	})
 	t.Run("H21 a revision precondition is served or refused, never ignored", func(t *testing.T) {
 		seated(t)

@@ -16,6 +16,18 @@ func (c *client) bindingRefusals(t *testing.T, ctx context.Context, f Fixture) {
 	cases := func(f Fixture) []testCase {
 		return []testCase{
 			{"a child naming an undeclared binding is refused by name", "undeclared", f.BindingAudience, "read", "undeclared", codes.NotFound},
+			// Not isolated here: at Elsewhere the viewer holds nothing through
+			// this binding either, so a host that never compares the binding's
+			// audience with the one named still refuses this hop, for that.
+			// Holding a host to the comparison alone needs a second audience
+			// where the viewer holds the same kind, which this fixture has
+			// none of. The unserved-module case delivers one (unserved.go:
+			// two bindings of one page to two audiences serving one kind,
+			// the viewer holding it at both, and the crossed hop refused),
+			// and the core's TestAHopNamingABindingAtAnotherBindingsAudienceIsRefusedForThatAlone
+			// holds it for a host built on the core. (This comment once said
+			// the core's tests held it when none did: the comparison could
+			// be removed with everything green.)
 			{"a child naming the wrong binding audience is refused by name", f.Binding, f.Elsewhere, "read", "addressed", codes.PermissionDenied},
 			{"a child naming no binding is refused by name", "", f.BindingAudience, "read", "names the binding", codes.PermissionDenied},
 			{"a child widening its owner's current binding grants is refused by name", f.Binding, f.BindingAudience, "conformance-unheld", "widens", codes.PermissionDenied},
@@ -27,7 +39,16 @@ func (c *client) bindingRefusals(t *testing.T, ctx context.Context, f Fixture) {
 			tc := cases(f)[index]
 			sess := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.ViewerToken})
 			root := c.must(t, as(ctx, sess), "host.authority.v1.AuthorityService", "Issue", map[string]any{"person": map[string]any{}, "audience": f.WorkloadModule, "operation_binding_id": f.Binding})
-			_, err := c.call(ctx, "host.authority.v1.AuthorityService", "Issue", map[string]any{"parent_token": str(root, "token"), "actor": map[string]any{"credential": f.WorkloadCredential}, "operation_binding_id": tc.binding, "audience": tc.audience, "scopes": []any{scopeAsk(f.ReadKind, []string{tc.action}, nil)}})
+			hop := func(binding, audience, action string) error {
+				_, err := c.call(ctx, "host.authority.v1.AuthorityService", "Issue", map[string]any{"parent_token": str(root, "token"), "actor": map[string]any{"credential": f.WorkloadCredential}, "operation_binding_id": binding, "audience": audience, "scopes": []any{scopeAsk(f.ReadKind, []string{action}, nil)}})
+				return err
+			}
+			// The control: the hop with nothing wrong in it is issued, so
+			// each refusal below is for the one thing its row changes.
+			if err := hop(f.Binding, f.BindingAudience, "read"); err != nil {
+				t.Fatalf("the hop through the declared binding, to the audience it is addressed to, is refused: %v: the case would hold nothing of the one fault it makes", err)
+			}
+			err := hop(tc.binding, tc.audience, tc.action)
 			refused(t, err, tc.code, tc.reason)
 		})
 	}

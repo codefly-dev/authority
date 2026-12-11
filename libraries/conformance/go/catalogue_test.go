@@ -177,7 +177,8 @@ func catalogueProblems(rows []catalogueRow, stated string, index sourceIndex) []
 			switch form {
 			case "case":
 				checked++
-				if _, ok := hostCases[what]; !ok {
+				_, host := hostCases[what]
+				if _, principal := principalCases[what]; !host && !principal {
 					problems = append(problems, fmt.Sprintf("%s cites the case %q, which is registered in no profile", row.id, what))
 				}
 			case "test", "subtest":

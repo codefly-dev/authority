@@ -221,7 +221,7 @@ func RunAccessRevisions(t *testing.T, conn grpc.ClientConnInterface, descriptors
 		for _, org := range []string{f.OtherOrganization, "no-such-organization-" + f.Organization} {
 			_, err := as.c.call(as.ctx, accessService, "Check", map[string]any{"token": as.token(t, carol, A), "actor": as.actor(), "action": "read", "placement": da,
 				"min_revision": map[string]any{"organization_id": org, "opaque": granted["opaque"]}})
-			refused(t, err, codes.InvalidArgument, "revision_foreign")
+			refusedNaming(t, err, codes.InvalidArgument, reasonRevisionForeign)
 			said = append(said, err.Error())
 		}
 		if said[0] != said[1] {
@@ -243,7 +243,7 @@ func RunAccessRevisions(t *testing.T, conn grpc.ClientConnInterface, descriptors
 			if status.Code(err) != codes.FailedPrecondition {
 				t.Fatalf("%s: want FAILED_PRECONDITION revision_unknown, got %v", name, err)
 			}
-			refused(t, err, codes.FailedPrecondition, "revision_unknown")
+			refusedNaming(t, err, codes.FailedPrecondition, reasonRevisionUnknown)
 		}
 	})
 	t.Run("R13 a grant expires by the clock, whatever revision is asked", func(t *testing.T) {

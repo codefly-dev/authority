@@ -109,50 +109,104 @@ func (p *Plugin) read(carrier state.Admitted, sidecar *state.SignedDocument) (st
 	return m, err
 }
 
-// Reread reads every delivery the host holds again, as this host reads one
+// Reread reads every delivery the host keeps again, as this host reads one
 // now, its authority document verified again with the pinned keys: the
-// generation each holds, re-read in the core (authority.Service.RereadModule).
-// A host that keeps its deliveries across a start runs this when it starts
-// (RereadKept, which goes on past a delivery that no longer reads): what it
-// holds was composed by the binary that ran before, and a reader that reads
-// a declaration more narrowly now must narrow it now, not at the module's
-// next release.
+// generation the core holds of each, re-read in the core
+// (authority.Service.RereadModule). A host that keeps its deliveries across
+// a start runs this when it starts (RereadKept, which refuses the module of
+// a delivery that no longer reads and goes on): what it holds was composed
+// by the binary that ran before, and a reader that reads a declaration more
+// narrowly now must narrow it now, not at the module's next release. It
+// stops at the first delivery it cannot read again, and refuses nothing.
 func (p *Plugin) Reread(ctx context.Context) error {
-	for _, held := range p.State.HeldDeliveries() {
-		m, err := p.read(held.Carrier, held.Authority)
-		if err != nil {
-			return err
+	var first error
+	err := p.reread(ctx, func(_ string, err error) {
+		if first == nil {
+			first = err
 		}
-		if _, err := p.State.Reread(ctx, m); err != nil {
-			return err
-		}
+	})
+	if err != nil {
+		return err
 	}
-	return nil
+	return first
 }
 
 // RereadKept is Reread at a start over deliveries an earlier process
 // admitted: each is read again as this binary reads one, and re-read in the
 // core, where a narrowing applies at once and nothing widens without an
-// approval. It answers one line per delivery it could not read again or
-// that the core refused, by the module's name, and goes on: a start does not
-// stop serving every module because one delivery no longer reads (its
-// authority document's key was unpinned, say), and that module stays as the
-// earlier process composed it until it is delivered again.
-func (p *Plugin) RereadKept(ctx context.Context) (problems []string) {
-	for _, held := range p.State.HeldDeliveries() {
-		name := "a kept delivery"
-		if manifest, err := held.Carrier.Manifest(); err == nil {
-			name = manifest.Alias
-		}
-		m, err := p.read(held.Carrier, held.Authority)
-		if err == nil {
-			_, err = p.State.Reread(ctx, m)
-		}
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
+// approval.
+//
+// A module whose delivery it could not read again stays as every module of
+// an earlier start begins: unread, which is refused (state, unread.go). It
+// refuses nothing itself, and goes on: a start does not stop serving every
+// module because one delivery no longer reads, and it does not serve that
+// one on the earlier binary's reading either. It answers one line per
+// module it could not read, for the operator.
+func (p *Plugin) RereadKept(ctx context.Context) (problems []string, err error) {
+	err = p.reread(ctx, func(module string, err error) {
+		problems = append(problems, fmt.Sprintf("%s: %v", module, err))
+	})
+	return problems, err
+}
+
+// reread reads again the delivery of every module a kept record names that
+// the core holds, and tells unread each one it could not.
+//
+// It accounts for every record the store kept (state.KeptDeliveries), not
+// for the deliveries the host counts as held: the record of a process that
+// died between the core applying an admission and the host marking it
+// applied says unapplied, and its module is composed and served. For each
+// such module the admission read again is the one at the generation the
+// core holds, the record's last or the one it replaces.
+func (p *Plugin) reread(ctx context.Context, unread func(module string, err error)) error {
+	kept, err := p.State.KeptDeliveries()
+	if err != nil {
+		return err
+	}
+	for _, k := range kept {
+		for _, module := range k.Modules {
+			composed, ok := p.State.Module(module)
+			if !ok {
+				// Nothing of it is served: an admission the core never
+				// took, which its replay applies.
+				continue
+			}
+			err := fmt.Errorf("the core holds generation %d, and no delivery kept for binding %s composes it", composed.Generation, k.Binding)
+			if held, found := k.At(module, composed.Generation); found {
+				var m state.Manifest
+				// The kept delivery is verified again, under a key this
+				// start pins, before it is read: its own signature, and
+				// then its authority document's (read). A delivery with no
+				// authority document was read again under no signature at
+				// all, so one signed by a key since unpinned was served at
+				// every start.
+				if err = p.verifiedAgain(ctx, held); err == nil {
+					if m, err = p.read(held.Carrier, held.Authority); err == nil {
+						_, err = p.State.Reread(ctx, m)
+					}
+				}
+			}
+			if err != nil {
+				unread(module, err)
+			}
 		}
 	}
-	return problems
+	return nil
+}
+
+// verifiedAgain verifies a kept delivery's own signature against the release
+// keys this start pins. Release keys are pinned for an ownership domain and
+// not for a module: any pinned key of the delivery's domain vouches for it,
+// which is what lets a delivery be signed again under a new key when one is
+// rotated.
+func (p *Plugin) verifiedAgain(ctx context.Context, held state.HeldDelivery) error {
+	if p.Verifier == nil {
+		return fmt.Errorf("this start pins no release key to verify the kept delivery under")
+	}
+	if _, err := solutionhost.VerifyDelivered(ctx, &solutionhost.Signed{Document: held.Carrier.Payload(), Envelope: held.Envelope}, p.Verifier); err != nil {
+		return fmt.Errorf("the kept delivery does not verify under a release key this start pins: %w", err)
+	}
+	return nil
 }
 
 // verified reads the manifest from the carrier's verified document and admits

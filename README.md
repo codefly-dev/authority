@@ -505,7 +505,22 @@ kept verifying, and kept being admitted by `Check`, until it expired; only
 `ListResources`, read at the time of the call, answered it nothing. A module
 that reads what admitted a call instead of asking `ListResources` relies on
 `Check`, which now refuses it. The subject's other capabilities sealed to
-those installations are issued again; nobody else's are touched. Uninstall,
+those installations are issued again; nobody else's are touched.
+
+**New rule (contract change, 2026-12-09): a change to one person's team
+membership ends that person's capabilities, and nobody else's; it does not
+move the organisation's revision.** The contract did not say this before:
+it said what a membership change ends, and the proto called
+`authorization_revision` a "membership/policy revision". The rule makes
+membership as targeted as a role's revoke above and one delegation's
+(INV-21): otherwise any team's administrator interrupts every in-flight
+capability and agent run of the organisation by editing one team.
+Over-revocation fails closed, so this is an availability rule. A host
+applies it by moving the changed person's epoch (`PersonChanged`); the suite
+checks a capability another member was issued before the change
+([conformance README](libraries/conformance/go/README.md), "Team
+membership"; INV-100), and the proto comments say what does move the
+organisation's revision. Uninstall,
 detachment, a narrowing delivery, an approved upgrade and a re-convergence
 move the organisation's revision, which every capability carries, and always
 ended such a hop.
@@ -1064,15 +1079,44 @@ builds against, for every module of the repository, tagged or not, and
 [`docs/release-order.json`](docs/release-order.json) lists them in the order
 their versions come to exist:
 
-- a module nobody changed since a commit on main (`resources`, `delivery`,
-  `solutionhost`) is required at that commit's pseudo-version, and the file
-  records the digest of its tree: a change to the module fails the build until
-  a version to come is named;
-- a module this change moves is required at the tag to come, pushed after
-  merge and each only once those above it exist:
-  `libraries/authority-client/go/v0.5.0`, `libraries/hop/go/v0.5.0`,
-  `libraries/fixture-composition/go/v0.1.0`,
-  `libraries/authority-core/go/v0.4.0`, `libraries/conformance/go/v0.1.0`.
+- a module that is not tagged is required at the pseudo-version of a commit
+  on main, and the file records the digest of its tree: a change to the
+  module fails the build until a version to come is named;
+- a module whose tree is the one its newest tag carries is required at that
+  tag, and the file records the digest the same way;
+- a module a change moves is required at the tag to come (`next` after
+  `released` in the file, with `carries` saying what it adds), pushed after
+  the merge and each only once those above it exist. A version to come that
+  adds API, or cases a host must newly pass, is a minor version and never a
+  patch: a consumer that takes patches takes no new obligation.
+
+What the file records now, written from it and never by hand:
+
+<!-- release-order:begin: generated from docs/release-order.json by `go run ./cmd/releaseorder -write` in tools/packagegate; do not edit between these markers -->
+| Order | Library | Released | To come |
+| --- | --- | --- | --- |
+| 1 | `libraries/resources/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
+| 2 | `libraries/delivery/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
+| 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.1.0` | nothing: its tree is the one the released version carries |
+| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.5.0` | `libraries/authority-client/go/v0.5.1`: two proto comments, regenerated; no wire or API change |
+| 5 | `libraries/hop/go` | `libraries/hop/go/v0.5.0` | `libraries/hop/go/v0.5.1`: a fix: a module that answers before the hop has relayed the request is still the one whose status or reply the caller is told |
+| 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.5.0` | `libraries/authority-core/go/v0.6.0`: new API (Config.Journal, EndInstallationGrants, JoinNames, Config.Unserved, ServedModule, FailFrom); the unserved rule also refuses setup, a module's Delegation and DetachResource, and spends nothing; typed keys verify setup credentials |
+| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.2.0` | `libraries/conformance/go/v0.3.0`: new required cases (per-person revocation, teams, an unserved module) and hooks (ListInProcess in AccessCase and for InstallationResources, a real StopFirst, Replica asked twice); reasons held only where stated; replicas admitted |
+
+Tags to push after the merge, in this order, each only once every one above it exists:
+
+1. `libraries/authority-client/go/v0.5.1`
+2. `libraries/hop/go/v0.5.1`
+3. `libraries/authority-core/go/v0.6.0`
+4. `libraries/conformance/go/v0.3.0`
+
+Then the record, at once and before any other pull request merges: in `docs/release-order.json` each of these becomes `released` (with `next` equal to it, its `carries` removed and its `tree` recorded), and this account is written again from it (`go run ./cmd/releaseorder -write` in `tools/packagegate`). From the first tag pushed until that pull request lands, the package gate fails every pull request, on purpose: a version recorded as to come is a tag already (`TestTheVersionsTheReleaseOrderNamesAreHeldToTheRepositorysTags`). So the tags are pushed when nothing else is waiting to merge, and the record is the next thing merged; a pull request open meanwhile is rebased on it.
+<!-- release-order:end -->
+
+Once a tag is pushed, `released` is set to it in the file (and `carries`
+removed), and the block above is written again:
+`cd tools/packagegate && go run ./cmd/releaseorder -write`.
 
 `tools/packagegate` holds every `go.mod` to the file
 (`TestEveryModuleNamesTheReleaseThatCarriesWhatItBuildsAgainst`): a module
@@ -1080,6 +1124,23 @@ built from the checkout that the file does not list, a `require` that names
 another version than the one that carries the tree, and a tree that moved
 behind its pin each fail the build. Where the history is at hand it also reads
 each recorded tree from its commit (`TestARecordedTreeIsTheOneItsCommitCarries`).
+It holds the file to itself and to the repository: a library is listed
+once; what a version to come `carries` is one line of plain text (it is
+written into this page as it stands, so no line break, control character,
+HTML or table bar); a library recorded as released does not require
+another's version to come; every version recorded as released is a tag, and
+no version recorded as to come is one already
+(`TestTheVersionsTheReleaseOrderNamesAreHeldToTheRepositorysTags`). The two
+checks that read the repository's history and tags fail in CI and under
+`make verify` when the checkout has neither, and anywhere else are skipped,
+never passed, with a line on standard error saying the release order was
+not checked. It holds this account to the file as well
+(`TestTheReadmeStatesTheRecordedReleaseOrder`): the block between the two
+markers is the file rendered (`packagegate.RenderReleaseOrder`), byte for
+byte, and the account names no version anywhere else, in code marks or out
+of them. The account is not checked as prose, which can be wrong in more
+ways than a reader of prose can list; nothing in it but the block says which
+versions exist, which are to come, or in what order.
 
 ## The artifact interface: a person's consent to what a module runs (2026-10-24)
 
@@ -1238,6 +1299,98 @@ suite both hosts run, and `conformance.RunAccessRevisions`
 the one a host that serves minimums also runs (R1 to R16); the local authority runs both
 in `plugins/registry_test/access_test.go`. `storetest.RunAccess` and
 `storetest.RunAccessSequence` are the contract every `access.Store` meets.
+
+**The access core journals inside its transaction (2026-12-09).**
+`access.Config.Journal` is the access core's equivalent of
+`authority.Config.Journal`: a grant made or refreshed
+(`access.granted`), a revoke (`access.revoked`) and a forget that ended at
+least one grant (`access.forgotten`) each call it last in the write
+transaction, and the grants an uninstall ends are recorded through the same
+hook inside the uninstall's transaction, naming each grant
+(`access.JournalRecording`, or `access.EndInstallationGrants` for a host
+with its own stores; `access.forgotten` with reason
+`installation.uninstalled`), with the transaction the host's store opened, so a host writes
+its audit record with the change and no longer wraps the store's transaction
+to do it. A journal that fails aborts the change; nil journals nothing.
+**What the hook guarantees a host.** Every record is handed to the host
+last in the transaction that makes the change, so the host writes it with
+the change or the change does not happen. A record names its kind, the
+organization, the actor and a subject, and in its detail:
+
+| Change | Kind | Subject | Detail |
+|---|---|---|---|
+| a grant made or refreshed | `access.granted` | the grant's id | `module`, `kind`, `resource_id`, `version`, `subject_kind`, `subject_id`, `actions`, `granted_by`, and `expires_at` when it expires |
+| a revoke | `access.revoked` | the grant's id | the same, of the grant as it stood. The row is already deleted when the hook runs, so `granted_by` and the rest are in the record or nowhere |
+| a module forgetting a reference | `access.forgotten` | the resource's id | `module`, `kind`, `resource_id`, `version`, `every_version`, `grants` (how many), `grant_ids` and `subjects` (`kind:id`), one entry a grant, in one order |
+| an uninstall | `access.forgotten` | the installation's id | `reason` (`installation.uninstalled`), `subject_kind`, `subject_id`, `grants`, `grant_ids` and `references` (`kind/id` or `kind/id@version`), one entry a grant, in one order |
+
+Each list is joined by commas, with a `%` inside a name written `%25` and
+a `,` written `%2C` (`access.JoinNames`; `access.SplitNames` reads it
+back): a resource id or a subject's id may hold a comma, and joined bare
+the two lists of one record stopped lining up. A name with neither
+character is written as it always was.
+
+A record names every grant its change ended, or none. Where the change
+ended at most `access.JournaledGrantsLimit` (256) grants, each is named.
+Where it ended more, a forget's record and an uninstall's alike name no
+grant: they say how many (`grants`) and carry `grant_ids_sha256` in place of
+the two lists. That digest is defined so anyone holding the ids can compute
+it, whatever host wrote the record (`access.GrantIDsDigest`): the SHA-256,
+in lower-case hex, of the grant ids sorted bytewise ascending (by their
+UTF-8 bytes), each followed by one line feed (`0x0A`), concatenated. It does
+not depend on the order a store lists grants in, which the contract does
+not fix. Past the limit or not, the hook is also handed every grant
+ended, whole (`domain.Event.Ended`, outside the event's encoding): the
+detail is the compact record the core vouches for, and the list is the
+host's to store as it chooses, so which grants ended, and whose, is never
+lost to the limit. The local authority does not store that list: its
+journal lives in an image rewritten at every commit, keeps each change in
+at most 704 bytes of JSON (`state.AccessChangeMaxBytes`), and a change
+larger than that as its kind, organization, actor and subject, its size
+and the SHA-256 of the whole record, with, for a change that ended grants,
+how many (`grants`) and `grant_ids_sha256`, and no grant named. That is
+reached at about a dozen grants, far below the 256 the core's record names:
+a bound of the local journal, not of the contract. Nothing is
+journaled for a change that changed nothing. Until 2026-12-10 `granted_by`
+was in no record, and a module's forget recorded a count alone.
+
+A host that journals an uninstall's grants
+(`access.EndInstallationGrants`, or `access.JournalRecording` on its
+authority journal) takes on two things with `authority-core` v0.6.0:
+
+- **its store lists expired grants when asked with no instant.**
+  `EndInstallationGrants` lists the installation's grants
+  (`AccessGrantsTo` with a zero time), deletes them, and refuses the
+  uninstall when the two counts differ. A store that leaves expired grants
+  out of that listing and still deletes them would have every uninstall of
+  an installation holding an expired grant refused. The contract always
+  said a zero instant lists expired grants; `storetest` now holds a store to
+  it for the listing by subject, so such a store fails its own suite and not
+  an uninstall in production. Refusing is deliberate: a record naming fewer
+  grants than ended is false where an auditor reads, and committing with no
+  record is what the journal exists to prevent. A refused uninstall leaves
+  everything as it was and is retried; a host that must uninstall meanwhile
+  calls `ForgetInstallation`, which journals nothing and says so;
+- **the record of a large uninstall carries a digest, and no id.** An
+  uninstall that ends at most `access.JournaledGrantsLimit` (256) grants
+  names each, by id and by reference. One that ends more names none: its
+  record says how many and carries `grant_ids_sha256`, as above. The ids
+  are still answered to the caller.
+
+`TestAGrantAndItsJournalRecordCommitOrFailTogether`
+and `TestAnUninstallJournalsTheGrantsItEndsOrDoesNotHappen`
+(`libraries/authority-core/go/access/journal_test.go`) hold both halves:
+the record the journal wrote is rolled back with a refused change, and
+committed with an accepted one. The local authority records through it,
+bounded (`State.AccessChanges`, the newest 1024, each kept in at most 704
+bytes, which full add 0.62 MiB and never 1 MiB to the image its durable
+store writes at every commit: `docs/production-profile.md`), as its own
+record in the store the change is written to: its access suite run checks each kind was
+journaled, a commit the store's journal refuses leaves no record
+(`TestTheAccessJournalCommitsWithTheStoreAndOutlivesTheProcessWithIt`), and
+on a store that outlives the process the journal is read back change for
+change after a restart
+(`TestTheDurableLocalAuthorityKeepsItsAccessJournalAcrossARestart`).
 
 ## The edge: the browser's origin (2026-10-23)
 
@@ -2870,11 +3023,19 @@ Before this, the gate caught a method with no policy and passed one that
 declared two, and an OpenAPI route passed by carrying the extension, whatever
 was written in it.
 
+`make policy-gate` also fails on a committed merge-conflict marker
+(2026-12-09): `TestNoCommittedConflictMarkers` (`tools/packagegate`) reads
+every file git tracks (`git ls-files`, so no directory is skipped by name)
+and names each line that begins with seven `<`, `|` or `>`, and a line of
+exactly seven `=` inside an open conflict (after seven `<`, before seven
+`>`): a heading underlined with seven `=` passes. It runs with the module's
+tests in CI.
+
 ### The invariant catalogue
 
 [`docs/invariants.md`](docs/invariants.md) lists each security property the
 contract promises, its status (held, partly, open) and the conformance case
-or test that holds it: 51 today, 31 held, 12 partly, 8 open. The partly-held
+or test that holds it: 85 today, 60 held, 23 partly, 2 open. The partly-held
 and open rows say what is missing and where it is expected from.
 `TestTheInvariantCatalogueCitesWhatExists`
 (`libraries/conformance/go/catalogue_test.go`) fails when a cited case or

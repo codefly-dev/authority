@@ -223,6 +223,52 @@ func TestAPersonRemovedFromAGroupLosesTheTeamsRolesOnTheNextCheck(t *testing.T) 
 	}
 }
 
+// The per-person revocation rule, where the provider changes the team: a
+// group change applied for one person ends that person's capabilities and
+// nobody else's. The other member of the group, who holds the same role
+// through the same team, and a person holding the role directly, each keep
+// the capability they were issued before the change, through the removal
+// and through the put-back, and are hopped on. A core that ended the
+// organisation's capabilities on one person's group change, or every team
+// member's, fails here.
+func TestAGroupChangeForOnePersonEndsThatPersonsCapabilitiesAndNobodyElses(t *testing.T) {
+	t.Parallel()
+	h, p, _, sync := fed(t)
+	h.grant("a", "user", "maya")
+	others := map[string]authority.Issued{
+		"tal, the other member of the group": h.must(h.through("tal", "a", "store")),
+		"maya, who holds the role directly":  h.must(h.through("maya", "a", "store")),
+	}
+	untouched := func(change string) {
+		t.Helper()
+		for who, held := range others {
+			if err := h.check(held); err != nil {
+				t.Fatalf("%s ended the capability of %s: %v: a group change ends the capabilities of the person it changed, and nobody else's", change, who, err)
+			}
+			if _, err := h.hop(held, "self"); err != nil {
+				t.Fatalf("%s refused the hop on the capability of %s: %v", change, who, err)
+			}
+		}
+	}
+	held := h.must(h.through("tam", "a", "store"))
+	untouched("nothing")
+
+	p.set("tam", "idp-unmapped")
+	if change, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam"); err != nil || strings.Join(change.Left, ",") != "team" {
+		t.Fatalf("removed from the group: %+v %v", change, err)
+	}
+	if err := h.check(held); err == nil {
+		t.Fatal("the capability of the person the provider removed is still admitted")
+	}
+	untouched("a group change that removed tam")
+
+	p.set("tam", "idp-readers")
+	if change, err := h.svc.ApplyVerifiedGroups(h.ctx, sync, acme, "tam"); err != nil || strings.Join(change.Joined, ",") != "team" {
+		t.Fatalf("put back in the group: %+v %v", change, err)
+	}
+	untouched("a group change that put tam back")
+}
+
 // What the port never does: change anything on an unknown or unversioned
 // answer, touch a team no group feeds, feed a team the directory does not
 // hold, or act for a person who is no member.
