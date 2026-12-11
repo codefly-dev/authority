@@ -31,6 +31,13 @@ func reachIn(tx Tx, m domain.Module) (offeredReach, error) {
 	if err != nil {
 		return offeredReach{}, err
 	}
+	return reachAmong(m, modules)
+}
+
+// reachAmong is reachIn over a composition already read: a caller that
+// computes the reach of many modules in one transaction reads the store's
+// modules once, never once per module.
+func reachAmong(m domain.Module, modules []domain.Module) (offeredReach, error) {
 	rows, err := decide.ReachOf(m, modules)
 	if err != nil {
 		return offeredReach{}, err
@@ -134,6 +141,10 @@ func consentedReaches(tx Tx, applied string) ([]consentedNow, error) {
 		return nil, err
 	}
 	computed := map[string]offeredReach{}
+	// The composition, read once and only when a consent needs it: every
+	// delivery passes here, and reading it per consented installation made a
+	// delivery cost the square of what is composed.
+	var modules []domain.Module
 	var out []consentedNow
 	for _, inst := range all {
 		if inst.Target == applied || inst.Status != domain.Active || inst.Consent.OperationID == "" || inst.Consent.ReachDigest == "" {
@@ -155,7 +166,12 @@ func consentedReaches(tx Tx, applied string) ([]consentedNow, error) {
 		key := fmt.Sprintf("%s@%d", m.Name, m.Generation)
 		now, ok := computed[key]
 		if !ok {
-			if now, err = reachIn(tx, m); err != nil {
+			if modules == nil {
+				if modules, err = tx.Modules(); err != nil {
+					return nil, err
+				}
+			}
+			if now, err = reachAmong(m, modules); err != nil {
 				return nil, err
 			}
 			computed[key] = now
