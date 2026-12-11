@@ -783,8 +783,17 @@ the delegation requirements survey (each case names the `DEL-<GROUP>-NNN`
 requirements it holds beside its name, in `delegation_*.go`). The host suite
 (`Run`, `RunParallel`) runs 36 of them, in the `installations` profile;
 `RunSolutionPrincipalTarget` runs the two that change the host's own
-membership (`delegation_membership.go`), and `RunProduction` one across a
-restart (`delegation_production.go`).
+membership (`delegation_membership.go`), and `RunProduction` three: across a
+restart, across a key rotation, and the answer for a single-use capability
+(`delegation_production.go`), with what replicas agree on of a delegation's
+capabilities in its replica form.
+
+Five more requirements are held as lines of the case that already composes
+what they need: a declared service dependency exercised under a delegation
+(`service_dependency.go`), a delegation held to the reach a consent approved
+(`installation_reach.go`), an attachment and a transfer on a delegation's
+capability (`installation_resources.go`), and, in `RunArtifacts`, a delegate
+that runs what its grantor approved and approves nothing (`artifact.go`).
 
 Every case composes what it needs through the interface: module pages that
 declare an `admin` and a `user` role, which the suite seats `ViewerToken` on
@@ -808,15 +817,28 @@ installs modules itself):
 | `Enforcement.Decisions` | The recorded decisions. `DecisionRecord` carries three more fields, `Actor`, `Delegation` and `Binding`, which the host's adapter fills from its own record. |
 | `InstalledSolution`, `InstalledAudience`, `InstalledCredential` | An installation's own work, which a delegation's revocation must leave standing. |
 | `Clock` | Supplied by `RunParallel`. Without one the lifetime cases wait on the wall clock (about a minute), and the one line that needs a year to pass is logged as not run. |
+| `ArtifactCase.Delegate`, `DelegateCredential`, `DelegateBinding` | `RunArtifacts`: a module that binds to the case's module and carries the policy's activate and run actions, which the administrator delegates to. |
+| `Restart.SingleUse`, `Keys`, `Restart.Replica` | `RunProduction`, as its other cases use them. The profile's page (`conformance-production`) now binds to itself and serves a second method that declares a freshness of 30 s; `DeliveryCredential` answers for it. |
 | `Gaps` | See below. |
 
 `Fixture.Gaps` declares the lines of the suite a host does not hold yet, by
 the line's name, each with why. Only a line a case runs through `gap` can be
 declared: it is then a skipped subtest naming the host's reason instead of a
 failure of its case, and it fails once the host holds it, so a declaration
-cannot outlive its gap. The local authority declares six
-(`registry_test/local_authority_test.go`, `localGaps`), each a finding
-against the shared core.
+cannot outlive its gap. The local authority declares none
+(`registry_test/local_authority_test.go`, `localGaps`): the six findings of
+these cases were fixed in the shared core.
+
+What an unreadable delegation is answered: `Issue`, `GetDelegation` and
+`RevokeDelegation` give a caller who may not read a delegation exactly what
+they give for an id nobody granted: `NotFound`, in the same words. That is a
+module the delegation is not granted to, a member who is neither its grantor
+nor an administrator, and an `Issue` whose `organization_id` is not the
+delegation's (an empty one is answered in the delegation's organisation).
+Only its own module is told `PermissionDenied` that it was revoked or has
+expired. The cases compare each such refusal with the refusal of an absent
+id, code and words, so a host that answers `PermissionDenied` where the
+other is `NotFound` fails them.
 
 Each case is proven to be a test: `registry_test/delegation_faults*_test.go`
 runs it against the local authority behind a connection that gets one thing
