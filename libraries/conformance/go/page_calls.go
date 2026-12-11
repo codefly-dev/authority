@@ -42,7 +42,7 @@ const (
 func (c *client) pageCalls(t *testing.T, ctx context.Context, f Fixture) {
 	c.run(t, f, "a page's call goes through its target's binding, the person present, named by the module edge alone", func(t *testing.T, c *client, f Fixture) {
 		if f.EdgeCredential == "" || f.WorkloadCredential == "" || f.SignManifest == nil || f.SignAuthority == nil || f.DeliveryCredential == nil || f.AdminToken == "" || f.UnentitledToken == "" || f.Elsewhere == "" || f.ViewerToken == "" || f.Audience == "" {
-			t.Fatal("required conformance fixture missing: the module edge's credential (EdgeCredential), a module's (WorkloadCredential), signed delivery, an administrator, a member holding no role (UnentitledToken) and a composed module the page declares no binding to (Elsewhere)")
+			t.Fatal("required conformance fixture missing: the module edge's credential (EdgeCredential), a module's (WorkloadCredential), signed delivery, an administrator, a member holding no role (UnentitledToken), a composed module the page declares no binding to (Elsewhere), and the viewer with the page they hold a role on (ViewerToken, Audience)")
 		}
 		deliverAudience := func(alias, kind string, ownerAware bool) {
 			document := map[string]any{"owner_aware": ownerAware, "scope_ceilings": []any{scopeAsk(kind, []string{"read", "write"}, nil)}}

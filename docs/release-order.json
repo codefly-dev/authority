@@ -48,14 +48,14 @@
       "directory": "libraries/authority-core/go",
       "released": "v0.5.0",
       "next": "v0.6.0",
-      "carries": "new API: the access journal hook (Config.Journal, EndInstallationGrants, Event.Ended, JoinNames), the unserved rule (Config.Unserved, ServedModule), which also refuses setup credentials and Install; storetest lists expired grants by subject"
+      "carries": "new API (Config.Journal, EndInstallationGrants, JoinNames, Config.Unserved, ServedModule, FailFrom); the unserved rule also refuses setup, a module's Delegation and DetachResource, and spends nothing; typed keys verify setup credentials"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
       "released": "v0.2.0",
       "next": "v0.3.0",
-      "carries": "new required cases (per-person revocation, team membership, an unserved module) and hooks (AccessCase.ListInProcess, a real StopFirst); a reason is held only where the contract states one; the second-process case admits replicas"
+      "carries": "new required cases (per-person revocation, teams, an unserved module) and hooks (ListInProcess in AccessCase and for InstallationResources, a real StopFirst, Replica asked twice); reasons held only where stated; replicas admitted"
     }
   ]
 }

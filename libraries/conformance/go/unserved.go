@@ -66,9 +66,11 @@ const (
 // Three more entry points take a presented capability, and each is held in
 // the suite whose cast can reach it: an attachment and a transfer in the
 // installation-owned resources case (installation_resources.go), the access
-// service's questions in RunAccess (H25). An artifact approval's parent is
-// a person's own capability with no module between by definition, so
-// nothing comes through a module there.
+// service's questions in RunAccess (H25). An artifact approval is not
+// held over the wire: its parent comes through the page the person is
+// present on, and both that page and the module asking are the host's own
+// in RunArtifacts, which has no hook to stop the host serving either. The
+// shared core's test holds it.
 func (c *client) unserved(t *testing.T, ctx context.Context, f Fixture) {
 	c.run(t, f, caseUnserved, func(t *testing.T, c *client, f Fixture) {
 		e := enforcementCase(t, f)
