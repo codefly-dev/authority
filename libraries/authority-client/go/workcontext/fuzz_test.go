@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,8 +51,9 @@ func newFuzzWorld(t testing.TB) fuzzWorld {
 	// build answers on it.
 	circumstance := map[string]bool{"": true, "not_yet_valid": true, "expired": true, "audience": true, "issuer": true, "unknown_key": true}
 	var rows []struct {
-		Token  string
-		Reason string
+		Token         string
+		Reason        string
+		KnownAccepted []string `json:"known_accepted"`
 	}
 	for _, path := range []string{"../../testdata/vectors.json", "../../testdata/claims.json"} {
 		data, err := os.ReadFile(path)
@@ -59,8 +61,9 @@ func newFuzzWorld(t testing.TB) fuzzWorld {
 			t.Fatal(err)
 		}
 		var more []struct {
-			Token  string
-			Reason string
+			Token         string
+			Reason        string
+			KnownAccepted []string `json:"known_accepted"`
 		}
 		if err := json.Unmarshal(data, &more); err != nil {
 			t.Fatal(err)
@@ -83,7 +86,11 @@ func newFuzzWorld(t testing.TB) fuzzWorld {
 	w.audience = c.GetAudience()
 	w.trust = reader.Trust{Issuer: c.GetIssuer(), Keys: map[string]ed25519.PublicKey{c.GetKeyId(): w.public}, Now: func() time.Time { return at }}
 	for _, row := range rows {
-		if !circumstance[row.Reason] {
+		// The vectors Go is RECORDED as wrongly accepting (edge_vectors_test.go)
+		// count as signed here, so the fuzzer keeps looking for any other; the
+		// vectors test fails when Go stops accepting one, and it leaves this
+		// set with the record.
+		if !circumstance[row.Reason] && !slices.Contains(row.KnownAccepted, "go") {
 			continue
 		}
 		if _, err := reader.AuthenticateToken(row.Token, w.audience, w.trust); err == nil {

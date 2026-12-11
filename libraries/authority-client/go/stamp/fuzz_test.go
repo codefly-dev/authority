@@ -208,3 +208,41 @@ func FuzzCheckRegistration(f *testing.F) {
 	}
 	f.Fuzz(check)
 }
+
+// KNOWN DEFECT, the hop's side of the Ed25519 edge vectors
+// (workcontext/edge_vectors_test.go) and not fixed here: a registrant chooses
+// the admission key it registers, crypto/ed25519 accepts a public key of
+// small order, and under the identity point the "signature" (identity, 0)
+// verifies EVERY message. So a registration proof for that key can be written
+// with no private key at all, and once an authority publishes the key, anyone
+// can write an admission under it for any method, audience and token.
+//
+// Who can reach it: only a workload that may register an admission key (a
+// hop, with its launcher's credential), choosing to register this one. It
+// forges nothing it could not already sign; what it loses is the property
+// that an admission was signed by SOMEONE holding the hop's key. The remedy
+// is to refuse a small-order key where a key is registered or published.
+//
+// This asserts the defect IS PRESENT and fails the day it is closed.
+func TestKnownDefectASmallOrderAdmissionKeyVerifiesEverything(t *testing.T) {
+	identity := make(ed25519.PublicKey, ed25519.PublicKeySize)
+	identity[0] = 1
+	anyone := base64.RawURLEncoding.EncodeToString(append([]byte(identity), make([]byte, 32)...))
+	now := time.Unix(fuzzNow, 0)
+
+	const credential, audience = "hop-credential", "https://authority.test"
+	registration, err := registrationPayload(audience, credential, identity, strings.Repeat("ef", 32), fuzzNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, registered := CheckRegistration(base64.RawURLEncoding.EncodeToString(registration)+"."+anyone, identity, credential, audience, now)
+
+	admission, _ := json.Marshal([]any{"codefly-hop-v1", fuzzMethod, fuzzAudience, digestOf(fuzzToken), strings.Repeat("ef", 32), fuzzNow, fuzzNow + 30})
+	md := metadata.Pairs("x-codefly-hop-proof", base64.RawURLEncoding.EncodeToString(admission)+"."+anyone, "x-codefly-work-context", fuzzToken, "x-codefly-hop-context", digestOf(fuzzToken))
+	_, admitted := Check(md, hex.EncodeToString(identity), fuzzMethod, fuzzAudience, now)
+
+	if registered != nil || admitted != nil {
+		t.Fatalf("a small-order admission key no longer verifies everything (registration: %v, admission: %v): the known defect is closed; delete this test", registered, admitted)
+	}
+	t.Log("KNOWN DEFECT (not fixed here): under the identity point as admission key, a registration proof and an admission written with no private key both verify")
+}

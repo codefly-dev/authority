@@ -38,6 +38,9 @@ func TestBareTokenSharedVectors(t *testing.T) {
 		Now                                   int64
 		Keys                                  map[string]string
 		Accept                                bool
+		// The verifiers recorded as accepting a vector all are required to
+		// refuse (authority-client/go/workcontext/vectors_test.go).
+		KnownAccepted []string `json:"known_accepted"`
 	}
 	if err := json.Unmarshal(data, &rows); err != nil {
 		t.Fatal(err)
@@ -58,14 +61,20 @@ func TestBareTokenSharedVectors(t *testing.T) {
 			}
 			v.now = func() time.Time { return time.Unix(row.Now, 0) }
 			id, err := v.VerifyToken(context.Background(), row.Token)
-			if row.Accept {
+			known := slices.Contains(row.KnownAccepted, "go")
+			switch {
+			case row.Accept:
 				if err != nil {
 					t.Fatalf("valid token refused: %v", err)
 				}
 				if id.Claims.Audience() != row.Audience {
 					t.Fatal("wrong audience")
 				}
-			} else {
+			case err == nil && known:
+				t.Logf("KNOWN DEFECT (recorded in the vector, not fixed here): Go accepts %q, which every verifier is required to refuse", row.Name)
+			case known:
+				t.Fatalf("Go now refuses %q (%v): remove \"go\" from its known_accepted", row.Name, err)
+			default:
 				var reason refusal.Reason
 				if !errors.Is(err, workcontext.ErrUnauthenticated) || !errors.As(err, &reason) || reason.Code() != row.Reason {
 					t.Fatalf("want %s, got %v", row.Reason, err)
