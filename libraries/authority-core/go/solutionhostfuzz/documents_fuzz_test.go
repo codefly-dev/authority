@@ -36,7 +36,9 @@ const (
 )
 
 // validYAML is the manifest solutionhost's own tests start from (its
-// helpers_test.go), as a renderer would write it.
+// helpers_test.go), as a renderer would write it, without the endpoints: an
+// endpoint names an address, and no address is written down outside the
+// fixtures the networking gate lists.
 const validYAML = `schema: codefly/module-manifest/v1
 binding: acme.local.wiki
 alias: wiki
@@ -58,9 +60,6 @@ workloads:
     container: backend
   - service: indexer
     container: indexer
-endpoints:
-  - {name: rest, service: backend, api: rest, address: "http://localhost:5123"}
-  - {name: grpc, service: indexer, api: grpc, address: "localhost:5124"}
 authority:
   principal: wiki
   bindings:
