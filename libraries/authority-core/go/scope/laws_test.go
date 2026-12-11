@@ -10,6 +10,7 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/scope"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
+	core "github.com/codefly-dev/core/workcontext"
 )
 
 // Property tests of the scope algebra: the laws Intersect, Attenuates,
@@ -108,6 +109,17 @@ func both(a, b map[point]bool) map[point]bool {
 	return out
 }
 
+// plain reports rows as an issuer writes them into a token: each names a
+// kind and at least one action, none of them AnyAction.
+func plain(scopes []*basev1.WorkScopeV1) bool {
+	for _, sc := range scopes {
+		if sc == nil || sc.GetResourceKind() == "" || len(sc.GetActions()) == 0 || slices.Contains(sc.GetActions(), scope.AnyAction) {
+			return false
+		}
+	}
+	return true
+}
+
 // ownerReach is every point of the universe owner holds.
 func ownerReach(owner string) map[point]bool {
 	var all []*basev1.WorkScopeV1
@@ -182,6 +194,18 @@ func checkLaws(l law, a, b, c []*basev1.WorkScopeV1) {
 		scope.Attenuates(a, b) == maps.Equal(meaning(ab), meaning(a)), "Attenuates(a,b)=%v Intersect(a,b)=%s; %s", scope.Attenuates(a, b), show(ab), inputs)
 	l.holds("Attenuates reads normalized and raw rows alike", scope.Attenuates(scope.Normalize(a), b) == scope.Attenuates(a, b) &&
 		scope.Attenuates(a, scope.Normalize(b)) == scope.Attenuates(a, b), "%s", inputs)
+
+	// The issuer's order and the verifier's are one order. An authority
+	// mints a child it judged with Attenuates; Core's verifier judges the
+	// same chain with ScopesAttenuate. They differ by design only on
+	// AnyAction (Core reads actions literally) and on a row holding no
+	// action (Core still asks that its kind be held), so on lists with
+	// neither they must agree: a yes only here is a child every verifier
+	// refuses, a yes only there is a widening the issuer would not mint.
+	if plain(a) && plain(b) {
+		l.holds("the issuer and the verifier agree on attenuation", scope.Attenuates(a, b) == core.ScopesAttenuate(a, b),
+			"Attenuates=%v ScopesAttenuate=%v; %s", scope.Attenuates(a, b), core.ScopesAttenuate(a, b), inputs)
+	}
 
 	// An owner selection only narrows the rows it is meant for: those naming
 	// no owner, or that owner. (A row another owner holds is re-owned, not
@@ -283,7 +307,7 @@ func TestScopeLawsOnGeneratedScopes(t *testing.T) {
 		checkAll(l, data)
 	}
 	// A conditional law that never met its condition proved nothing.
-	for _, name := range []string{"Intersect is the greatest lower bound", "Attenuates is transitive", "a hop is within every ancestor's limit", "a limit is never widened", "a kind gone through and not carried is denied"} {
+	for _, name := range []string{"the issuer and the verifier agree on attenuation", "Intersect is the greatest lower bound", "Attenuates is transitive", "a hop is within every ancestor's limit", "a limit is never widened", "a kind gone through and not carried is denied"} {
 		if l.seen[name] < 300 {
 			t.Fatalf("%q was checked %d times", name, l.seen[name])
 		}

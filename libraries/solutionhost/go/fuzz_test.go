@@ -192,15 +192,21 @@ func (w signedWorld) check(t testing.TB, data []byte) {
 		}
 		return
 	}
-	// A carrier that parses is written back and read again as the same two
-	// documents.
+	// A carrier that parses is written, and what was written reads back and
+	// is written again as the same bytes. (The first write may respell a
+	// document that is not canonical: encoding/json compacts it and escapes
+	// <, > and &, as the canonical encoding itself does. A document that
+	// VERIFIES is canonical, and is held to byte equality below.)
 	written, err := solutionhost.MarshalSigned(carrier)
 	if err != nil {
 		t.Fatalf("a parsed carrier cannot be written: %v\n%q", err, data)
 	}
 	again, err := solutionhost.ParseSigned(written)
-	if err != nil || !bytes.Equal(again.Document, carrier.Document) || !bytes.Equal(again.Envelope, carrier.Envelope) {
-		t.Fatalf("a carrier does not round trip: %v\n%q", err, data)
+	if err != nil {
+		t.Fatalf("a written carrier does not read back: %v\n%q", err, data)
+	}
+	if twice, err := solutionhost.MarshalSigned(again); err != nil || !bytes.Equal(twice, written) {
+		t.Fatalf("writing a carrier is not a fixed point: %v\n%q\n%q", err, written, twice)
 	}
 	ctx := context.Background()
 	manifest, manifestErr := solutionhost.VerifyDelivered(ctx, carrier, w.verifier)
@@ -215,6 +221,9 @@ func (w signedWorld) check(t testing.TB, data []byte) {
 	}
 	if envelopeErr == nil && (!bytes.Equal(envelope.Payload(), w.envelope) || !bytes.Equal(carrier.Document, w.envelope)) {
 		t.Fatalf("an envelope the release key never signed is delivered: %q", data)
+	}
+	if (manifestErr == nil || envelopeErr == nil) && !bytes.Equal(again.Document, carrier.Document) {
+		t.Fatalf("a carrier that verifies is respelled when written: %q", data)
 	}
 	// The envelope check alone, on the document as carried: the same bound.
 	if _, err := w.verifier.VerifyEnvelope(ctx, carrier.Document, carrier.Envelope); err == nil &&

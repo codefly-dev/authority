@@ -53,6 +53,9 @@ func reference(template string) (*regexp.Regexp, bool) {
 			if at == nil {
 				break
 			}
+			if strings.ContainsAny(rest[:at[0]], "{}") {
+				return nil, false
+			}
 			out.WriteString(regexp.QuoteMeta(rest[:at[0]]) + `[^/]+`)
 			rest = rest[at[1]:]
 		}
