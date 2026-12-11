@@ -1096,15 +1096,24 @@ What the file records now, written from it and never by hand:
 | Order | Library | Released | To come |
 | --- | --- | --- | --- |
 | 1 | `libraries/resources/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
-| 2 | `libraries/delivery/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
-| 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.5.1` | nothing: its tree is the one the released version carries |
-| 5 | `libraries/hop/go` | `libraries/hop/go/v0.5.1` | nothing: its tree is the one the released version carries |
+| 2 | `libraries/delivery/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | `libraries/delivery/go/v0.1.0`: new package ed25519strict, the one Ed25519 check; Verify refuses a small-order or non-canonical key or R and base64 that is not canonical |
+| 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.1.0` | `libraries/solutionhost/go/v0.2.0`: stricter: Ed25519 through ed25519strict, canonical base64 in DSSE envelopes and native credentials, a native credential lives at most MaxCredentialLifetime |
+| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.5.1` | `libraries/authority-client/go/v0.6.0`: stricter: Ed25519 keys and signatures through ed25519strict in the Work Context reader and the stamp; a strict route grammar with a linear matcher; one spelling of base64 and hex; two proto comments, regenerated |
+| 5 | `libraries/hop/go` | `libraries/hop/go/v0.5.1` | `libraries/hop/go/v0.6.0`: stricter: route templates outside the strict grammar are refused, matching is linear; admission keys are checked; a module that answers before the hop relayed the request is still the one the caller is told |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.6.0` | nothing: its tree is the one the released version carries |
-| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.3.0` | nothing: its tree is the one the released version carries |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.6.0` | `libraries/authority-core/go/v0.7.0`: strict keys, route grammar and scope ownership |
+| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.3.0` | `libraries/conformance/go/v0.3.1`: builds against the updated host libraries |
 
-No tag is to come: every library's tree is the one its released version carries.
+Tags to push after the merge, in this order, each only once every one above it exists:
+
+1. `libraries/delivery/go/v0.1.0`
+2. `libraries/solutionhost/go/v0.2.0`
+3. `libraries/authority-client/go/v0.6.0`
+4. `libraries/hop/go/v0.6.0`
+5. `libraries/authority-core/go/v0.7.0`
+6. `libraries/conformance/go/v0.3.1`
+
+Then the record, at once and before any other pull request merges: in `docs/release-order.json` each of these becomes `released` (with `next` equal to it, its `carries` removed and its `tree` recorded), and this account is written again from it (`go run ./cmd/releaseorder -write` in `tools/packagegate`). From the first tag pushed until that pull request lands, the package gate fails every pull request, on purpose: a version recorded as to come is a tag already (`TestTheVersionsTheReleaseOrderNamesAreHeldToTheRepositorysTags`). So the tags are pushed when nothing else is waiting to merge, and the record is the next thing merged; a pull request open meanwhile is rebased on it.
 <!-- release-order:end -->
 
 Once a tag is pushed, `released` is set to it in the file (and `carries`

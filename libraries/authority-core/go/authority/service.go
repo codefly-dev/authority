@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	forwarded "github.com/codefly-dev/authority/libraries/authority-client/go/workcontext"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/decide"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/scope"
@@ -336,6 +337,12 @@ func (s *Service) verifier(ctx context.Context, audience string) (*workcontext.V
 	if err != nil {
 		return nil, err
 	}
+	// The one place a key set enters this service's verification: every
+	// Ed25519 key is checked before Core reads a token under it (Core checks
+	// a key's length alone). One key of small order, and nothing verifies.
+	if err := forwarded.CheckKeys(keys, typed); err != nil {
+		return nil, fmt.Errorf("authority: a verification key of this host is refused: %w", err)
+	}
 	grants := s.cfg.Grants
 	if grants == nil {
 		grants = noGrants{}
@@ -438,6 +445,9 @@ func (s *Service) heldToOwner(ctx context.Context, verified *workcontext.Verifie
 func (s *Service) verifyMinted(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
 	v, err := s.verifier(ctx, audience)
 	if err != nil {
+		return nil, err
+	}
+	if err := strictSignature(token); err != nil {
 		return nil, err
 	}
 	verified, err := v.Verify(ctx, token)
@@ -751,3 +761,16 @@ func sortedTeams(teams []string) []string {
 
 // Scopes is a scope list.
 type Scopes = []*basev1.WorkScopeV1
+
+// strictSignature is the rule on a capability's Ed25519 signature that
+// Core's verifier does not apply (an R of small order or spelled a second
+// way, an S not below the group order): asked before Core's Verify, which
+// consumes a single-use capability's nonce as its last step, so a refused
+// signature consumes nothing. The error is Core's ErrInvalid, in Core's
+// words for a signature that does not verify.
+func strictSignature(token string) error {
+	if err := forwarded.CheckSignature(token); err != nil {
+		return fmt.Errorf("%w: signature does not verify under the strict Ed25519 rule", workcontext.ErrInvalid)
+	}
+	return nil
+}

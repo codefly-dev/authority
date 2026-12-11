@@ -3,8 +3,8 @@ module github.com/codefly-dev/authority/libraries/conformance/hop/go
 go 1.27.4
 
 require (
-	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.1
-	github.com/codefly-dev/authority/libraries/hop/go v0.5.1
+	github.com/codefly-dev/authority/libraries/authority-client/go v0.6.0
+	github.com/codefly-dev/authority/libraries/hop/go v0.6.0
 	github.com/codefly-dev/core v0.19.42
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
@@ -18,6 +18,7 @@ require (
 	github.com/Masterminds/semver v1.5.0 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
+	github.com/codefly-dev/authority/libraries/delivery/go v0.1.0 // indirect
 	github.com/go-openapi/analysis v1.0.1 // indirect
 	github.com/go-openapi/errors v0.22.9 // indirect
 	github.com/go-openapi/jsonpointer v1.0.2 // indirect
@@ -61,3 +62,5 @@ require (
 replace github.com/codefly-dev/authority/libraries/hop/go => ../../../hop/go
 
 replace github.com/codefly-dev/authority/libraries/authority-client/go => ../../../authority-client/go
+
+replace github.com/codefly-dev/authority/libraries/delivery/go => ../../../delivery/go

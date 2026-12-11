@@ -88,14 +88,22 @@ test('trust comes only from published Ed25519 keys', () => {
 function payloadOnly(token) { return token.split('.')[0]; }
 
 const vectors = JSON.parse(readFileSync(new URL('../../testdata/vectors.json',import.meta.url),'utf8'));
+// A vector every reader refuses: no reader is excused from any, so an
+// acceptance fails, and so does a refusal for another reason.
+function requiredRefusal(t, v, run, refused) {
+  let result;
+  try { result = run(); } catch (e) { assert.ok(refused(e), `${v.reason}: ${e}`); return; }
+  const accepted = () => assert.fail(`TypeScript accepts ${JSON.stringify(v.name)}, which every reader refuses`);
+  return result instanceof Promise ? result.then(accepted, e => assert.ok(refused(e), `${v.reason}: ${e}`)) : accepted();
+}
 // Go writes the vectors and its verdict on each (workcontext/vectors_test.go):
 // this reader must reach the same verdict, for the same reason, on every one.
 for (const v of vectors) {
-  test(`shared vector, Go's verdict: ${v.name}`, () => {
+  test(`shared vector, Go's verdict: ${v.name}`, t => {
     const trust = {issuer: v.issuer, keys: new Map(Object.entries(v.keys).map(([kid, raw]) => [kid, new Uint8Array(Buffer.from(raw,'base64'))])), now: () => v.now*1000};
     const run = () => authenticateToken(v.token, v.audience, trust);
     if (v.accept) run();
-    else assert.throws(run, e => e instanceof Unauthenticated && e.message.includes(v.reason), v.reason);
+    else requiredRefusal(t, v, run, e => e instanceof Unauthenticated && e.code === v.reason);
   });
 }
 
@@ -319,11 +327,11 @@ test('expired stamps and repeated binding headers refuse before consumption', as
 });
 
 for (const row of vectors) {
- test(`bare token matches shared verdict: ${row.name}`, async () => {
+ test(`bare token matches shared verdict: ${row.name}`, async t => {
   const response = create(KeysResponseSchema, {issuer: row.issuer, keys: Object.entries(row.keys).map(([keyId, raw]) => create(PublicKeySchema,{keyId,algorithm:'Ed25519',publicKey:Buffer.from(raw,'base64')}))});
   const v = new Verifier(source(()=>Promise.resolve(response)), row.audience, undefined, ()=>row.now*1000);
   if (row.accept) assert.equal((await v.verifyToken(row.token)).claims.audience,row.audience);
-  else await assert.rejects(v.verifyToken(row.token), e=> e instanceof Unauthenticated && e.code === row.reason && !e.message.includes(row.token));
+  else await requiredRefusal(t, row, () => v.verifyToken(row.token), e=> e instanceof Unauthenticated && e.code === row.reason && !e.message.includes(row.token));
  });
 }
 test('every named reason has distinct code and safe text', () => {

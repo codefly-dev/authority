@@ -236,3 +236,18 @@ func TestSameServiceWithDifferentContractsRefuses(t *testing.T) {
 		}
 	}
 }
+
+// A published HTTP route is a template inside the grammar, or the snapshot is
+// refused: never loaded and left to match nothing.
+func TestASnapshotPublishingARouteOutsideTheGrammarIsRefused(t *testing.T) {
+	for route, admitted := range map[string]bool{
+		"GET /items/{id}": true, "POST /items/{id}:publish": true, "GET /files/{name=**}:read": true, "GET /": true,
+		"GET /items/{a}{b}": false, "GET /items/{a}-{b}": false, "GET /files/f-{name=**}": false, "GET /a/{x}-{rest=**}": false,
+		"GET /items/{id}/": false, "GET /items/{id}.json": false, "GET /{rest=**}/x": false, "GET /items/../x": false,
+	} {
+		r := Routing{Schema: RoutingSchema, Endpoints: []RouteEndpoint{endpoint("web", "http", route)}}
+		if err := r.Validate(); admitted != (err == nil) {
+			t.Errorf("%q: %v", route, err)
+		}
+	}
+}

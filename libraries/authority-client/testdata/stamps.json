@@ -26925,7 +26925,7 @@
   {
     "name": "what admitted the call: a template's final wildcard spans at least one character",
     "audience": "documents",
-    "method": "GET /v1/files/f-",
+    "method": "GET /v1/files/:read",
     "now": 1792818000,
     "keys": {
       "issuer": "https://authority.hop.test",
@@ -26973,7 +26973,7 @@
       ],
       [
         "x-codefly-hop-proof",
-        "WyJjb2RlZmx5LWhvcC12MSIsIkdFVCAvdjEvZmlsZXMvZi0iLCJkb2N1bWVudHMiLCIzMzM5OGU3YTQ5NmY0YjU0MDA3NGZiZTI2YmYxNzQ3ZTg3YjRjYmRlM2MzNmViMzQ2NDRmNzBiNWFlNzc3ZWEzIiwiNWZiYmY4ZWM0YTcwNDEwZDU1Mzc2ZDM1Y2U0ZTcwYzU2MzJkNzdlZWNlNmIzZWFjN2MxZTlkMmE1MDc0YzIyYyIsMTc5MjgxODAwMCwxNzkyODE4MDMwXQ.LiLOygpKWXnx_WhYaw25gKNKBlK_IkihmR5m3yZp_vF3KrI4f_ADaX56EzOH5YBpYoPPgCqYm1EwrVDQugWHAg"
+        "WyJjb2RlZmx5LWhvcC12MSIsIkdFVCAvdjEvZmlsZXMvOnJlYWQiLCJkb2N1bWVudHMiLCIzMzM5OGU3YTQ5NmY0YjU0MDA3NGZiZTI2YmYxNzQ3ZTg3YjRjYmRlM2MzNmViMzQ2NDRmNzBiNWFlNzc3ZWEzIiwiNWZiYmY4ZWM0YTcwNDEwZDU1Mzc2ZDM1Y2U0ZTcwYzU2MzJkNzdlZWNlNmIzZWFjN2MxZTlkMmE1MDc0YzIyYyIsMTc5MjgxODAwMCwxNzkyODE4MDMwXQ.hmm89ITngYRmYHgQNDd-73lxpzGfcSgymG1CvEh3TTBGgpmjJzF1u9cZKQ_P70xK8ySe72GN174D9O1G662KAg"
       ],
       [
         "x-codefly-hop-scopes",
@@ -27007,7 +27007,7 @@
       "expires": 1792818600
     },
     "declared": {
-      "GET /v1/files/f-{path=**}": {
+      "GET /v1/files/{path=**}:read": {
         "any_checked_caller": false,
         "requires": [
           [
@@ -27024,7 +27024,7 @@
       }
     },
     "admission": {
-      "method": "GET /v1/files/f-",
+      "method": "GET /v1/files/:read",
       "declared": false,
       "any_checked_caller": false,
       "grants": [
@@ -27380,16 +27380,6 @@
       "expires": 1792818600
     },
     "declared": {
-      "GET /v1/collections/{id}/": {
-        "any_checked_caller": false,
-        "requires": [
-          [
-            "documents.collection",
-            "read"
-          ]
-        ],
-        "carries": []
-      },
       "GET /v1/collections/{id}/{part=**}": {
         "any_checked_caller": false,
         "requires": [
@@ -27404,6 +27394,16 @@
             "read_content"
           ]
         ]
+      },
+      "GET /v1/collections/{id}/{part}": {
+        "any_checked_caller": false,
+        "requires": [
+          [
+            "documents.collection",
+            "read"
+          ]
+        ],
+        "carries": []
       }
     },
     "admission": {
@@ -27679,7 +27679,7 @@
     }
   },
   {
-    "name": "what admitted the call: a variable inside a segment",
+    "name": "what admitted the call: a verb after a variable",
     "audience": "documents",
     "method": "GET /v1/collections/c-9:export",
     "now": 1792818000,
@@ -27729,7 +27729,7 @@
       ],
       [
         "x-codefly-hop-proof",
-        "WyJjb2RlZmx5LWhvcC12MSIsIkdFVCAvdjEvY29sbGVjdGlvbnMvYy05OmV4cG9ydCIsImRvY3VtZW50cyIsIjMzMzk4ZTdhNDk2ZjRiNTQwMDc0ZmJlMjZiZjE3NDdlODdiNGNiZGUzYzM2ZWIzNDY0NGY3MGI1YWU3NzdlYTMiLCI4MWM0ZmFiYTVkZjM0MzM0NDExMDk1M2FiNTZiZjAxY2UyYjBlYjc2ODI3MGNhZmRkMjI2YmFiODVhMDYyZTUzIiwxNzkyODE4MDAwLDE3OTI4MTgwMzBd.w11MKMIsFUjIPMQfGNIDJa6e8ODpan2vemrtmkbdcibSMcO_trB32guZIvp3PW6z352-_RWxqRmv9hw7I3GOBg"
+        "WyJjb2RlZmx5LWhvcC12MSIsIkdFVCAvdjEvY29sbGVjdGlvbnMvYy05OmV4cG9ydCIsImRvY3VtZW50cyIsIjMzMzk4ZTdhNDk2ZjRiNTQwMDc0ZmJlMjZiZjE3NDdlODdiNGNiZGUzYzM2ZWIzNDY0NGY3MGI1YWU3NzdlYTMiLCI5OTNmYmM1YjRiNjg4Y2YyMzk2M2M5ZjQ0M2MyNTZmMmNiYmZjZmE4OWQ0OTM3ZmEwNTZiMjk1MDNlNGUwMzY4IiwxNzkyODE4MDAwLDE3OTI4MTgwMzBd.Cyjcm0oHHPiBwJjbX95B5H4INszjhJ9pt0urIzlX_iYkpPS7k2pfAeyjJv_ETtpMalpxlQKLOvC2oFWhkCsCBQ"
       ],
       [
         "x-codefly-hop-scopes",

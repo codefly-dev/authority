@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"slices"
@@ -116,6 +117,14 @@ func New(authority Checker, keys Authenticator, audience string, opts ...Option)
 		probe: hex.EncodeToString(secret), probed: map[string]bool{}}
 	for _, opt := range opts {
 		opt(e)
+	}
+	// What the module says it serves is held to the route grammar as it is
+	// loaded: a route outside it matches no request, so every call to the
+	// method it was written for would be refused as unserved.
+	for _, method := range e.serving {
+		if err := CheckRoute(method); err != nil {
+			return nil, fmt.Errorf("enforce: a method the module serves (Serving) is refused: %w", err)
+		}
 	}
 	return e, nil
 }

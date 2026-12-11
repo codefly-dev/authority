@@ -76,3 +76,19 @@ func TestInstallationOwnedResolutionNeverEmitsAnEmptyIDGrant(t *testing.T) {
 		t.Fatal("withdrawing owned roles must invalidate capabilities")
 	}
 }
+
+// Whatever path a module's declarations arrive by, an HTTP route among its
+// methods is a template inside the route grammar (routing.CheckRoute).
+func TestAModuleDeclaringARouteOutsideTheGrammarIsRefused(t *testing.T) {
+	for route, admitted := range map[string]bool{
+		"GET /v1/things/{id}": true, "POST /v1/things/{id}:publish": true, "/things.v1.Things/Get": true,
+		"GET /v1/things/{a}{b}": false, "GET /v1/files/f-{path=**}": false, "GET /a/{x}-{rest=**}": false, "GET /v1/things/{id}/": false,
+	} {
+		m := ownedModule()
+		m.Methods = map[string]domain.MethodPolicy{route: {AnyCheckedCaller: true}}
+		err := decide.ValidateModule(m)
+		if admitted != (err == nil) || (err != nil && !strings.Contains(err.Error(), "declares a route that is refused")) {
+			t.Errorf("%q: %v", route, err)
+		}
+	}
+}

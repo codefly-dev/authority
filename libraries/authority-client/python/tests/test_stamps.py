@@ -167,7 +167,61 @@ def test_a_grant_that_selects_no_owner_lends_an_owner_selected_reading_nothing()
     assert carried.carried().owners() == ["installation-a"] and carried.carried_owner_selected().empty()
 
 
-@pytest.mark.parametrize("value", ["", "W10=", "bm90IGpzb24", "WzFd", "W1siayIsImEiLCIiXV0", "W1siayIsImEiLCIiLFsxXV1d", "W1siayIsImEiLDEsW11dXQ", "e30"])
+def test_the_admission_stamp_has_one_spelling():
+    assert grants_of("W10") == ()
+
+
+# The last eight are "W10" (the JSON array []) spelled other ways: a line break
+# inside or after it, a space, padding, another value of the unused bits.
+@pytest.mark.parametrize("value", ["", "W10=", "bm90IGpzb24", "WzFd", "W1siayIsImEiLCIiXV0", "W1siayIsImEiLCIiLFsxXV1d", "W1siayIsImEiLDEsW11dXQ", "e30",
+                                   "W1\n0", "W1\r\n0", "W10\n", " W10", "W11", "W12", "W13"])
 def test_a_malformed_admission_stamp_decodes_to_no_grants(value):
     with pytest.raises(ValueError):
         grants_of(value)
+
+
+# The route grammar as shared vectors, written by the hop's Go matcher
+# (libraries/hop/go/routing): templates, whether each is one, and paths with
+# whether each is an instance. This matcher reaches the same verdict on every
+# row, as the in-process enforcer's and the TypeScript client's do.
+TEMPLATES = json.loads((Path(__file__).parents[2] / "testdata/templates.json").read_text())
+
+
+def test_python_reaches_the_shared_verdict_on_every_route_template():
+    from codefly_hop import check_route, check_template
+    from codefly_hop.admitted import _route_matches
+    assert len(TEMPLATES) > 100
+    for vector in TEMPLATES:
+        template = vector["template"]
+        assert (check_template(template) is None) == vector["valid"], template
+        assert (check_route("GET " + template) is None) == vector["valid"], template
+        for row in vector["paths"]:
+            assert _route_matches(template, row["path"]) == row["matches"], (template, row["path"])
+
+
+def test_a_declaration_table_naming_a_route_outside_the_grammar_is_refused_when_loaded():
+    from codefly_hop.admitted import check_declarations
+    reads = Method(requires=(Permission("records.records", "read"),))
+    check_declarations({"/records.v1.Records/Get": reads, "GET /v1/records/{id}": reads, "POST /v1/records/{id}:publish": reads, "GET /v1/files/{path=**}": reads})
+    check_declarations(None)
+    for route in ["GET /v1/records/{a}{b}", "GET /v1/records/{a}-{b}", "GET /v1/files/f-{path=**}", "GET /a/{x}-{rest=**}", "GET /v1/records/{id}/", "get /v1/records/{id}"]:
+        with pytest.raises(ValueError, match="name a route that is refused"):
+            check_declarations({"/records.v1.Records/Get": reads, route: reads})
+        with pytest.raises(ValueError, match="name a route that is refused"):
+            Verifier(object(), audience="records", declarations={route: reads})
+
+
+def test_route_matching_is_linear_in_its_input():
+    """The matcher this one replaced tried every way to split a segment among
+    its variables: twelve of them against forty characters did not return."""
+    from codefly_hop.admitted import _route_matches
+    import time
+    started = time.perf_counter()
+    for variables in (6, 12, 300):
+        assert not _route_matches("/" + "{v}" * variables + "x", "/" + "a" * 40)
+    assert not _route_matches("/a/{x}-{rest=**}", "/a/zzz")
+    template = "/{v}" * 200 + "/{rest=**}:end"
+    path = "/a" * 200 + "/:end:en" * 10000 + ":enx"
+    for _ in range(20):
+        assert not _route_matches(template, path)
+    assert time.perf_counter() - started < 2.0

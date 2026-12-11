@@ -21,6 +21,7 @@ import (
 
 	hopv1 "github.com/codefly-dev/authority/libraries/hop/go/gen/authority/hop/v1"
 	"github.com/codefly-dev/authority/libraries/hop/go/policy"
+	"github.com/codefly-dev/authority/libraries/hop/go/routing"
 )
 
 // policyExtension is the OpenAPI operation extension a route declares its
@@ -69,6 +70,12 @@ func undeclared(dir string, manifest *composition.PackageManifest, catalog *comp
 				declared[method] = declared[method] || d.declares
 				if d.invalid != "" {
 					conflicting = append(conflicting, service.Name+": "+method+" "+d.invalid)
+				}
+				// A route is a template inside the grammar every matcher
+				// reads (routing.CheckRoute), or it matches no request: the
+				// delivery refuses it, and so does this build.
+				if err := routing.CheckRoute(method); err != nil {
+					conflicting = append(conflicting, service.Name+": "+method+" is a route no host reads: "+err.Error())
 				}
 			}
 		}
@@ -263,7 +270,7 @@ func undeclaredError(missing []string) error {
 }
 
 func conflictingError(conflicting []string) error {
-	return fmt.Errorf("these published methods declare two policies, or one that does not read; the hop refuses every call to them (a method declares requires, or any_checked_caller, never both):\n  %s", strings.Join(conflicting, "\n  "))
+	return fmt.Errorf("these published methods declare two policies, or one that does not read, or are bound to a route outside the route grammar; the hop refuses every call to them (a method declares requires, or any_checked_caller, never both; a route's variable is a whole segment):\n  %s", strings.Join(conflicting, "\n  "))
 }
 
 // Policies reports the published methods of the module at dir that declare

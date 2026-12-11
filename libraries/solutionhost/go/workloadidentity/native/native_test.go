@@ -310,3 +310,115 @@ func mustPayload(t *testing.T, token string) []byte {
 	}
 	return payload
 }
+
+// A credential has one spelling. The signature covers the header and the
+// payload as text and not its own encoding, so before the canonical rule one
+// issued credential attested under many spellings of its signature segment
+// (a line break inside it, padding, another value of the unused bits of its
+// last character) and with white space around it. Each is refused, and the
+// credential as issued still attests.
+func TestANativeCredentialHasOneSpelling(t *testing.T) {
+	issuer, attester := issuerAndAttester(t)
+	issued, err := issuer.Issue(subject(), "accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := attester.Attest(context.Background(), issued, "accounts"); err != nil {
+		t.Fatalf("the credential as issued is refused: %v", err)
+	}
+	header, rest, _ := strings.Cut(issued, ".")
+	payload, signature, _ := strings.Cut(rest, ".")
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	// A 64-byte signature is 86 characters whose last carries 4 unused bits.
+	unusedBit := func(segment string) string {
+		last := len(segment) - 1
+		return segment[:last] + string(alphabet[strings.IndexByte(alphabet, segment[last])^1])
+	}
+	join := func(h, p, s string) string { return h + "." + p + "." + s }
+	respellings := map[string]string{
+		"nonzero unused bits in the signature's last character": join(header, payload, unusedBit(signature)),
+		"a line feed inside the signature":                      join(header, payload, signature[:10]+"\n"+signature[10:]),
+		"a carriage return inside the signature":                join(header, payload, signature[:10]+"\r"+signature[10:]),
+		"a line feed after the signature":                       issued + "\n",
+		"a space before the credential":                         " " + issued,
+		"a space after the credential":                          issued + " ",
+		"padding on the signature":                              join(header, payload, signature+"=="),
+		"the signature in the standard alphabet":                join(header, payload, strings.NewReplacer("-", "+", "_", "/").Replace(signature)),
+		"a line feed inside the header":                         join(header[:4]+"\n"+header[4:], payload, signature),
+		"a line feed inside the payload":                        join(header, payload[:4]+"\n"+payload[4:], signature),
+	}
+	for name, credential := range respellings {
+		if credential == issued {
+			// The standard-alphabet spelling is the same text when the
+			// signature holds no '-' or '_'.
+			continue
+		}
+		_, err := attester.Attest(context.Background(), credential, "accounts")
+		if !errors.Is(err, workloadidentity.ErrRejected) {
+			t.Errorf("%s: answered %v, want a rejection", name, err)
+		}
+	}
+}
+
+// credentialWith signs body under the issuer's key, as Issue would: the
+// launcher's own signature over claims a launcher never writes.
+func credentialWith(t *testing.T, issuer *Issuer, edit func(*claims)) string {
+	t.Helper()
+	s := subject()
+	now := time.Now()
+	body := claims{Issuer: issuer.name, Subject: "native:" + s.Workload.String(), Audience: []string{"accounts"},
+		IssuedAt: now.Unix(), NotBefore: now.Unix(), Expires: now.Add(TokenLifetime).Unix(), ID: "credential-1", Native: &s}
+	edit(&body)
+	header, _ := json.Marshal(map[string]string{"alg": "EdDSA", "typ": NativeTokenType})
+	payload, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
+	return input + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(issuer.key, []byte(input)))
+}
+
+// The attester bounds how long a credential may live. Before
+// MaxCredentialLifetime, a credential the anchor's key signed as valid from
+// 2023 to 2100 attested: the 600 s lifetime was the issuer's habit and no
+// rule of the attester's, so a credential copied off a laptop was replayable
+// for as long as its launcher chose to write.
+func TestACredentialLivingLongerThanTheBoundIsRejected(t *testing.T) {
+	issuer, attester := issuerAndAttester(t)
+	now := time.Now()
+	attester.now = func() time.Time { return now }
+	max := int64(MaxCredentialLifetime / time.Second)
+	for name, tc := range map[string]struct {
+		edit func(*claims)
+		ok   bool
+	}{
+		"as the launcher issues": {func(*claims) {}, true},
+		"exactly the bound":      {func(c *claims) { c.Expires = c.IssuedAt + max }, true},
+		"issued a while ago, within the bound": {func(c *claims) {
+			c.IssuedAt, c.NotBefore = now.Unix()-max+60, now.Unix()-max+60
+			c.Expires = now.Unix() + 60
+		}, true},
+		"one second over the bound": {func(c *claims) { c.Expires = c.IssuedAt + max + 1 }, false},
+		"valid from 2023 to 2100": {func(c *claims) {
+			c.IssuedAt, c.NotBefore = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC).Unix(), time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+			c.Expires = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+		}, false},
+		"issued now, expiring in 2100":               {func(c *claims) { c.Expires = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).Unix() }, false},
+		"an expiry so far that a duration overflows": {func(c *claims) { c.Expires = 1 << 62 }, false},
+		"a not-before long before the issued-at":     {func(c *claims) { c.NotBefore = c.IssuedAt - max }, false},
+		"an issued-at long before the not-before":    {func(c *claims) { c.IssuedAt = now.Unix() - 10*max }, false},
+		"no issued-at":  {func(c *claims) { c.IssuedAt = 0 }, false},
+		"no not-before": {func(c *claims) { c.NotBefore = 0 }, false},
+	} {
+		_, err := attester.Attest(context.Background(), credentialWith(t, issuer, tc.edit), "accounts")
+		if tc.ok && err != nil {
+			t.Errorf("%s: rejected: %v", name, err)
+		}
+		if !tc.ok && !errors.Is(err, workloadidentity.ErrRejected) {
+			t.Errorf("%s: answered %v, want a rejection", name, err)
+		}
+	}
+	if MaxCredentialLifetime < TokenLifetime || MaxCredentialLifetime > 4*TokenLifetime {
+		t.Fatalf("MaxCredentialLifetime is %s against a launcher that issues %s: it is a small multiple of it", MaxCredentialLifetime, TokenLifetime)
+	}
+}

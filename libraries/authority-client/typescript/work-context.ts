@@ -1,13 +1,14 @@
 import { admissionKeys, checkCall, Expired, proof, Replayed, signedBy, SKEW, type ReplayStore } from "./hop-call.js";
 export { Expired, Replayed, LIFETIME, SKEW, PURPOSE } from "./hop-call.js";
 export type { ReplayStore } from "./hop-call.js";
-import { ADMITTED_KEY, admissionOf, declaration, encodeGrants, grantsHeld, type Admission, type Grant, type Method } from "./admitted.js";
-export { ADMITTED_KEY, ANY_ACTION, Admission, Selection, admissionOf, admitted, declaration, encodeGrants, grantsHeld, grantsOf } from "./admitted.js";
+import { ADMITTED_KEY, admissionOf, checkDeclarations, declaration, encodeGrants, grantsHeld, type Admission, type Grant, type Method } from "./admitted.js";
+export { ADMITTED_KEY, ANY_ACTION, Admission, Selection, admissionOf, admitted, checkRoute, checkTemplate, declaration, encodeGrants, grantsHeld, grantsOf, routeMatches } from "./admitted.js";
 export type { Grant, Held, Method, Named, Permission } from "./admitted.js";
 /** Work Context identity readers and method-bound, single-use hop admission.
  * Verifier consumes signed call nonces in a required durable shared ReplayStore.
  * authenticateToken alone authenticates identity, not admission. */
-import { createHash, createPrivateKey, createPublicKey, timingSafeEqual, verify } from "node:crypto";
+import { createHash, createPrivateKey, timingSafeEqual } from "node:crypto";
+import { checkPublicKey, strictVerify } from "./ed25519-strict.js";
 import { equals, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { createValidator } from "@bufbuild/protovalidate";
 import type { KeysResponse } from "./src/gen/host/authority/v1/authority_pb.js";
@@ -42,7 +43,10 @@ export function trustFromKeys(response: KeysResponse, now?: () => number): Trust
   const keys = new Map<string, Uint8Array>();
   for (const key of response.keys) {
     if (key.algorithm !== "Ed25519" || (key.purpose !== "" && key.purpose !== "work-context")) continue;
-    if (!key.keyId || keys.has(key.keyId) || key.publicKey.length !== 32) {
+    // A published key is checked where it enters (ed25519-strict): one key
+    // of small order, off the curve or spelled a second way, and the set is
+    // refused whole.
+    if (!key.keyId || keys.has(key.keyId) || checkPublicKey(key.publicKey) !== undefined) {
       throw new Unauthenticated(Reason.InvalidKey);
     }
     keys.set(key.keyId, Uint8Array.from(key.publicKey));
@@ -89,6 +93,12 @@ export type StampHeaders = Readonly<Record<string, string | readonly string[]>> 
  * does not. */
 export function authenticateToken(token: string, audience: string, trust: Trust): Claims {
   if (!audience) throw new Unauthenticated(Reason.Configuration);
+  // A Trust is a plain object, so this is where its keys enter: every one is
+  // checked before any token is read under the set, as Go's AuthenticateToken
+  // and Python's Trust do.
+  for (const published of trust.keys.values()) {
+    if (checkPublicKey(published) !== undefined) throw new Unauthenticated(Reason.InvalidKey);
+  }
   if (token.length > MAX_TOKEN_BYTES || token.split(".").length !== 2) {
     throw new Unauthenticated(Reason.Malformed);
   }
@@ -116,12 +126,10 @@ export function authenticateToken(token: string, audience: string, trust: Trust)
   if (context.issuer !== trust.issuer) throw new Unauthenticated(Reason.Issuer);
   const raw = trust.keys.get(context.keyId);
   if (!raw) throw new Unauthenticated(Reason.UnknownKey);
-  if (raw.length !== 32) throw new Unauthenticated(Reason.InvalidKey);
   if (Buffer.from(raw).equals(FIXTURE_PUBLIC)) {
     throw new Unauthenticated(Reason.FixtureKey);
   }
-  const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(raw).toString("base64url") }, format: "jwk" });
-  if (signature.length !== 64 || !verify(null, payload, key, signature)) {
+  if (!strictVerify(raw, payload, signature)) {
     throw new Unauthenticated(Reason.Signature);
   }
   if (context.audience !== audience) throw new Unauthenticated(Reason.Audience);
@@ -372,6 +380,8 @@ export class Verifier {
               private readonly now: () => number = Date.now, private readonly timeoutMs: number = KEY_TIMEOUT_MS,
               private readonly declarations?: Readonly<Record<string, Method>>) {
     if (!source || !audience) throw new Unauthenticated(Reason.Configuration);
+    // Held to the route grammar as it is loaded (checkDeclarations).
+    checkDeclarations(declarations);
     // A process-local store answers only for its own process: a captured
     // admission would replay once per replica, and a restart would forget every
     // reservation. Only the run named exactly "local" may use one.

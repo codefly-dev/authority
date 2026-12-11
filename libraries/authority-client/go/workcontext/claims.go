@@ -7,12 +7,14 @@ package workcontext
 
 import (
 	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-client/go/refusal"
+	"github.com/codefly-dev/authority/libraries/delivery/go/ed25519strict"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	core "github.com/codefly-dev/core/workcontext"
 	"google.golang.org/protobuf/proto"
@@ -69,9 +71,20 @@ func AuthenticateToken(token, audience string, trust Trust) (*Claims, error) {
 	if trust.Issuer == "" || (len(trust.Keys) == 0 && len(trust.VerificationKeys) == 0) {
 		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, refusal.InvalidKey)
 	}
+	// Every key is checked where it enters, before any token is read under
+	// it: one key of small order in the set, and nothing is believed.
+	if err := CheckKeys(trust.Keys, trust.VerificationKeys); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
+	}
 	inspector := core.Inspector{Issuer: trust.Issuer, Keys: trust.Keys, VerificationKeys: trust.VerificationKeys, Now: trust.Now}
 	if _, err := inspector.Inspect(token, audience); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, safeReason(err))
+	}
+	// Core verified the signature with crypto/ed25519, which admits an R of
+	// small order. The strict rule is asked beside it, after Core's own
+	// refusals so that each of those keeps its reason.
+	if err := CheckSignature(token); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
 	}
 	decoded, err := core.Decode(token)
 	if err != nil {
@@ -83,6 +96,52 @@ func AuthenticateToken(token, audience string, trust Trust) (*Claims, error) {
 		scopes = chain[len(chain)-1].GetGrantedScopes()
 	}
 	return &Claims{audience: context.GetAudience(), scopes: scopes, context: context}, nil
+}
+
+// CheckKeys is the check a set of Work Context verification keys passes
+// before a token is verified under it: every Ed25519 key is the canonical
+// encoding of a point on the curve that is not of small order
+// (ed25519strict.CheckPublicKey). Core's codec verifies with crypto/ed25519
+// and checks a key's length alone, so every entry point of this repository
+// that hands Core a key set asks this first. It answers refusal.InvalidKey.
+func CheckKeys(keys map[string]ed25519.PublicKey, typed core.VerificationKeys) error {
+	for _, key := range keys {
+		if ed25519strict.CheckPublicKey(key) != nil {
+			return refusal.InvalidKey
+		}
+	}
+	for _, key := range typed {
+		if public, ok := key.(ed25519.PublicKey); ok && ed25519strict.CheckPublicKey(public) != nil {
+			return refusal.InvalidKey
+		}
+	}
+	return nil
+}
+
+// CheckSignature is the strict rule on a token's Ed25519 signature that
+// Core's codec does not apply: R is a canonical encoding and not a point of
+// small order, S is below the group order (ed25519strict.CheckSignature). It
+// judges the encoding alone and is asked beside Core's verification, never
+// instead of it. A signature that is not 64 bytes is not an Ed25519 one
+// (ML-DSA-87's is 4627) and is Core's to judge. It answers refusal.Signature.
+func CheckSignature(token string) error {
+	// Nothing is decoded that is not the size of an Ed25519 signature: an
+	// oversized token costs this check a scan for its separator and no more.
+	if len(token) > core.MaxTokenSize {
+		return nil // Core refuses it for its size
+	}
+	_, segment, found := strings.Cut(token, ".")
+	if !found || len(segment) != base64.RawURLEncoding.EncodedLen(ed25519.SignatureSize) {
+		return nil // not a token, or no Ed25519 signature: Core's to judge
+	}
+	signature, err := base64.RawURLEncoding.Strict().DecodeString(segment)
+	if err != nil || len(signature) != ed25519.SignatureSize {
+		return nil
+	}
+	if !ed25519strict.CheckSignature(signature) {
+		return refusal.Signature
+	}
+	return nil
 }
 
 // Audience is the module the context is addressed to: the one Authenticate

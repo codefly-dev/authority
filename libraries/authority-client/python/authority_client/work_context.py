@@ -36,12 +36,12 @@ from datetime import datetime, timedelta, timezone
 from importlib import resources
 
 import protovalidate
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 
+from . import ed25519_strict
 from ._gen.host.authority.v1.work_context_pb2 import WorkContextV1
 
 WORK_CONTEXT_KEY = "x-codefly-work-context"
@@ -160,10 +160,12 @@ class Trust:
         self.issuer = issuer
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.raw = {key_id: bytes(raw) for key_id, raw in keys.items()}
-        try:
-            self.keys = {key_id: Ed25519PublicKey.from_public_bytes(raw) for key_id, raw in self.raw.items()}
-        except ValueError as error:
-            raise Unauthenticated(Reason.INVALIDKEY) from None
+        # Every key is checked where it enters (ed25519_strict): one key of
+        # small order, off the curve or spelled a second way, and the set is
+        # refused whole.
+        if any(ed25519_strict.check_public_key(raw) is not None for raw in self.raw.values()):
+            raise Unauthenticated(Reason.INVALIDKEY)
+        self.keys = self.raw
 
     @classmethod
     def from_keys(cls, response, *, now: Callable[[], datetime] | None = None) -> "Trust":
@@ -289,10 +291,8 @@ def authenticate_token(token: str, audience: str, trust: Trust) -> Claims:
         raise Unauthenticated(Reason.UNKNOWNKEY)
     if trust.raw[context.key_id] == _FIXTURE_PUBLIC:
         raise Unauthenticated(Reason.FIXTUREKEY)
-    try:
-        key.verify(signature, payload)
-    except InvalidSignature:
-        raise Unauthenticated(Reason.SIGNATURE) from None
+    if not ed25519_strict.verify(key, payload, signature):
+        raise Unauthenticated(Reason.SIGNATURE)
     if context.audience != audience:
         raise Unauthenticated(Reason.AUDIENCE)
     now = trust.now().timestamp()

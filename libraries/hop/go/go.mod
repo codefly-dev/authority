@@ -4,7 +4,8 @@ go 1.27.4
 
 require (
 	connectrpc.com/connect v1.21.1
-	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.1
+	github.com/codefly-dev/authority/libraries/authority-client/go v0.6.0
+	github.com/codefly-dev/authority/libraries/delivery/go v0.1.0
 	github.com/codefly-dev/core v0.19.42
 	github.com/jackc/pgx/v5 v5.11.0
 	golang.org/x/net v0.63.0
@@ -84,3 +85,5 @@ require (
 // the tag that will carry them, which is pushed before this module's own:
 // docs/release-order.json, held by tools/packagegate.
 replace github.com/codefly-dev/authority/libraries/authority-client/go => ../../authority-client/go
+
+replace github.com/codefly-dev/authority/libraries/delivery/go => ../../delivery/go
