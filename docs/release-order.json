@@ -25,16 +25,16 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
       "directory": "libraries/authority-client/go",
-      "released": "v0.5.0",
+      "released": "v0.5.1",
       "next": "v0.5.1",
-      "carries": "two proto comments, regenerated; no wire or API change"
+      "tree": "sha256:7de75440acd9a62a75f6e76bf1bde9583a8f2e49802920e4169e88e62bed3882"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
-      "released": "v0.5.0",
+      "released": "v0.5.1",
       "next": "v0.5.1",
-      "carries": "a fix: a module that answers before the hop has relayed the request is still the one whose status or reply the caller is told"
+      "tree": "sha256:4788aa1422497f4639389a13e735a119fa9c7a07ea9fd3f4838bdfc023a69aa5"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/fixture-composition/go",
@@ -46,16 +46,16 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
-      "released": "v0.5.0",
+      "released": "v0.6.0",
       "next": "v0.6.0",
-      "carries": "new API (Config.Journal, EndInstallationGrants, JoinNames, Config.Unserved, ServedModule, FailFrom); the unserved rule also refuses setup, a module's Delegation and DetachResource, and spends nothing; typed keys verify setup credentials"
+      "tree": "sha256:58f295668393c6f646e063bef69bc053fd0561773ce10fc698f1dd6ca51c6cda"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
-      "released": "v0.2.0",
+      "released": "v0.3.0",
       "next": "v0.3.0",
-      "carries": "new required cases (per-person revocation, teams, an unserved module) and hooks (ListInProcess in AccessCase and for InstallationResources, a real StopFirst, Replica asked twice); reasons held only where stated; replicas admitted"
+      "tree": "sha256:52196bd5f19c2e6925246666201538d2b1fa2e7380e7ffc0126fb74b1f7d6073"
     }
   ]
 }
