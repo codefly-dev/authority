@@ -576,7 +576,12 @@ Stated so that a pass is not read as more than it is.
    the host stop the first (`Restart.StopFirst`): the second goes on
    deciding from the store, what stands and what was revoked alike. A host
    one process serves that answered a second connection to itself for a
-   replica has nothing left to answer.
+   replica has nothing left to answer. The stop is real, and read off the
+   first process's connection, which must answer `Unavailable` within five
+   seconds: a hook that stops nothing, or closes the fixture's own
+   connection, fails. And the second goes on deciding, not only answering
+   what was settled: a role granted and then revoked through it, with the
+   first gone, is refused on its next call.
 
    An addition is held to the same rule as a removal: a replica decides
    from what the store holds now. One that composed its modules when it

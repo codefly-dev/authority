@@ -93,6 +93,12 @@ const (
 	rewinds
 	// refusesForeignSession serves only the sessions it opened itself.
 	refusesForeignSession
+	// ownFirst answers a question from this process's own first answer to
+	// it, for ever: a cache nothing invalidates.
+	ownFirst
+	// frozen answers Check from what the pair last saw of a capability, a
+	// refusal or that it stood: a process that stopped looking.
+	frozen
 )
 
 // replicaFaults is every property of the replica case, each broken once.
@@ -179,6 +185,18 @@ var replicaFaults = []replicaFault{
 		want: "the second process still publishes a withdrawn key, or admits what it signed, within"},
 	{name: "the second still admits what a withdrawn key signed", process: "second", method: "Check", after: "Withdraw", nth: 1, stale: admits,
 		want: "the second process still publishes a withdrawn key, or admits what it signed, within"},
+	// The fourth review's: three pairs that passed the case, and the
+	// process each belongs beside.
+	{name: "the first reads a delegation from its own first reading of it", process: "first", method: "GetDelegation", stale: ownFirst,
+		want: "a delegation revoked through the first process stands at the first"},
+	{name: "the second reads a delegation from its own first reading of it", process: "second", method: "GetDelegation", stale: ownFirst,
+		want: "a delegation revoked through the first process stands at the second"},
+	{name: "the second checks a capability from its own first answer to it", process: "second", method: "Check", stale: ownFirst,
+		want: "a capability whose role was revoked through the first process is answered OK by the second"},
+	{name: "the second stops looking at the store for Check once the first stops", process: "second", method: "Check", after: "StopFirst", nth: 1, stale: frozen,
+		want: "with the first process stopped, a capability whose role was revoked through the second is answered OK by the second on its next call"},
+	{name: "the second replays what it issued once the first stops", process: "second", method: "Issue", after: "StopFirst", nth: 1, stale: replays,
+		want: "with the first process stopped"},
 }
 
 // Fixtures a host must not get past, and a pair that shares nothing.
@@ -190,6 +208,12 @@ var replicaMisuses = map[string]string{
 	"a replica fixture that declares a bound over what any host may": "over the 1m0s any host may declare",
 	"a replica fixture that cannot stop the first process":           "Restart.StopFirst",
 	"a replica that is the first process over again":                 "once the first process is stopped",
+	// The fourth review's: the same host, whose StopFirst stops nothing, had
+	// a second connection that went on answering and passed.
+	"one process, a second connection to it, and a StopFirst that stops nothing": "Restart.StopFirst returned and 5s later the first process's connection still answers a call",
+	// A fixture that closes its own connection for a stop shows nothing of
+	// the process.
+	"a StopFirst that closes the fixture's connection and stops no process": "Restart.StopFirst returned and 5s later the first process's connection still answers a call",
 }
 
 // replicaPair is two connections to a host, watched: what was asked and
@@ -209,6 +233,14 @@ type replicaPair struct {
 	calls    int
 	seenAt   map[string][]int
 	sessions map[string]opened
+	// own is each process's first answer to each question, for ownFirst.
+	own map[string]ownAnswer
+}
+
+// ownAnswer is one answer a process gave: what it said, or the refusal.
+type ownAnswer struct {
+	kept []byte
+	err  error
 }
 
 // opened is where and when a session was opened.
@@ -313,6 +345,25 @@ func (w *watched) Invoke(ctx context.Context, full string, args, reply any, opts
 				p.mu.Unlock()
 				return proto.Unmarshal(kept, answer)
 			}
+		case ownFirst:
+			if a, ok := p.own[w.process+"|"+w.question(method, request)+"|"+token]; ok {
+				p.mu.Unlock()
+				if a.err != nil {
+					return a.err
+				}
+				return proto.Unmarshal(a.kept, answer)
+			}
+		case frozen:
+			for _, process := range []string{"first", "second"} {
+				if err := p.refusals[process+" "+token]; err != nil {
+					p.mu.Unlock()
+					return err
+				}
+			}
+			if _, stands := p.stands[token]; stands {
+				p.mu.Unlock()
+				return nil
+			}
 		case absent:
 			if text(request, "audience") == f.audience {
 				p.mu.Unlock()
@@ -324,6 +375,16 @@ func (w *watched) Invoke(ctx context.Context, full string, args, reply any, opts
 	err := w.ClientConnInterface.Invoke(ctx, full, args, reply, opts...)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if f := p.fault; f != nil && f.stale == ownFirst && f.method == method && (f.process == w.process || f.process == "both") {
+		key := w.process + "|" + w.question(method, request) + "|" + text(request, "token")
+		if _, ok := p.own[key]; !ok {
+			first := ownAnswer{err: err}
+			if err == nil {
+				first.kept, _ = proto.Marshal(answer)
+			}
+			p.own[key] = first
+		}
+	}
 	// What a stale process answers from is what stood before it went stale.
 	if !armed {
 		switch {
@@ -379,7 +440,7 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 		t.Skip("run by TestTheReplicaCaseFailsForEveryPropertyABrokenPairBreaks, one fault a process")
 	}
 	pair := &replicaPair{seen: map[string]int{}, stands: map[string]string{}, refusals: map[string]error{}, answers: map[string][]byte{},
-		seenAt: map[string][]int{}, sessions: map[string]opened{}}
+		seenAt: map[string][]int{}, sessions: map[string]opened{}, own: map[string]ownAnswer{}}
 	for i, f := range replicaFaults {
 		if f.name == name {
 			pair.fault = &replicaFaults[i]
@@ -403,9 +464,11 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 	restart := &conformance.RestartCase{
 		ReplicaKeysWithin: 300 * time.Millisecond,
 		// The first face is taken down; the second, a server of its own
-		// over the same state, goes on.
+		// over the same state, goes on. The server is stopped and the
+		// connection to it left open, as a host's fixture leaves it: the
+		// case reads the stop off that connection.
 		StopFirst: func(*testing.T) {
-			host.stop()
+			host.server.Stop()
 			pair.saw("StopFirst")
 		},
 		Uninstall: func(_ context.Context, id string) error {
@@ -446,6 +509,19 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 		restart.ReplicaKeysWithin = conformance.ReplicaKeysCeiling + time.Second
 	case "a replica fixture that cannot stop the first process":
 		restart.StopFirst = nil
+	case "one process, a second connection to it, and a StopFirst that stops nothing":
+		restart.Replica = func(*testing.T) grpc.ClientConnInterface {
+			return &watched{ClientConnInterface: host.conn, pair: pair, process: "second"}
+		}
+		restart.StopFirst = func(*testing.T) { pair.saw("StopFirst") }
+	case "a StopFirst that closes the fixture's connection and stops no process":
+		// Two connections to the one process; the first is closed.
+		first.ClientConnInterface = serving(t, host.kit, verifier, keys).conn
+		closing := first.ClientConnInterface.(*grpc.ClientConn)
+		restart.Replica = func(*testing.T) grpc.ClientConnInterface {
+			return &watched{ClientConnInterface: host.conn, pair: pair, process: "second"}
+		}
+		restart.StopFirst = func(*testing.T) { _ = closing.Close(); pair.saw("StopFirst") }
 	case "a replica that is the first process over again":
 		// A host one process serves, answering a second connection to it.
 		restart.Replica = func(*testing.T) grpc.ClientConnInterface {

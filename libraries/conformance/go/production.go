@@ -120,6 +120,16 @@ type RestartCase struct {
 	// it, to hold that the second is a process of its own which decides
 	// from the store when the first is gone, and then asks Connect again,
 	// which answers a process that serves (the second is one).
+	//
+	// The stop is real, and the suite reads it off the connection Connect
+	// answered first: a call on it (AuthorityService.Keys) must answer
+	// Unavailable within ReplicaStopWithin of StopFirst returning, which is
+	// what a connection to a process that is gone answers. So StopFirst
+	// leaves that connection open (closed by the fixture, it answers
+	// Canceled, which shows nothing of the process) and must not repoint
+	// it at the second process. The suite then grants and revokes a role
+	// through the second, so the second must take writes with the first
+	// gone.
 	StopFirst func(t *testing.T)
 	// ReplicaKeysWithin is the bound a host served by replicas declares on
 	// its signing keys: how long after the key service published, promoted
@@ -158,6 +168,12 @@ type GroupTeamsCase struct {
 	RemoveFromGroup func(ctx context.Context, personID, group string) error
 	AddToGroup      func(ctx context.Context, personID, group string) error
 }
+
+// ReplicaStopWithin is how long after RestartCase.StopFirst returned the
+// first process's connection may still answer something other than
+// Unavailable: a process may take a moment to go. It is a wait of the suite,
+// not a bound a host declares.
+const ReplicaStopWithin = 5 * time.Second
 
 // ReplicaKeysCeiling is the longest any host may declare for
 // RestartCase.ReplicaKeysWithin: sixty seconds, the ceiling a declared
@@ -761,7 +777,12 @@ func (p *production) secondProcess(t *testing.T) {
 //     through the host's key service, are the second process's within the
 //     bound the host declares (Restart.ReplicaKeysWithin), and no later:
 //     the one thing here that is not "on the next call", because a process
-//     may cache what its key service says.
+//     may cache what its key service says;
+//   - the first process is then stopped for real: its connection answers
+//     Unavailable. The second goes on serving what stands and refusing what
+//     was revoked, and goes on deciding from the store: a role granted and
+//     then revoked through it, with the first gone, is refused on its next
+//     call.
 func (p *production) replicas(t *testing.T) {
 	r := p.f.Restart
 	if r.Uninstall == nil || r.SingleUse == nil {
@@ -894,6 +915,11 @@ func (p *production) replicas(t *testing.T) {
 	page, _ := installed(a, productionReplicaRevoked)
 	atPage := mustIssue(a, viewer, productionReplicaRevoked)
 	older := signIn(b, viewer)
+	// Asked of the second before the first revokes: a process that answers
+	// a question from its own first answer to it has one to go on giving.
+	if err := check(b, atPage, productionReplicaRevoked); err != nil {
+		t.Fatalf("the second process refuses a capability the first issued at %s, before its role is revoked: %v", productionReplicaRevoked, err)
+	}
 	role(a, false, page, person)
 	if code := grpcCode(check(b, atPage, productionReplicaRevoked)); code != codes.PermissionDenied {
 		t.Fatalf("a capability whose role was revoked through the first process is answered %s by the second", code)
@@ -965,9 +991,17 @@ func (p *production) replicas(t *testing.T) {
 	if !standing(b, revoked) || !standing(b, kept) {
 		t.Fatal("the second process does not read as standing the delegations made through the first")
 	}
+	// The first is asked too, before either is revoked: a process that
+	// answers from its own first reading of a delegation has one.
+	if !standing(a, revoked) || !standing(a, kept) {
+		t.Fatal("the first process does not read as standing the delegations made through it")
+	}
 	first.must(t, signIn(a, viewer), authorityService, "RevokeDelegation", map[string]any{"delegation_id": revoked})
 	if standing(b, revoked) {
 		t.Fatal("a delegation revoked through the first process stands at the second")
+	}
+	if standing(a, revoked) {
+		t.Fatal("a delegation revoked through the first process stands at the first")
 	}
 	if !standing(b, kept) {
 		t.Fatal("revoking one delegation through the first process ended another at the second")
@@ -1163,6 +1197,23 @@ func (p *production) replicas(t *testing.T) {
 	// revoked alike. A host one process serves that answered a second
 	// connection to itself for a replica has nothing left to answer here.
 	r.StopFirst(t)
+	// Stopped, the first answers nothing: its connection is Unavailable, as
+	// a connection to a process that is gone is. A host that answered a
+	// second connection to its one process for a replica, and whose
+	// StopFirst stops nothing, still answers here. A process may take a
+	// moment to go, so the first connection is asked until it is
+	// Unavailable, for at most ReplicaStopWithin.
+	stopped := time.Now().Add(ReplicaStopWithin)
+	for {
+		_, err := a.c.call(p.ctx, authorityService, "Keys", nil)
+		if grpcCode(err) == codes.Unavailable {
+			break
+		}
+		if time.Now().After(stopped) {
+			t.Fatalf("Restart.StopFirst returned and %s later the first process's connection still answers a call (%v); want Unavailable: the first process is stopped for real, or nothing shows the second is a process of its own", ReplicaStopWithin, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if err := check(b, standing2, productionModule); err != nil {
 		t.Fatalf("once the first process is stopped, the second refuses a capability that stands: %v: a replica is a process of its own, deciding from the store", err)
 	}
@@ -1171,6 +1222,31 @@ func (p *production) replicas(t *testing.T) {
 	}
 	if err := check(b, atPage, productionReplicaRevoked); err == nil {
 		t.Fatal("once the first process is stopped, the second admits a capability whose role was revoked")
+	}
+	// Those three concern what was settled before the stop, which a process
+	// that stopped looking when the first went away answers as well as one
+	// that decides from the store. So one change is made after the stop,
+	// through the second, and the second is held to it on its next call:
+	// the role is granted, what it issues on it is admitted, the role is
+	// revoked, and that capability and a new issue are both refused.
+	role(b, true, page, person)
+	alone, err := issue(b, viewer, productionReplicaRevoked)
+	if err != nil {
+		t.Fatalf("with the first process stopped, a role granted through the second issues nothing at the second: %v", err)
+	}
+	if err := check(b, alone, productionReplicaRevoked); err != nil {
+		t.Fatalf("with the first process stopped, the second refuses what it issued on a role granted through it: %v", err)
+	}
+	older = signIn(b, viewer)
+	role(b, false, page, person)
+	if code := grpcCode(check(b, alone, productionReplicaRevoked)); code != codes.PermissionDenied {
+		t.Fatalf("with the first process stopped, a capability whose role was revoked through the second is answered %s by the second on its next call: a replica goes on deciding from the store, and not from what stood when the first went away", code)
+	}
+	if _, err := issue(b, viewer, productionReplicaRevoked); grpcCode(err) != codes.PermissionDenied {
+		t.Fatalf("with the first process stopped, the viewer, whose role was revoked through the second, is answered %v by the second", err)
+	}
+	if _, err := issueOn(b, older, productionReplicaRevoked); grpcCode(err) != codes.PermissionDenied {
+		t.Fatalf("with the first process stopped, under a session opened before the role was revoked through the second, the viewer is answered %v by the second", err)
 	}
 	// The cases that follow run on whichever process serves now.
 	p.connect(t)
