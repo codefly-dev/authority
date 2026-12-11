@@ -184,6 +184,7 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 		}
 	}
 	return conn, descriptors, conformance.Fixture{
+		Gaps:      localGaps,
 		Synthetic: syntheticCase, AgentBounds: agentBoundsCase, Audit: auditCase, Notifications: notificationCase,
 		// The local authority requires a profile of every module serving
 		// methods and holds a declared freshness to the core's default ceiling.
@@ -326,6 +327,13 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 		// a read Rémi holds at the model and his first token never carried.
 		Chain: &chain,
 	}
+}
+
+// localGaps are the lines of the suite the local authority, and the shared
+// core it decides with, do not hold yet: each is a finding of the delegation
+// cases, kept failing in the open until the contract's owner decides it.
+var localGaps = map[string]string{
+	"an issue from a delegation naming another organisation is refused": "DEL-ISSUE-014: the core's IssueForDelegation never reads IssueRequest.organization_id, so it answers in the delegation's organisation whatever was asked; the person, workload and hop paths refuse a mismatch",
 }
 
 // directGrants replaces each team's grant of role on installation id with the

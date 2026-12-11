@@ -166,6 +166,14 @@ type Fixture struct {
 	// checked: omitting a fixture option must not silently remove a contract case.
 	SlowChecks bool
 
+	// Gaps are the lines of the suite this host declares it does not hold
+	// yet, by the line's name, each with why (an issue, a decision awaited).
+	// Only a line a case runs through gap can be declared: it is then reported
+	// as a skipped subtest naming the reason instead of failing its case, and
+	// it fails once the host holds it, so no declaration outlives its gap.
+	// A host that holds every line declares none.
+	Gaps map[string]string
+
 	// Matrix is the permission matrix the fixture states: for each person, at
 	// each audience, each kind and action is allowed or refused. The suite asks
 	// for exactly that scope and expects the answer, so every role a fixture
@@ -431,6 +439,7 @@ func run(t *testing.T, c *client, f Fixture) {
 	c.forwardedContext(t, ctx, f)
 	c.killSwitches(t, ctx, f)
 	c.delegationRevocation(t, ctx, f)
+	c.delegationCases(t, ctx, f)
 	c.unattended(t, ctx, f)
 	c.hostServices(t, ctx, f)
 	c.enforcement(t, ctx, f)

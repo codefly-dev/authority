@@ -56,6 +56,16 @@ var hostCases = map[string]Profile{
 
 	"revoking one delegation refuses its capabilities and their children on the next check, and no other capability in the organisation": Core,
 
+	// The delegation cases (delegation_*.go), each delivering its own pages
+	// and relays and granting roles on their installations.
+	caseDelegationProof:        Installations,
+	caseDelegationBinding:      Installations,
+	caseDelegationOperation:    Installations,
+	caseDelegationAsk:          Installations,
+	caseDelegationWindow:       Installations,
+	caseDelegationSession:      Installations,
+	caseDelegationOrganisation: Installations,
+
 	// Kill switches. The two that also stop an installation's own work, or
 	// call the installation interface, are Installations.
 	"a suspended person is refused at Issue and at Check by a suspension's own reason; lifting restores; the history is kept":                    Core,

@@ -1,0 +1,12 @@
+package conformance
+
+import (
+	"context"
+	"testing"
+)
+
+// delegationCases runs the delegation cases of the host suite, most
+// important first: issuing from a delegation, then what bounds it.
+func (c *client) delegationCases(t *testing.T, ctx context.Context, f Fixture) {
+	c.delegationIssue(t, ctx, f)
+}
