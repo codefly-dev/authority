@@ -257,6 +257,10 @@ func Owned(scopes []*basev1.WorkScopeV1, owner string) ([]*basev1.WorkScopeV1, e
 	}
 	out := make([]*basev1.WorkScopeV1, 0, len(scopes))
 	for _, sc := range scopes {
+		// A nil row is nothing, as it is to Normalize and Intersect.
+		if sc == nil {
+			continue
+		}
 		c := proto.CloneOf(sc)
 		c.ResourceOwnerId = owner
 		out = append(out, c)
