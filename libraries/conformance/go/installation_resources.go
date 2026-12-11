@@ -378,7 +378,7 @@ func (c *client) installationResources(t *testing.T, ctx context.Context, fixtur
 		}
 		for _, s := range []OwnedInstallation{f.A, f.B} {
 			if err := own(s.Installation, s.Credential); err != nil {
-				t.Fatalf("%s's workload, asking for its own installation's capability at %s: %v: the crossed ask below would prove nothing", s.Solution, f.Store, err)
+				t.Fatalf("conformance fixture precondition not met: %s's workload, asking for its own installation's capability at %s through the binding %q, is answered %v. The installation the host seeds (InstallationResources.%s) must be consented at what the suite delivers at Generation %d: the solution role's create, read, admin and write on %s through that binding. A host that seeds the installation consented at a narrower surface approves the delivered generation before the suite runs. Without it the crossed ask below would prove nothing", s.Solution, f.Store, binding, err, map[bool]string{true: "A", false: "B"}[s == f.A], f.Generation, f.Kind)
 			}
 		}
 		if err := own(f.A.Installation, f.B.Credential); status.Code(err) != codes.PermissionDenied {

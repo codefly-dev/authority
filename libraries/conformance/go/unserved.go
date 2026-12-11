@@ -66,9 +66,11 @@ const (
 // Three more entry points take a presented capability, and each is held in
 // the suite whose cast can reach it: an attachment and a transfer in the
 // installation-owned resources case (installation_resources.go), the access
-// service's questions in RunAccess (H25). An artifact approval's parent is
-// a person's own capability with no module between by definition, so
-// nothing comes through a module there.
+// service's questions in RunAccess (H25). An artifact approval is not
+// held over the wire: its parent comes through the page the person is
+// present on, and both that page and the module asking are the host's own
+// in RunArtifacts, which has no hook to stop the host serving either. The
+// shared core's test holds it.
 func (c *client) unserved(t *testing.T, ctx context.Context, f Fixture) {
 	c.run(t, f, caseUnserved, func(t *testing.T, c *client, f Fixture) {
 		e := enforcementCase(t, f)
@@ -135,6 +137,21 @@ func (c *client) unserved(t *testing.T, ctx context.Context, f Fixture) {
 		delegation := str(d, "delegation_id")
 		own := c.viewerToken(t, ctx, f, unservedTarget)
 		atModule := c.viewerToken(t, ctx, f, unservedModule)
+		// The control for what the module is told when it is not served: a
+		// second delegation, revoked while the module is served, and the
+		// module's issue on it, which is refused as a revoked delegation is.
+		gone := str(c.must(t, as(ctx, viewer), authorityService, "Delegate", map[string]any{"module": unservedModule, "purpose": "conformance: revoked while the module is served",
+			"scopes": read}), "delegation_id")
+		c.must(t, as(ctx, viewer), authorityService, "RevokeDelegation", map[string]any{"delegation_id": gone})
+		onDelegation := func(id string) error {
+			_, err := issue(ctx, map[string]any{"delegation": map[string]any{"delegation_id": id}, "actor": actor(unservedModule),
+				"audience": unservedTarget, "operation_binding_id": "target"})
+			return err
+		}
+		revokedRefusal := onDelegation(gone)
+		if status.Code(revokedRefusal) != codes.PermissionDenied {
+			t.Fatalf("%s, served, issuing on a delegation its grantor revoked, is answered %v; want PermissionDenied: the comparison below would prove nothing", unservedModule, revokedRefusal)
+		}
 
 		// The hop's binding is held to its audience, of itself. The page
 		// declares two bindings to two audiences that serve the same kind,
@@ -279,6 +296,19 @@ func (c *client) unserved(t *testing.T, ctx context.Context, f Fixture) {
 			}
 			for name, ask := range alone {
 				denied(name+", asked by "+unservedModule+" on its workload credential alone", ask())
+			}
+			if !served {
+				// Refused for the module, not for the delegation: one that
+				// stands is not answered as a revoked one is. This holds a
+				// host only to not saying the two alike. It does not catch
+				// every host that gives the wrong reason: the shared core
+				// once answered "revoked or expired" here, which differs
+				// from its "is revoked" by a word, and the suite requires
+				// no wording (reasons.go). The core's own test holds the
+				// reason and the decision recorded; over the wire it needs
+				// a structured refusal reason.
+				differentRefusal(t, when+": "+unservedModule+" issuing on a delegation that stands, and, while it was served, on one its grantor revoked",
+					onDelegation(delegation), revokedRefusal, delegation, gone)
 			}
 			denied("Check of the viewer's own capability at "+unservedModule, atIt(atModule))
 			// Its grantor reads the delegation whatever the host does with

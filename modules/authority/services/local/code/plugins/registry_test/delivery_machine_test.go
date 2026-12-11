@@ -535,6 +535,18 @@ var machineFixed = map[string][]step{
 		{kind: deliverAgain, generation: 3}, {kind: deliverAgain, generation: 2},
 		{kind: restart, trust: true, listed: true}, {kind: restart, trust: false, listed: false},
 	},
+	// The form that case had before, kept beside it: three admissions each
+	// cut at its last commit, and all three sent again. It holds what it
+	// always held (every generation the core took unmarked, replayed newest
+	// first under a run that refuses each), and reaches neither state of
+	// the records, since the core holds the newest generation and that
+	// record is never dropped: it is not asked to.
+	machineLastCommit: {
+		{kind: deliverNext, cut: 3}, {kind: deliverNext, cut: 3}, {kind: deliverNext, cut: 3},
+		{kind: restart, trust: true, listed: false},
+		{kind: deliverAgain, generation: 3}, {kind: deliverAgain, generation: 2}, {kind: deliverAgain, generation: 1},
+		{kind: restart, trust: true, listed: true}, {kind: restart, trust: false, listed: false},
+	},
 	// Not about the records a start decides from: a withdrawal is admitted
 	// for good, and the start that follows finishes it, trust or no trust.
 	machineWithdrawal + ", then a start with no trust": {
@@ -543,6 +555,8 @@ var machineFixed = map[string][]step{
 }
 
 const machineWithdrawal = "a withdrawal cut before the core took it"
+
+const machineLastCommit = "three cut admissions in a row, each at its last commit"
 
 // machineSeeds is how many sequences of each generator run, by default and
 // as AUTHORITY_MACHINE_SEEDS asks (a search runs thousands).
@@ -584,14 +598,16 @@ func TestNoStartServesAModuleTheCoreHoldsUnlessThisProcessReadItAgain(t *testing
 			// Each sequence about the records builds the records it
 			// describes, or it passes for nothing (as three of them did
 			// while a cut that followed a cut was cut at its first commit).
-			if !strings.HasPrefix(name, machineWithdrawal) && !(m.orphan && m.norecord) {
+			if !strings.HasPrefix(name, machineWithdrawal) && name != machineLastCommit && !(m.orphan && m.norecord) {
 				t.Fatalf("the sequence left the core holding a generation no kept record composes: %v, and the module with no record naming it: %v; it is here to reach both", m.orphan, m.norecord)
 			}
 		})
 	}
-	t.Run("seeded", func(t *testing.T) {
-		const sequences, length = 120, 14
-		for seed := uint64(1); seed <= sequences; seed++ {
+	// Each seed a subtest of its own, as they always were: one that fails is
+	// named and run alone (-run '/seed_17$').
+	const sequences, length = 120, 14
+	for seed := uint64(1); seed <= sequences; seed++ {
+		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 0x1a7e))
 			m := newMachine(t)
 			for range length {
@@ -611,11 +627,10 @@ func TestNoStartServesAModuleTheCoreHoldsUnlessThisProcessReadItAgain(t *testing
 				m.do(s)
 			}
 			if failed := m.end(); failed != "" {
-				t.Errorf("seed %d: %s", seed, failed)
+				t.Fatal(failed)
 			}
-			m.stopServing()
-		}
-	})
+		})
+	}
 	t.Run("guided", func(t *testing.T) {
 		seeds := machineSeeds(150)
 		var orphan, norecord, failures int

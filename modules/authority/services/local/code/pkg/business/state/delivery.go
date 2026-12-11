@@ -265,11 +265,16 @@ func (s *State) HoldComposed(m Manifest) error {
 	})
 }
 
+// ErrGateNotFollowed marks a delivery after which this host could not read
+// which modules it refuses for their enforcement profile: its own gate may
+// no longer say what the core decides.
+var ErrGateNotFollowed = errors.New("state: after the delivery, the modules this host refuses for their enforcement profile could not be read again")
+
 // ApplyDelivered atomically admits and projects a verified carrier. Coordinate
 // belongs to the host's configuration, never to the candidate. The plugin has
 // verified the sidecar and derived m from these two documents before calling.
 // envelope is the signature carrier was verified under, kept with it.
-func (s *State) ApplyDelivered(ctx context.Context, coordinate string, carrier *solutionhost.Delivered, envelope []byte, sidecar *SignedDocument, m Manifest) ([]string, error) {
+func (s *State) ApplyDelivered(ctx context.Context, coordinate string, carrier *solutionhost.Delivered, envelope []byte, sidecar *SignedDocument, m Manifest) (ids []string, err error) {
 	candidate, err := carrier.Manifest()
 	if err != nil {
 		return nil, err
@@ -277,7 +282,15 @@ func (s *State) ApplyDelivered(ctx context.Context, coordinate string, carrier *
 	// A delivery this process verified may leave the module composed under
 	// another profile than the start found it under, whether it ends well
 	// or is cut: this host's own gate follows the core (Reread says why).
-	defer func() { _ = s.refuseUnpermitted(ctx) }()
+	// Where it could not (the store did not answer), the gate may be stale,
+	// and the delivery says so instead of answering that all is well: the
+	// error was dropped here, and a delivery that left the gate behind the
+	// core reported nothing.
+	defer func() {
+		if gate := s.refuseUnpermitted(ctx); gate != nil {
+			ids, err = nil, errors.Join(err, fmt.Errorf("%w: %w", ErrGateNotFollowed, gate))
+		}
+	}()
 	s.mu.Lock()
 	held := s.unreadWhy(candidate.Alias)
 	_, served := s.Module(candidate.Alias)

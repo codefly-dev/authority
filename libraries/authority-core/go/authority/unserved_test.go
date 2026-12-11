@@ -10,6 +10,7 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/workcontext"
 )
@@ -490,34 +491,229 @@ func TestATokenThatProvesNothingLearnsNothingOfAModuleTheHostDoesNotServe(t *tes
 }
 
 // The refusal of a module the host does not serve spends nothing of the
-// capability presented: a single-use one refused while its audience was
-// held is admitted, once, when the audience is served again. Decided after
-// the capability was verified whole, the refusal would have consumed it,
-// and the module's return would have found it spent.
-func TestTheRefusalOfAnUnservedAudienceDoesNotSpendASingleUseCapability(t *testing.T) {
+// capability presented, at any entry point and for either reason a
+// capability is held: it is addressed to the module, or it came through it.
+// A single-use capability refused while the module was held is admitted,
+// once, when the module is served again. The rule is applied in the one
+// verification every entry point passes through, after the token is
+// authenticated and before it is verified whole, which is where it is
+// consumed; decided after (as it was at every entry point but Check, and at
+// Check too for what a capability came through), the refusal consumed it
+// and the module's return found it spent.
+//
+// Each entry point is asked the same way throughout: refused twice while
+// the module is held, then, served again, answered exactly as an identical
+// capability the host never held is answered (the control), and refused as
+// spent when presented once more.
+func TestTheRefusalOfAnUnservedModuleSpendsNoSingleUseCapabilityAtAnyEntryPoint(t *testing.T) {
+	t.Parallel()
+	store := authority.Workload{Module: "store"}
+	for name, tc := range map[string]struct {
+		// owner is the capability's: a person (it names no module) or the
+		// module a, whose own capability came through a.
+		ownerKind, owner string
+		scope            string
+		// held is the module the host stops serving.
+		held string
+		ask  func(h *harness, token, id string) error
+	}{
+		"Verify, at the audience held": {"human", "alex", "read", "store", func(h *harness, token, _ string) error {
+			_, err := h.svc.Verify(h.ctx, token, "store")
+			return err
+		}},
+		"Check, at the audience held": {"human", "alex", "read", "store", func(h *harness, token, _ string) error {
+			_, _, err := h.svc.Check(h.ctx, token, "store")
+			return err
+		}},
+		"AttachResource, at the audience held": {"human", "alex", "create", "store", func(h *harness, token, id string) error {
+			_, err := h.svc.AttachResource(h.ctx, authority.AttachmentRequest{Token: token, Kind: kind, ResourceID: id, Store: store})
+			return err
+		}},
+		"AuthorizeTransfer, at the audience held": {"human", "alex", "admin", "store", func(h *harness, token, id string) error {
+			_, err := h.svc.AuthorizeTransfer(h.ctx, authority.TransferRequest{Token: token, Store: store, Kind: kind, ResourceID: id, From: acme, To: "alex"})
+			return err
+		}},
+		"IssueChild, its parent at the audience held": {"human", "alex", "read", "store", func(h *harness, token, _ string) error {
+			_, err := h.svc.IssueChild(h.ctx, token, store, authority.IssueRequest{Binding: "self"})
+			return err
+		}},
+		"Check, of what came through the module held": {"service", "a", "read", "a", func(h *harness, token, _ string) error {
+			_, _, err := h.svc.Check(h.ctx, token, "store")
+			return err
+		}},
+		"Verify, of what came through the module held": {"service", "a", "read", "a", func(h *harness, token, _ string) error {
+			_, err := h.svc.Verify(h.ctx, token, "store")
+			return err
+		}},
+		"AttachResource, of what came through the module held": {"service", "a", "create", "a", func(h *harness, token, id string) error {
+			_, err := h.svc.AttachResource(h.ctx, authority.AttachmentRequest{Token: token, Kind: kind, ResourceID: id, Store: store})
+			return err
+		}},
+		"IssueChild, its parent having come through the module held": {"service", "a", "read", "a", func(h *harness, token, _ string) error {
+			_, err := h.svc.IssueChild(h.ctx, token, store, authority.IssueRequest{Binding: "self"})
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			held := holding(t, h)
+			minter := workcontext.Authority{Issuer: h.cfg.Issuer, KeyID: h.cfg.KeyID, Signer: h.cfg.Signer, Seals: h.svc.Seals(), Revisions: h.svc.Revisions(), Now: h.cfg.Clock}
+			singleUse := func(task string) string {
+				t.Helper()
+				token, _, err := minter.Start(h.ctx, workcontext.StartInput{TenantID: acme, OrganizationID: acme, OwnerPrincipalID: tc.owner, OwnerPrincipalKind: tc.ownerKind,
+					TaskID: task, SessionID: "session", Audience: "store", AuthorityScopes: []*basev1.WorkScopeV1{sc(kind, tc.scope)},
+					InstallationID: h.inst(acme, "store").ID, TTL: time.Minute, ReplayPolicy: workcontext.ReplaySingleUse})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return token
+			}
+			same := func(a, b error) bool { return (a == nil) == (b == nil) && (a == nil || a.Error() == b.Error()) }
+			// The control: an identical capability, with the module served
+			// throughout. Whatever it is answered once, it is spent.
+			control := singleUse("control")
+			want := tc.ask(h, control, "spend-control")
+			if spent := tc.ask(h, control, "spend-control-again"); same(spent, want) {
+				t.Fatalf("the control is answered %v twice: it is not consumed here, and the case would prove nothing", want)
+			}
+			t.Logf("served throughout, the entry point answers: %v", want)
+
+			token := singleUse("held")
+			*held = tc.held
+			for range 2 {
+				if err := tc.ask(h, token, "spend-held"); !unservedRefusal(err, tc.held) {
+					t.Fatalf("with %s not served: %v; want it refused for that", tc.held, err)
+				}
+			}
+			*held = ""
+			if got := tc.ask(h, token, "spend-held"); !same(got, want) {
+				t.Fatalf("with %s served again, the single-use capability that was only ever refused is answered\n  %v\nwhere one the host never held is answered\n  %v\nthe refusal spent it", tc.held, got, want)
+			}
+			if again := tc.ask(h, token, "spend-held-again"); same(again, want) {
+				t.Fatalf("presented once more, the capability is answered %v again: it was admitted twice", again)
+			}
+		})
+	}
+}
+
+// unanswered is a store whose reads of a module fail when down is set, as a
+// store that cannot be reached fails them.
+type unanswered struct {
+	*memstore.Store
+	down *bool
+}
+
+type unansweredTx struct {
+	authority.Tx
+	down *bool
+}
+
+var errUnanswered = errors.New("the store did not answer")
+
+func (o unansweredTx) Module(principal string) (domain.Module, error) {
+	if *o.down {
+		return domain.Module{}, errUnanswered
+	}
+	return o.Tx.Module(principal)
+}
+
+func (o unansweredTx) ModuleNamed(name string) (domain.Module, error) {
+	if *o.down {
+		return domain.Module{}, errUnanswered
+	}
+	return o.Tx.ModuleNamed(name)
+}
+
+func (o unanswered) Read(ctx context.Context, fn func(authority.Tx) error) error {
+	return o.Store.Read(ctx, func(tx authority.Tx) error { return fn(unansweredTx{tx, o.down}) })
+}
+
+// Whether a module is served fails closed. The question read "the store did
+// not answer" as "no such module", which is served: during an outage of the
+// store every module the host holds was served by the rule, and the host's
+// own services were told the same through ServedModule. A store error is
+// the store's error, no refusal and no admission; a name that is no
+// composed module's is still nil.
+func TestWhetherAModuleIsServedFailsClosedWhenTheStoreDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	held := holding(t, h)
-	minter := workcontext.Authority{Issuer: h.cfg.Issuer, KeyID: h.cfg.KeyID, Signer: h.cfg.Signer, Seals: h.svc.Seals(), Revisions: h.svc.Revisions(), Now: h.cfg.Clock}
-	token, _, err := minter.Start(h.ctx, workcontext.StartInput{TenantID: acme, OrganizationID: acme, OwnerPrincipalID: "alex", OwnerPrincipalKind: "human",
-		TaskID: "single-use", SessionID: "session", Audience: "store", AuthorityScopes: []*basev1.WorkScopeV1{sc(kind, "read")},
-		InstallationID: h.inst(acme, "store").ID, TTL: time.Minute, ReplayPolicy: workcontext.ReplaySingleUse})
+	down := false
+	h.cfg.Unserved = func(module string) string {
+		if module == "a" {
+			return "is held by its operator"
+		}
+		return ""
+	}
+	svc, err := authority.New(unanswered{h.store, &down}, h.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	*held = "store"
-	for range 2 {
-		if _, _, err := h.svc.Check(h.ctx, token, "store"); !unservedRefusal(err, "store") {
-			t.Fatalf("a single-use capability at a module the host does not serve: %v", err)
+	if err := svc.ServedModule(h.ctx, "a"); !unservedRefusal(err, "a") {
+		t.Fatalf("the store answering, a module the host holds: %v", err)
+	}
+	if err := svc.ServedModule(h.ctx, "no-such-module"); err != nil {
+		t.Fatalf("the store answering, a name that is no composed module's: %v", err)
+	}
+	down = true
+	for _, named := range []string{"a", "store", "no-such-module"} {
+		err := svc.ServedModule(h.ctx, named)
+		if _, refusal := domain.CodeOf(err); err == nil || refusal || !errors.Is(err, errUnanswered) {
+			t.Fatalf("the store not answering, whether %s is served is answered %v; want the store's error, which is neither served nor a refusal", named, err)
 		}
 	}
-	// Verified as an attachment verifies one: the store declares no roles,
-	// so a Check of a person's own capability at it is refused for that.
-	*held = ""
-	if _, err := h.svc.Verify(h.ctx, token, "store"); err != nil {
-		t.Fatalf("the single-use capability, never admitted, with its audience served again: %v", err)
+}
+
+// An unserved module's issue on a delegation that stands is refused for the
+// module not being served, and the decision the host records says the same.
+// The issue re-reads the delegation as its module once the capability is
+// signed, and that read is one the rule refuses an unserved module; every
+// error of it but a suspension was rewritten "delegation ... is revoked or
+// expired" before the decision was recorded, so the caller and the host's
+// record were both told of a revocation that never happened (found by the
+// platform host). A delegation that is revoked is still answered as one.
+func TestAnUnservedModulesIssueOnAStandingDelegationIsRefusedForTheModuleAndRecordedSo(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	var made []authority.Decision
+	h.cfg.Decisions = func(_ context.Context, d authority.Decision) error { made = append(made, d); return nil }
+	held := holding(t, h)
+	h.grant("b", "user", "maya")
+	d, err := h.svc.Delegate(h.ctx, h.person("maya"), "b", []*basev1.WorkScopeV1{owned(kind, h.principal(acme, "b"), []string{"read"})}, "a run", 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := h.svc.Verify(h.ctx, token, "store"); err == nil {
-		t.Fatal("control: the single-use capability was admitted twice")
+	issue := func() error {
+		_, err := h.svc.IssueForDelegation(h.ctx, d.ID, authority.Workload{Module: "b"}, authority.IssueRequest{Binding: "store"})
+		return err
+	}
+	last := func() authority.Decision {
+		t.Helper()
+		if len(made) == 0 {
+			t.Fatal("no decision was recorded")
+		}
+		return made[len(made)-1]
+	}
+	if err := issue(); err != nil {
+		t.Fatalf("b issues on the delegation while the host serves it: %v", err)
+	}
+	*held = "b"
+	err = issue()
+	if !unservedRefusal(err, "b") || strings.Contains(err.Error(), "revoked or expired") {
+		t.Fatalf("b, not served, issuing on a delegation that stands: %v; want it refused for b not being served", err)
+	}
+	if got := last(); got.Outcome == authority.Admitted || !strings.Contains(got.Reason, "b is held by its operator") || strings.Contains(got.Reason, "revoked") {
+		t.Fatalf("the decision recorded for it says %q (%v); want the module not being served", got.Reason, got.Outcome)
+	}
+	// Served again, with the delegation revoked: that, and nothing else.
+	*held = ""
+	if _, err := h.svc.RevokeDelegation(h.ctx, h.person("maya"), d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := issue(); err == nil || unservedRefusal(err, "b") || !strings.Contains(err.Error(), "revoked") {
+		t.Fatalf("b, served, issuing on a revoked delegation: %v; want it refused as revoked", err)
+	}
+	if got := last(); !strings.Contains(got.Reason, "revoked") || strings.Contains(got.Reason, "held by its operator") {
+		t.Fatalf("the decision recorded for a revoked delegation says %q", got.Reason)
 	}
 }

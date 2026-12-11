@@ -215,7 +215,9 @@ var endProcess = os.Exit
 
 // runSigner creates an ephemeral Work Context signing key for the selected
 // local profile. An invalid or unavailable algorithm prevents issuer startup.
-func runSigner(algorithm string) (crypto.Signer, error) {
+// A variable so that a test of the service can hold the key a start signs
+// with, and present the start a capability it will find authentic.
+var runSigner = func(algorithm string) (crypto.Signer, error) {
 	switch algorithm {
 	case workcontext.Algorithm:
 		_, signer, err := ed25519.GenerateKey(rand.Reader)

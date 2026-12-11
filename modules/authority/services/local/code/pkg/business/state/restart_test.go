@@ -413,3 +413,59 @@ func TestAPlainRestartServesTheStandInItsFixtureStates(t *testing.T) {
 		t.Fatalf("a plain restart answers at the fixture's stand-in\n  %v\nand the start before it answered\n  %v", err, served)
 	}
 }
+
+// A stand-in whose enforcement profile the composition states differently
+// from one start to the next is refused, and told which line changed. The
+// declaration digest covers the profile, so a stand-in that gained or lost
+// an `enforcement:` line is "declared differently" with nothing of its own
+// declaration touched; said that way alone, an operator was sent looking at
+// kinds and actions. The refusal names the profile and what puts it right:
+// the line as it was, a new store, or the module's own delivery. Stated as
+// it was again, it is served.
+func TestAStandInWhoseEnforcementProfileChangedIsToldWhichProfileItIsHeldUnder(t *testing.T) {
+	stated := "enforcement:\n  - {module: model, profile: " + domain.EnforcementInProcess + "}\n"
+	document := func(enforcement string) []byte {
+		return []byte("schema: " + state.CompositionSchema + "\n" + enforcement + "modules:\n  - module: model\n    kinds:\n      - {kind: modelservice.profiles, actions: [read]}\n")
+	}
+	// What each refusal must say. A stand-in held in-process that the run
+	// no longer states the profile for is refused first by the rule for
+	// that (durable.go, refuseUnpermitted), whose reason already names the
+	// profile and the line to put back; the other way round it is the
+	// stand-in's own reason, which named neither.
+	for name, tc := range map[string]struct {
+		docs [2]string
+		says []string
+	}{
+		"a profile stated, then none": {[2]string{stated, ""}, []string{"enforcement profile", domain.EnforcementInProcess, "until the composition states the profile for it"}},
+		"none stated, then a profile": {[2]string{"", stated}, []string{"enforcement", domain.EnforcementInProcess, "no enforcement profile", "again", "new store", "delivery"}},
+	} {
+		docs := tc.docs
+		t.Run(name, func(t *testing.T) {
+			o := testkit.NewOutliving(t)
+			o.Shipped, o.Composition = true, document(docs[0])
+			first := o.Boot(t)
+			served := servedAt(t, o, first, "model", "modelservice.profiles")
+			if notServed(served) {
+				t.Fatalf("the start that composed the stand-in does not serve it: %v", served)
+			}
+			o.Composition = document(docs[1])
+			second := o.Boot(t)
+			refusal := second.State.RefusedModule("model")
+			if refusal == nil || !notServed(refusal) {
+				t.Fatalf("a stand-in whose enforcement profile changed between starts is answered: %v; want it refused", refusal)
+			}
+			for _, said := range tc.says {
+				if !strings.Contains(refusal.Error(), said) {
+					t.Fatalf("the refusal says %q, which does not say %q: the operator is told which profile the store holds, which this start states, and what to do", refusal, said)
+				}
+			}
+			if strings.Contains(refusal.Error(), "kept delivery") {
+				t.Fatalf("the refusal sends the operator to a delivery trust a stand-in never had: %v", refusal)
+			}
+			o.Composition = document(docs[0])
+			if err := servedAt(t, o, o.Boot(t), "model", "modelservice.profiles"); err.Error() != served.Error() {
+				t.Fatalf("stated as it was again, the stand-in answers\n  %v\nand the start that composed it answered\n  %v", err, served)
+			}
+		})
+	}
+}

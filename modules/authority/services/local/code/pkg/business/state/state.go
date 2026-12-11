@@ -1077,7 +1077,14 @@ func (s *State) ApplyManifest(m Manifest) ([]string, error) {
 		held, _ := record.carrier.Manifest()
 		if held.Alias == m.Name {
 			s.mu.Unlock()
-			return nil, fmt.Errorf("%w: %s is owned by signed binding %s; a sketch cannot replace it", ErrForbidden, m.Name, held.Binding)
+			if held.Removed {
+				// The module was delivered and then withdrawn, and a
+				// document of this start still states a sketch of it. A
+				// withdrawal is terminal: the sketch does not bring the
+				// module back, and the start says what does.
+				return nil, fmt.Errorf("%w: %s was delivered through signed binding %s and then withdrawn at generation %d, which is terminal, and a sketch of it is still stated: remove %s from the fixture and the composition document (the store keeps the withdrawal), or start on a new store to have the sketch again; a sketch cannot replace what a delivery owned", ErrForbidden, m.Name, held.Binding, held.Generation, m.Name)
+			}
+			return nil, fmt.Errorf("%w: %s is owned by signed binding %s; a sketch cannot replace it: remove %s from the fixture and the composition document, or withdraw the delivery first", ErrForbidden, m.Name, held.Binding, m.Name)
 		}
 	}
 	ids, pending, err := s.applyManifestLocked(m)
