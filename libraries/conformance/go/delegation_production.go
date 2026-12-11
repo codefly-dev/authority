@@ -217,8 +217,13 @@ func (p *production) singleUseNeverReused(t *testing.T) {
 		return field(out, "freshness_seconds").Uint(), nil
 	}
 	want := uint64(productionFreshness)
-	if e := p.f.Host.Enforcement; e != nil && e.MaxFreshnessSeconds != 0 {
-		want = min(want, uint64(e.MaxFreshnessSeconds))
+	if e := p.f.Host.Enforcement; e != nil {
+		if e.NoReuse && e.MaxFreshnessSeconds != 0 {
+			t.Fatal("Host.Enforcement.NoReuse requires a zero freshness ceiling")
+		}
+		if e.NoReuse || e.MaxFreshnessSeconds != 0 {
+			want = min(want, uint64(e.MaxFreshnessSeconds))
+		}
 	}
 	got, err := freshness(str(p.mustIssue(t, p.f.Host.ViewerToken), "token"))
 	if err != nil {

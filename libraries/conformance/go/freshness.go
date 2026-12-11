@@ -47,6 +47,9 @@ type EnforcementCase struct {
 	// longest it lets a revocation take to be seen. Zero is not a ceiling:
 	// a host that reuses nothing states 0 through NoReuse instead.
 	MaxFreshnessSeconds uint32
+	// NoReuse declares that every check must consult the authority, including
+	// checks of methods with a declared freshness. Its ceiling must be zero.
+	NoReuse bool
 	// RequiresEnforcement says the host refuses a module that serves methods
 	// and names no enforcement profile. The local authority does.
 	RequiresEnforcement bool
@@ -127,7 +130,7 @@ func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 
 	c.run(t, f, caseFreshnessApproved, func(t *testing.T, c *client, f Fixture) {
 		e := enforcementCase(t, f)
-		if e.MaxFreshnessSeconds < longerFreshness {
+		if !e.NoReuse && e.MaxFreshnessSeconds < longerFreshness {
 			t.Fatalf("the host's ceiling of %ds is under the %ds this case approves; the case needs a ceiling of at least that", e.MaxFreshnessSeconds, longerFreshness)
 		}
 		const alias = "conformance-fresh-approved"
@@ -137,7 +140,7 @@ func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 			token := c.viewerToken(t, ctx, f, module)
 			return field(c.must(t, ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": token, "audience": module, "method": freshMethod}), "freshness_seconds").Uint()
 		}
-		if got := answered(); got != declaredFreshness {
+		if got := answered(); got != min(declaredFreshness, uint64(e.MaxFreshnessSeconds)) {
 			t.Fatalf("the delivered freshness of %ds is answered as %d", declaredFreshness, got)
 		}
 		// The same module, redelivered asking for longer. Nobody approved it.
@@ -156,7 +159,7 @@ func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 		if !upgrade() {
 			t.Fatal("a redelivery lengthening a method's freshness offers no upgrade: nothing asks an administrator before a revocation takes longer to be seen")
 		}
-		if got := answered(); got != declaredFreshness {
+		if got := answered(); got != min(declaredFreshness, uint64(e.MaxFreshnessSeconds)) {
 			t.Fatalf("an unapproved freshness of %ds is answered as %d; the %ds an administrator approved is what stands", longerFreshness, got, declaredFreshness)
 		}
 		c.must(t, adminCtx, "host.installation.v1.InstallationService", "Install", map[string]any{"organization_id": f.Organization, "target": alias,
@@ -164,7 +167,7 @@ func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 		if upgrade() {
 			t.Fatal("the approved upgrade is still offered")
 		}
-		if got := answered(); got != longerFreshness {
+		if got := answered(); got != min(longerFreshness, uint64(e.MaxFreshnessSeconds)) {
 			t.Fatalf("the approved freshness of %ds is answered as %d", longerFreshness, got)
 		}
 	})
@@ -190,14 +193,20 @@ func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 		// Context, so nothing after it could show a stale one served.
 		clock.Set(clock.Now().Add((declaredFreshness - 1) * time.Second))
 		asked := authority.asked.Load()
-		if err := admit(ctx, token, freshMethod); err != nil {
+		err := admit(ctx, token, freshMethod)
+		if f.Enforcement.NoReuse {
+			if status.Code(err) == codes.OK || status.Code(err) == codes.Unavailable {
+				t.Fatalf("with reuse disabled the revoked principal's next call must be refused: %v", err)
+			}
+			asked++
+		} else if err != nil {
 			t.Fatalf("inside the declared freshness the admitted answer serves the call: %v", err)
 		}
 		if authority.asked.Load() != asked {
 			t.Fatal("inside the declared freshness the enforcer asked the authority, yet admitted a revoked principal: the answer it was given is not the authority's")
 		}
 		clock.Set(clock.Now().Add(time.Second))
-		err := admit(ctx, token, freshMethod)
+		err = admit(ctx, token, freshMethod)
 		if status.Code(err) == codes.OK || status.Code(err) == codes.Unavailable {
 			t.Fatalf("%ds after its last admitted check a revoked principal was served: %v", declaredFreshness, err)
 		}
@@ -236,8 +245,12 @@ func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 		never := c.viewerToken(t, ctx, f, module)
 		authority.down.Store(true)
 		clock.Set(clock.Now().Add((declaredFreshness - 1) * time.Second))
-		if err := admit(ctx, token, freshMethod); err != nil {
-			t.Fatalf("inside the declared freshness the call is served on the answer already verified: %v", err)
+		want := codes.OK
+		if f.Enforcement.NoReuse {
+			want = codes.Unavailable
+		}
+		if err := admit(ctx, token, freshMethod); status.Code(err) != want {
+			t.Fatalf("while the authority is unreachable the admitted token at the declared method returned %v, want %s", err, want)
 		}
 		if err := admit(ctx, token, liveMethod); status.Code(err) != codes.Unavailable {
 			t.Fatalf("with no declared freshness an unreachable authority must refuse the call as Unavailable: %v", err)
@@ -536,6 +549,7 @@ func (c *client) enforcement(t *testing.T, ctx context.Context, f Fixture) {
 // checks it asked the host: what a case needs to prove when a kill switch or
 // a revocation is seen.
 type window struct {
+	noReuse   bool
 	c         *client
 	ctx       context.Context
 	admit     func(ctx context.Context, token, method string) error
@@ -546,7 +560,7 @@ type window struct {
 
 func (c *client) window(t *testing.T, ctx context.Context, f Fixture, module string) *window {
 	t.Helper()
-	w := &window{c: c, ctx: ctx, authority: &reachable{c: c}, start: time.Now()}
+	w := &window{noReuse: f.Enforcement.NoReuse, c: c, ctx: ctx, authority: &reachable{c: c}, start: time.Now()}
 	w.clock = NewClock(w.start)
 	w.admit = c.inProcess(t, ctx, f, module, w.authority, w.clock)
 	return w
@@ -582,7 +596,11 @@ func (w *window) seenWithinTheBound(t *testing.T, what, kept, live string, isRef
 	// Served again and again inside the bound, which no call extends.
 	for _, after := range []time.Duration{declaredFreshness / 3, 2 * declaredFreshness / 3, declaredFreshness - 1} {
 		w.clock.Set(w.start.Add(after * time.Second))
-		if err := w.admit(w.ctx, kept, freshMethod); err != nil {
+		err := w.admit(w.ctx, kept, freshMethod)
+		if w.noReuse {
+			isRefusal(t, what+", on every call when reuse is disabled", err)
+			asked++
+		} else if err != nil {
 			t.Fatalf("%s: %ds after the admitted check, inside the declared %ds, the kept answer did not serve the call: %v", what, after, declaredFreshness, err)
 		}
 		if w.authority.asked.Load() != asked {
@@ -605,7 +623,7 @@ const noProfile = ""
 
 func enforcementCase(t *testing.T, f Fixture) EnforcementCase {
 	t.Helper()
-	if f.Enforcement == nil || f.Enforcement.Decisions == nil || f.Enforcement.MaxFreshnessSeconds == 0 {
+	if f.Enforcement == nil || f.Enforcement.Decisions == nil || (f.Enforcement.MaxFreshnessSeconds == 0) != f.Enforcement.NoReuse {
 		t.Fatal("required conformance fixture missing: the fixture states nothing of enforcement (Fixture.Enforcement: the host's recorded decisions and its ceiling on a declared freshness)")
 	}
 	return *f.Enforcement

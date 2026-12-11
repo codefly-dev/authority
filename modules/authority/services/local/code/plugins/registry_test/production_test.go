@@ -114,6 +114,11 @@ func (s *served) stop() {
 // standing in for it.
 func runProduction(t *testing.T, o *testkit.Outliving) {
 	t.Helper()
+	conformance.RunProduction(t, productionFixture(t, o))
+}
+
+func productionFixture(t *testing.T, o *testkit.Outliving) conformance.ProductionCase {
+	t.Helper()
 	o.Extra = []byte(productionGroups)
 	signer, verifier := testkit.NewRelease(t, "local")
 	host := serve(t, o, signer, verifier)
@@ -122,7 +127,7 @@ func runProduction(t *testing.T, o *testkit.Outliving) {
 		t.Fatal(err)
 	}
 	rotations := 0
-	conformance.RunProduction(t, conformance.ProductionCase{
+	return conformance.ProductionCase{
 		Connect: func(*testing.T) grpc.ClientConnInterface {
 			// The process serving now, or that process with one fault
 			// (delegation_faults_test.go).
@@ -184,7 +189,7 @@ func runProduction(t *testing.T, o *testkit.Outliving) {
 				return host.kit.State.SetGroupMember(ctx, "acme", group, person, true)
 			},
 		},
-	})
+	}
 }
 
 // The local authority meets the production profile with its records and its

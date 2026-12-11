@@ -265,6 +265,47 @@ func TestADelegationCaseUnderOneFault(t *testing.T) {
 	conformance.Run(t, wrap(conn), descriptors, fixture)
 }
 
+// TestFreshnessWithReuseDisabled runs every freshness case against the same
+// host and enforcer as the ordinary suite, with a host that advertises zero
+// reusable seconds on every successful check.
+func TestFreshnessWithReuseDisabled(t *testing.T) {
+	const child = "AUTHORITY_TEST_NO_REUSE"
+	if os.Getenv(child) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run", "^TestFreshnessWithReuseDisabled$/^(freshness:|an_admitted_answer_for_a_single-use_capability)", "-test.v")
+		cmd.Env = append(os.Environ(), child+"=1", "CONFORMANCE_REQUIRE_CLAIM=", "CI=")
+		out, err := cmd.CombinedOutput()
+		passed := func(name string) bool {
+			return strings.Contains(string(out), "--- PASS: TestFreshnessWithReuseDisabled/"+name)
+		}
+		if err != nil || !passed("freshness:") || (claimsProduction() && !passed("an_admitted_answer_for_a_single-use_capability")) {
+			t.Fatalf("freshness cases with a zero ceiling: %v\n%s", err, out)
+		}
+		return
+	}
+	clock := conformance.NewClock(time.Now())
+	conn, descriptors, fixture := localConformanceFixture(t, clock)
+	fixture.Clock = clock
+	fixture.Enforcement.MaxFreshnessSeconds = 0
+	fixture.Enforcement.NoReuse = true
+	noReuse := func(conn grpc.ClientConnInterface) grpc.ClientConnInterface {
+		return &faulty{ClientConnInterface: conn, answer: func(c *wireCall) error {
+			err := c.forward()
+			if err == nil && c.method == "Check" {
+				c.answer.Clear(fieldOf(c.answer, "freshness_seconds"))
+			}
+			return err
+		}}
+	}
+	conformance.Run(t, noReuse(conn), descriptors, fixture)
+	if claimsProduction() {
+		production := productionFixture(t, onPostgres(t, testkit.NewOutliving(t)))
+		production.Host.Enforcement = fixture.Enforcement
+		connect := production.Connect
+		production.Connect = func(t *testing.T) grpc.ClientConnInterface { return noReuse(connect(t)) }
+		conformance.RunProduction(t, production)
+	}
+}
+
 // subtest is a case's name as go test names its subtest, as a pattern.
 func subtest(opening string) string {
 	return regexp.QuoteMeta(strings.ReplaceAll(opening, " ", "_"))
