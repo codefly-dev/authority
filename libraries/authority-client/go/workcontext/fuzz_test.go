@@ -315,3 +315,34 @@ func TestEverySingleByteEditOfAVerifiedTokenIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A reader told nothing to trust refuses, by name, before it reads a token;
+// and trusts a key handed to it under either of the two key maps.
+func TestAReaderTrustsOnlyANamedIssuerHoldingAKey(t *testing.T) {
+	w := newFuzzWorld(t)
+	var token string
+	for signed := range w.signed {
+		token = signed
+		break
+	}
+	for name, trust := range map[string]reader.Trust{
+		"no issuer": {Keys: w.trust.Keys, Now: w.trust.Now},
+		"no key":    {Issuer: w.trust.Issuer, Now: w.trust.Now},
+	} {
+		_, err := reader.AuthenticateToken(token, w.audience, trust)
+		var reason refusal.Reason
+		if !errors.As(err, &reason) || reason != refusal.InvalidKey {
+			t.Fatalf("%s: want invalid_key, got %v", name, err)
+		}
+	}
+	typed := core.VerificationKeys{}
+	for id, key := range w.trust.Keys {
+		typed[id] = key
+	}
+	if _, err := reader.AuthenticateToken(token, w.audience, reader.Trust{Issuer: w.trust.Issuer, VerificationKeys: typed, Now: w.trust.Now}); err != nil {
+		t.Fatalf("a key under VerificationKeys alone is not trusted: %v", err)
+	}
+	if _, err := reader.AuthenticateToken(token, "", w.trust); !errors.Is(err, refusal.Configuration) {
+		t.Fatalf("no audience: %v", err)
+	}
+}

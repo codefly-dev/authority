@@ -150,10 +150,13 @@ func checkAllows(t *testing.T, data []byte) (allowed, refused int) {
 			}
 		}
 	}
-	// The zero value and nil grant nothing.
+	// The zero value and nil grant nothing, and carry nothing.
 	var none *Claims
 	if none.AllowsOwned("doc", "read", "x", "u") || (&Claims{}).AllowsOwned("doc", "read", "x", "u") {
 		t.Fatal("claims holding nothing allow something")
+	}
+	if none.Context() != nil || (&Claims{}).Context() != nil || none.Scopes() != nil || none.Audience() != "" || none.Synthetic() {
+		t.Fatal("claims holding nothing carry something")
 	}
 	return allowed, refused
 }

@@ -172,6 +172,14 @@ func checkLaws(l law, a, b, c []*basev1.WorkScopeV1) {
 	slices.Reverse(reversed)
 	l.holds("Normalize ignores row order and repeats", scope.Same(scope.Normalize(append(reversed, a...)), scope.Normalize(a)), "%s", inputs)
 
+	// The order core requires of rows: by kind, then by owner.
+	l.holds("Normalize sorts by kind, then owner", slices.IsSortedFunc(scope.Normalize(a), func(x, y *basev1.WorkScopeV1) int {
+		if c := strings.Compare(x.GetResourceKind(), y.GetResourceKind()); c != 0 {
+			return c
+		}
+		return strings.Compare(x.GetResourceOwnerId(), y.GetResourceOwnerId())
+	}), "Normalize(a)=%s; %s", show(scope.Normalize(a)), inputs)
+
 	// Intersect is a meet: commutative, associative, idempotent, and the
 	// greatest lower bound of its arguments, row for row.
 	l.holds("Intersect is commutative", scope.Same(ab, ba), "Intersect(a,b)=%s Intersect(b,a)=%s; %s", show(ab), show(ba), inputs)

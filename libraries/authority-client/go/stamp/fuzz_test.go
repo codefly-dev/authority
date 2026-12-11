@@ -63,6 +63,12 @@ func proofSeeds(t testing.TB) (admitted string, all []string) {
 		signedProof(t, "codefly-hop-v1", fuzzMethod, fuzzAudience, digestOf(fuzzToken), nonce, nil, fuzzNow+30),
 		signedProof(t, "codefly-hop-v1", fuzzMethod, fuzzAudience, digestOf(fuzzToken), nonce, fuzzNow, fuzzNow+30, "extra"),
 		signedProof(t, "codefly-hop-v1", "/pkg.Service/Write", fuzzAudience, digestOf(fuzzToken), nonce, fuzzNow, fuzzNow+30),
+		signedProof(t, "codefly-hop-v1", fuzzMethod, "another-module", digestOf(fuzzToken), nonce, fuzzNow, fuzzNow+30),
+		signedProof(t, "codefly-hop-v1", fuzzMethod, fuzzAudience, digestOf(fuzzToken), nonce, fuzzNow, fuzzNow),
+		signedProof(t, "codefly-hop-v1", fuzzMethod, fuzzAudience, digestOf(fuzzToken), nonce, -1, 29),
+		signedProof(t, "codefly-hop-v1", fuzzMethod, fuzzAudience, digestOf(fuzzToken), nonce[:62], fuzzNow, fuzzNow+30),
+		signedProof(t, "codefly-hop-v1", fuzzMethod, fuzzAudience, digestOf(fuzzToken), nonce+"ab", fuzzNow, fuzzNow+30),
+		signedProof(t, "codefly-hop-v1", fuzzMethod, fuzzAudience, digestOf("another-context"), nonce, fuzzNow, fuzzNow+30),
 		admitted + "=", "." + admitted, admitted + ".", "", ".", "e30.e30",
 	}
 	// Every proof a hop wrote in the shared stamp vectors.
@@ -156,6 +162,40 @@ func TestEverySingleByteEditOfAnAdmittedProofIsRefused(t *testing.T) {
 		checkProof(t, admitted, admitted[:position]+"A"+admitted[position:], fuzzToken)
 	}
 	checkProof(t, admitted, admitted+"A", fuzzToken)
+	// Each segment's last character as every other character of the
+	// alphabet: among them the spellings that decode to the same bytes
+	// (nonzero unused bits), which only the canonical-encoding rule refuses.
+	for _, edited := range lastCharacters(admitted) {
+		checkProof(t, admitted, edited, fuzzToken)
+	}
+	// A verifier holding something that is not a key refuses; it does not
+	// reach ed25519.Verify, which panics on a key of another length.
+	md := metadata.Pairs("x-codefly-hop-proof", admitted, "x-codefly-work-context", fuzzToken, "x-codefly-hop-context", digestOf(fuzzToken))
+	for _, key := range []string{"", "zz", strings.Repeat("01", 31), strings.Repeat("01", 33), strings.Repeat("zz", 32)} {
+		if _, err := Check(md, key, fuzzMethod, fuzzAudience, time.Unix(fuzzNow, 0)); !errors.Is(err, refusal.StampProof) {
+			t.Fatalf("Check under the key %q: %v", key, err)
+		}
+		if SignedBy(md, []string{key}) != "" {
+			t.Fatalf("SignedBy names the key %q", key)
+		}
+	}
+}
+
+// lastCharacters is proof with the last character of its payload, then of its
+// signature, replaced by every other character of the base64url alphabet.
+func lastCharacters(proof string) []string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	payload, signature, _ := strings.Cut(proof, ".")
+	var out []string
+	for _, c := range alphabet {
+		if byte(c) != payload[len(payload)-1] {
+			out = append(out, payload[:len(payload)-1]+string(c)+"."+signature)
+		}
+		if byte(c) != signature[len(signature)-1] {
+			out = append(out, payload+"."+signature[:len(signature)-1]+string(c))
+		}
+	}
+	return out
 }
 
 // The registration proof: the same shape under its own domain. The seed is
@@ -206,6 +246,18 @@ func FuzzCheckRegistration(f *testing.F) {
 		f.Add(accepted[:position] + accepted[position+1:])
 		f.Add(accepted[:position] + "A" + accepted[position:])
 	}
+	for _, edited := range lastCharacters(accepted) {
+		f.Add(edited)
+	}
+	// Signed by the key, each refused by one rule of the payload.
+	f.Add(sign(registrationDomain, audience, digestOf(credential), hex.EncodeToString(public), nonce, fuzzNow, "extra"))
+	f.Add(sign(registrationDomain, audience, digestOf(credential), hex.EncodeToString(public), nonce[:62], fuzzNow))
+	f.Add(sign(registrationDomain, audience, digestOf(credential), hex.EncodeToString(public), strings.ToUpper(nonce), fuzzNow))
+	f.Add(sign(registrationDomain, audience, digestOf(credential), hex.EncodeToString(public), nonce+"cd", fuzzNow))
+	f.Add(sign(registrationDomain, "https://another.test", digestOf(credential), hex.EncodeToString(public), nonce, fuzzNow))
+	f.Add(sign(registrationDomain, audience, digestOf("another-credential"), hex.EncodeToString(public), nonce, fuzzNow))
+	f.Add(sign(registrationDomain, audience, digestOf(credential), strings.Repeat("00", 32), nonce, fuzzNow))
+	f.Add(sign(registrationDomain, audience, digestOf(credential), hex.EncodeToString(public), nonce, fuzzNow+3))
 	f.Fuzz(check)
 }
 
