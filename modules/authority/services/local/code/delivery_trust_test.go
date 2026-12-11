@@ -202,6 +202,7 @@ func TestTheDurableLocalAuthorityStartedWithTrustRefusesTheOneModuleWhoseKeptDel
 		}
 	}
 
+	signedAt := signingAsTheStart(t)
 	// The first start pins both keys, and both modules are delivered to it.
 	pinTrust(t, trust, first, second)
 	stop, err := configureLocalAuthority(ctx, nil)
@@ -238,15 +239,15 @@ func TestTheDurableLocalAuthorityStartedWithTrustRefusesTheOneModuleWhoseKeptDel
 	if _, err := issued("dev-alice", unpinned); err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("an issue at that module, to an administrator of its installation: %v", err)
 	}
+	// A capability this start finds authentic at the module, signed with
+	// the start's own key, is told why it is refused, by the core.
+	if _, err := is.Check(ctx, signedAt(unpinned), unpinned, ""); err == nil || !strings.Contains(err.Error(), refusal) {
+		t.Fatalf("a check, at that module, of a capability the host signed for it: %v; want it refused for the module being held", err)
+	}
 	// A token that proves nothing is refused there as it is anywhere, and
 	// told nothing of the module (authority-core, unserved.go). This once
 	// required the opposite: that a made-up token be told the module is
-	// held. A capability the host signed for the module is told why
-	// (registry_test, refusedOrAbsent, on the same state): this service
-	// signs with a key of its run, so none from the start before verifies
-	// here, and the start itself issues none at a module it holds. The
-	// issue above and the hop below are told why, each to a caller that
-	// proved who it is.
+	// held.
 	if _, err := is.Check(ctx, "no capability", unpinned, ""); err == nil || strings.Contains(err.Error(), refusal) {
 		t.Fatalf("a check of a token that proves nothing at that module: %v; want it refused and told nothing of the module", err)
 	}
