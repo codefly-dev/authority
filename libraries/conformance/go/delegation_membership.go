@@ -12,12 +12,9 @@ import (
 // whose fixture names how the host makes them (RemoveFromTeam or the session
 // interface's fixture calls; RemoveFromOrganization). The delegate is the
 // suite's solution A, which reaches its store through its "store" binding.
-const (
-	// DEL-GRC-003.
-	caseDelegationTeamLeft = "delegation: a grantor removed from the team they held the scopes through delegates nothing: their delegation issues nothing and what it issued is refused on the next check; put back, it issues afresh and nothing issued before is revived"
-	// DEL-GRC-004, DEL-GRC-009 (the removed grantor).
-	caseDelegationLeaver = "delegation: a person removed from the organisation delegates nothing: their delegation issues nothing, what it issued is refused and hops no further, and an administrator ends it"
-)
+// The cases are named where they run (sp.run), as the suite's registry
+// check reads them: the team case holds DEL-GRC-003, and the organisation
+// case DEL-GRC-004 and DEL-GRC-009 (the removed grantor).
 
 // delegated is what one person's delegation to solution A issues at the store.
 type delegatedThrough struct {
@@ -43,7 +40,7 @@ func (sp *principalSuite) delegateThroughA(t *testing.T, token string) delegated
 // delegationMembership runs the team case.
 func (sp *principalSuite) delegationMembership(t *testing.T) {
 	t.Helper()
-	sp.run(t, caseDelegationTeamLeft, func(t *testing.T) {
+	sp.run(t, "delegation: a grantor removed from the team they held the scopes through delegates nothing: their delegation issues nothing and what it issued is refused on the next check; put back, it issues afresh and nothing issued before is revived", func(t *testing.T) {
 		f := sp.f
 		onTeam := map[string]any{"team_id": f.Team}
 		sp.grant(t, f.A, "user", onTeam)
@@ -93,7 +90,7 @@ func (sp *principalSuite) delegationMembership(t *testing.T) {
 // and issues, and answers what holds after it.
 func (sp *principalSuite) delegationLeaver(t *testing.T) func(t *testing.T) {
 	t.Helper()
-	if admitted, err := declared.admitIn(principalCases, caseDelegationLeaver); err != nil || !admitted {
+	if admitted, err := declared.admitIn(principalCases, delegationLeaverCase); err != nil || !admitted {
 		return func(t *testing.T) {}
 	}
 	f := sp.f
@@ -126,3 +123,7 @@ func (sp *principalSuite) delegationLeaver(t *testing.T) func(t *testing.T) {
 		sp.revoke(t, f.A, "user", sp.person(t, f.Reader))
 	}
 }
+
+// delegationLeaverCase is the organisation case's name, which the step
+// before the removal asks the claim about; it runs under the same words.
+const delegationLeaverCase = "delegation: a person removed from the organisation delegates nothing: their delegation issues nothing, what it issued is refused and hops no further, and an administrator ends it"

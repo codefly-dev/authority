@@ -765,7 +765,7 @@ func RunSolutionPrincipalTarget(t *testing.T, conn grpc.ClientConnInterface, des
 		}
 		refused(t, sp.check(before), codes.PermissionDenied, "revoked")
 	})
-	sp.run(t, caseDelegationLeaver, leaver)
+	sp.run(t, "delegation: a person removed from the organisation delegates nothing: their delegation issues nothing, what it issued is refused and hops no further, and an administrator ends it", leaver)
 	t.Run("uninstalling disables the principal at once and its data stays owned; old capabilities stay dead after reinstall and re-grant", func(t *testing.T) {
 		sp.grant(t, A, "user", sp.person(t, f.UserHolder))
 		sp.grant(t, A, "admin", sp.person(t, f.Administrator))

@@ -172,12 +172,12 @@ var hostCases = map[string]Profile{
 var principalCases = map[string]Profile{
 	// The delegation cases that need the host's own membership
 	// (delegation_membership.go).
-	caseDelegationTeamLeft: Installations,
-	caseDelegationLeaver:   Installations,
-	"a member put back in a team is issued afresh, and nothing issued before they left is revived":                        Installations,
-	"a membership change racing issuance leaves no capability standing":                                                   Installations,
-	"a role held through a team is the team's role and no more, for its members and nobody else":                          Installations,
-	"a team reaches nobody outside its organisation, and a membership change in one organisation ends nothing in another": Installations,
+	"delegation: a grantor removed from the team they held the scopes through delegates nothing: their delegation issues nothing and what it issued is refused on the next check; put back, it issues afresh and nothing issued before is revived": Installations,
+	"delegation: a person removed from the organisation delegates nothing: their delegation issues nothing, what it issued is refused and hops no further, and an administrator ends it":                                                           Installations,
+	"a member put back in a team is issued afresh, and nothing issued before they left is revived":                                                                                                                                                 Installations,
+	"a membership change racing issuance leaves no capability standing":                                                                                                                                                                            Installations,
+	"a role held through a team is the team's role and no more, for its members and nobody else":                                                                                                                                                   Installations,
+	"a team reaches nobody outside its organisation, and a membership change in one organisation ends nothing in another":                                                                                                                          Installations,
 }
 
 // casesOf is the host suite's cases of one profile, sorted.

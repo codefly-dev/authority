@@ -775,3 +775,52 @@ claim is never dropped there without something failing. Outside CI, without
 it, the binary claims `core`, `installations` and `access`, and the
 production tests are skipped by name. Its default profile (memory) does not
 meet the restart case and is never run against it.
+
+## Delegation cases (`delegation:`)
+
+What a person's standing grant to a module may and may not do, written from
+the delegation requirements survey (each case names the `DEL-<GROUP>-NNN`
+requirements it holds beside its name, in `delegation_*.go`). The host suite
+(`Run`, `RunParallel`) runs 37 of them, in the `installations` profile;
+`RunSolutionPrincipalTarget` runs the two that change the host's own
+membership (`delegation_membership.go`), and `RunProduction` one across a
+restart (`delegation_production.go`).
+
+Every case composes what it needs through the interface: module pages that
+declare an `admin` and a `user` role, which the suite seats `ViewerToken` on
+through `InstallationService.GrantRole`, and role-less relay modules that
+reach those pages through bindings and are delegated to. A refusal is held to
+its status code and to what follows from it (nothing issued, the next `Check`
+refused), never to its words; where a refusal could have another cause, the
+same ask with one thing changed must be admitted.
+
+What a host supplies, beyond what every delivering case already needs
+(`AdminToken`, `ViewerToken`, `Organization`, `SignManifest`,
+`SignAuthority`, `DeliveryCredential`, `InstallModule` where the host
+installs modules itself):
+
+| What | For |
+| --- | --- |
+| `DelegationModules()` | The names of the modules the cases deliver (`conformance-dlg-<case>-<role>`). A host whose `DeliveryCredential` answers only for workloads it declared ahead declares each, as it does the suite's other `conformance-*` modules. Read the list from the function: it grows with the suite. |
+| `UnentitledToken`, `OtherAdminToken` | A member who is neither the grantor nor an administrator, and another organisation's administrator. |
+| `Lifecycle.Revoke` | Uninstalling a delegate, an audience, and the module of a grant that is then refused. |
+| `Suspension` | The operator's suspension of the organisation. |
+| `Enforcement.Decisions` | The recorded decisions. `DecisionRecord` carries three more fields, `Actor`, `Delegation` and `Binding`, which the host's adapter fills from its own record. |
+| `InstalledSolution`, `InstalledAudience`, `InstalledCredential` | An installation's own work, which a delegation's revocation must leave standing. |
+| `Clock` | Supplied by `RunParallel`. Without one the lifetime cases wait on the wall clock (about a minute), and the one line that needs a year to pass is logged as not run. |
+| `Gaps` | See below. |
+
+`Fixture.Gaps` declares the lines of the suite a host does not hold yet, by
+the line's name, each with why. Only a line a case runs through `gap` can be
+declared: it is then a skipped subtest naming the host's reason instead of a
+failure of its case, and it fails once the host holds it, so a declaration
+cannot outlive its gap. The local authority declares six
+(`registry_test/local_authority_test.go`, `localGaps`), each a finding
+against the shared core.
+
+Each case is proven to be a test: `registry_test/delegation_faults*_test.go`
+runs it against the local authority behind a connection that gets one thing
+wrong (ignores a request field, answers where it should refuse, does not
+apply a change to what a delegation issued, records a decision wrongly), and
+the case must fail for that reason
+(`TestEveryDelegationCaseFailsOnAHostThatBreaksItsProperty`).
