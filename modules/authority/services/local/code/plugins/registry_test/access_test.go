@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -203,8 +202,7 @@ func accessKitOn(t *testing.T, boot func(t *testing.T, clock func() time.Time, f
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	_, file, _, _ := runtime.Caller(0)
-	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
+	descriptors, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
 	if err != nil {
 		t.Fatal(err)
 	}

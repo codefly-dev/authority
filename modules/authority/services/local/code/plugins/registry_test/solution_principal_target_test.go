@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -137,8 +136,7 @@ people:
 	if principalConnection != nil {
 		suite = principalConnection(conn)
 	}
-	_, file, _, _ := runtime.Caller(0)
-	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
+	descriptors, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
 	if err != nil {
 		t.Fatal(err)
 	}

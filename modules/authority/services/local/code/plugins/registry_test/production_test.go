@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -118,8 +117,7 @@ func runProduction(t *testing.T, o *testkit.Outliving) {
 	o.Extra = []byte(productionGroups)
 	signer, verifier := testkit.NewRelease(t, "local")
 	host := serve(t, o, signer, verifier)
-	_, file, _, _ := runtime.Caller(0)
-	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
+	descriptors, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +233,6 @@ func onPostgres(t *testing.T, o *testkit.Outliving) *testkit.Outliving {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.Close)
-	_, file, _, _ := runtime.Caller(0)
 	// The migrations create a role, which is the server's and not the
 	// database's: two test binaries migrating at once would both create it.
 	// One migrates at a time, under a lock every helper takes on the server's
@@ -244,7 +241,7 @@ func onPostgres(t *testing.T, o *testkit.Outliving) *testkit.Outliving {
 		t.Fatal(err)
 	}
 	for _, migration := range []string{"1_approvals.up.sql", "2_durable_state.up.sql"} {
-		sql, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "store", "migrations", migration))
+		sql, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "store", "migrations", migration))
 		if err != nil {
 			t.Fatal(err)
 		}

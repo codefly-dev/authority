@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -558,8 +557,7 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 	signer, verifier := testkit.NewRelease(t, "local")
 	keys := map[string]crypto.PublicKey{signer.KeyID(): signer.Public()}
 	host := servePinning(t, o, verifier, keys)
-	_, file, _, _ := runtime.Caller(0)
-	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
+	descriptors, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
 	if err != nil {
 		t.Fatal(err)
 	}
