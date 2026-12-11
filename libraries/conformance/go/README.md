@@ -781,7 +781,7 @@ meet the restart case and is never run against it.
 What a person's standing grant to a module may and may not do, written from
 the delegation requirements survey (each case names the `DEL-<GROUP>-NNN`
 requirements it holds beside its name, in `delegation_*.go`). The host suite
-(`Run`, `RunParallel`) runs 37 of them, in the `installations` profile;
+(`Run`, `RunParallel`) runs 36 of them, in the `installations` profile;
 `RunSolutionPrincipalTarget` runs the two that change the host's own
 membership (`delegation_membership.go`), and `RunProduction` one across a
 restart (`delegation_production.go`).
