@@ -793,7 +793,9 @@ requirements it holds beside its name, in `delegation_*.go`). The host suite
 membership (`delegation_membership.go`), and `RunProduction` three: across a
 restart, across a key rotation, and the answer for a single-use capability
 (`delegation_production.go`), with what replicas agree on of a delegation's
-capabilities in its replica form.
+capabilities in its replica form. Each process checks a capability issued through
+the other. After revocation, each must refuse the capability derived from the
+revoked delegation and continue admitting the one derived from the standing delegation.
 
 Five more requirements are held as lines of the case that already composes
 what they need: a declared service dependency exercised under a delegation
