@@ -26,7 +26,9 @@ command you run.
 | `libraries/authority-core/go/solutionhostfuzz` (tests of `libraries/solutionhost/go`) | `FuzzParseManifest`, `FuzzVerifiedPayload`, `FuzzParseFrontend`, `FuzzVerifyDelivered`, `TestEverySingleByteEditOfASignedDocumentIsRefused` | No input panics. A manifest that parses has one canonical encoding, a fixed point. A verified payload is its document's canonical bytes and is one document kind. A carrier that verifies carries a payload the pinned key signed; an edit of the document, the payload, the signature, the payload type or the key id is refused. |
 | same (tests of `solutionhost/go/workloadidentity/native`) | `FuzzAttest`, `TestEverySingleByteEditOfANativeCredentialIsRefusedOrAKnownRespelling` | Only the credential the launcher issued attests, for its audience (see the known defect below). |
 | `libraries/authority-core/go/scope` | `FuzzScopeLaws`, `TestScopeLawsOnGeneratedScopes` | The laws listed in `scope/laws_test.go`: `Intersect` is commutative, associative, idempotent, the greatest lower bound and monotone; `Attenuates` is a preorder and holds exactly when the meet is the narrower side; `Normalize` keeps the meaning and is a sorted normal form; `Constrain` and `Project` never widen; along a generated chain every hop is within every ancestor's limits; the issuer's `Attenuates` and the verifier's `ScopesAttenuate` agree. |
-| `libraries/authority-client/testdata/vectors.json` | the `Ed25519: ...` and `protobuf ...` rows, replayed by the Go, Python and TypeScript readers | Thirteen negative vectors every reader is required to refuse. |
+| `libraries/authority-client/testdata/vectors.json` | the `Ed25519: ...` and `protobuf ...` rows, replayed by the Go, Python and TypeScript readers | Twenty-one negative vectors every reader refuses, for the reason each names, and one every reader accepts (a mixed-order key). No reader is excused from any. |
+| `libraries/delivery/go/ed25519strict` | `FuzzVerify`, and the tests beside it | The one Ed25519 check of the Go code. What verifies strictly verifies under `crypto/ed25519`, under a key the key check admits; no point of small order verifies as a key or as R; every non-canonical encoding and every small-order point is refused, exhaustively. |
+| `tools/packagegate` | `TestEd25519IsVerifiedThroughOneCheckedFunctionPerLanguage` | No shipped Go, Python or TypeScript file calls its Ed25519 library's verification except the one checked function of its language. |
 
 The tests of `libraries/solutionhost/go` live in the authority-core module.
 solutionhost's tree is a released one: `docs/release-order.json` records its
@@ -73,40 +75,68 @@ the property and is removed with the same test.
 | `solutionhostfuzz.TestKnownDefectANativeCredentialHasManySpellings` | The native attester decodes a credential's segments without requiring canonical base64url, so one issued credential attests with CR or LF inside its signature segment, or nonzero unused bits in its last character. Malleability, not forgery. |
 | `routing.TestKnownDefectRouteMatchingIsExponentialInASegmentsVariables` | Matching one path segment against a template segment naming n variables takes time exponential in n. The path is the caller's; the template is the publisher's. |
 | `routing.TestKnownDefectAVariableBeforeASpanningVariableIsIgnored` | `/a/{x}-{rest=**}` matches `/a/zzz`: everything before the first `{` of a last segment holding `{name=**}` is dropped. |
-| `stamp.TestKnownDefectASmallOrderAdmissionKeyVerifiesEverything` | Under the identity point as admission key, a registration proof and an admission written with no private key both verify. |
-| `vectors.json` rows carrying `known_accepted` | See below. |
 | `scope.TestKnownDeviationIntersectIsNotANormalForm` | `Intersect`'s result is right in meaning and is not a normal form, so "`Attenuates(a, b)` iff `Intersect(a, b)` is `Normalize(a)`" and "`Intersect(a, a)` is `Normalize(a)`" hold in meaning, not row for row. |
 | `scope.TestKnownDeviationOwnedReownsAnotherOwnersRow` | `Owned` writes its owner onto a row another owner holds. No caller passes one. |
 
-## Verifiers that disagree
+## One Ed25519 rule, three readers
 
-A row of `vectors.json` every verifier is required to refuse keeps
-`"accept": false`. Where a verifier accepts it today the row names that
-verifier in `known_accepted`. Each runner then reports the row on every run
-instead of failing on it, and fails on any acceptance that is not recorded.
-The Go runners also fail when Go refuses a row that still records `"go"`.
-Python and TypeScript are not held to that second half: their answer is their
-Ed25519 library's and moves with its version.
+The Ed25519 vectors used to record a disagreement: on five of them Go
+(`crypto/ed25519`) and Python (`cryptography`) accepted and TypeScript (Node's
+OpenSSL) refused. Each language now has one checked function, and nothing
+else verifies Ed25519 (the package gate holds that):
 
-As observed with Go 1.27.4, Python `cryptography` 51.0.1 and Node 26.13.1
-(OpenSSL 3.5.9):
+| Language | The checked function | Where a key is checked as it enters |
+|---|---|---|
+| Go | `ed25519strict.Verify`, `ed25519strict.CheckPublicKey` (`libraries/delivery/go/ed25519strict`) | `keyset.TrustFromKeys`, `workcontext.AuthenticateToken` (`CheckKeys`), the hop verifier's read of `admission_keys`, `stamp.CheckRegistration`, the local authority's `RegisterAdmissionKey`, `solutionhost.NewPinnedKeySet`, the local delivery policy's signers, the native anchor and the key a native credential binds, the authority service's verifier |
+| Python | `ed25519_strict.verify`, `check_public_key` | `Trust`, `Trust.from_keys`, `codefly_hop.call.admission_keys` |
+| TypeScript | `strictVerify`, `checkPublicKey` (`ed25519-strict.ts`) | `trustFromKeys`, `authenticateToken`, `admissionKeys` |
 
-| Vector | Go | Python | TypeScript |
-|---|---|---|---|
-| the key is the identity point | accepts | accepts | refuses |
-| the key has order 8 | accepts | accepts | refuses |
-| the key is the identity, y not reduced | accepts | accepts | refuses |
-| the key is the identity, x = 0 with the sign bit | accepts | accepts | refuses |
-| R is the identity point | accepts | accepts | refuses |
-| R is not a canonical encoding | refuses | refuses | refuses |
-| S is not reduced | refuses | refuses | refuses |
-| valid only under cofactored verification | refuses | refuses | refuses |
-| the five non-canonical protobuf encodings | refuse | refuse | refuse |
+The rule, the same in the three: a public key is 32 bytes, the canonical
+encoding of a point on the curve, and not one of the eight points of small
+order; a signature's R is a canonical encoding and not of small order, its S
+below the group order; the equation is the cofactorless one. A key refused
+where it enters is `invalid_key`; a signature is `signature`.
 
-The four key rows need a small-order key in the set the authority publishes;
-the R row can be written only by whoever holds the authority's key. Neither is
-a forgery by a caller. The disagreement is the finding: one token, two
-answers, depending on the language the module is written in.
+The Work Context codec is the pinned `github.com/codefly-dev/core`
+(`workcontext`), which verifies with `crypto/ed25519` and checks a key's
+length alone. This repository asks the strict rule at each of its entry
+points to that codec: `workcontext.CheckKeys` before a key set is handed to
+it, `workcontext.CheckSignature` beside its verdict. A caller that uses
+Core's `Verifier`, `Inspector` or `Authenticator` directly is not covered.
+
+What each library answers ALONE on each vector (Go 1.27.4, `cryptography`
+51.0.1, Node 26.13.1 with OpenSSL 3.5.9), and what every reader here answers:
+
+| Vector | `crypto/ed25519` | `cryptography` | Node | Every reader |
+|---|---|---|---|---|
+| the key is the identity point | accepts | accepts | refuses | `invalid_key` |
+| the key has order 8 (both values of y) | accepts | accepts | refuses | `invalid_key` |
+| the key has order 2, order 4 | accepts | accepts | refuses | `invalid_key` |
+| the key is the identity or the order-4 point, y not reduced | accepts | accepts | refuses | `invalid_key` |
+| the key is the identity, x = 0 with the sign bit | accepts | accepts | refuses | `invalid_key` |
+| the key is not a point on the curve | refuses | refuses | refuses | `invalid_key` |
+| the key is a point of large order, y not reduced | refuses (another key) | refuses | refuses | `invalid_key` |
+| R is the identity point | accepts | accepts | refuses | `signature` |
+| R has small order under a mixed-order key | accepts | accepts | refuses | `signature` |
+| R is not a canonical encoding | refuses | refuses | refuses | `signature` |
+| S is not reduced; S is the group order | refuses | refuses | refuses | `signature` |
+| valid only under cofactored verification | refuses | refuses | refuses | `signature` |
+| a mixed-order key, valid without the cofactor | accepts | accepts | accepts | accepts |
+| the five non-canonical protobuf encodings | | | | `malformed` |
+
+A mixed-order key (a point of large order plus one of small order) is not
+refused: it is none of the eight small-order points, nobody signs under it
+without its secret scalar, and the three libraries check the same
+cofactorless equation on it, so it has one verdict, which the last Ed25519
+row pins. Refusing it would need a scalar multiplication per key in each
+language.
+
+The hop's side is the same rule: an admission key of small order is refused
+by `stamp.CheckRegistration` and by the local authority's
+`RegisterAdmissionKey` before anything is read under it
+(`issuer.TestAnAdmissionKeyOfSmallOrderIsNeverRegistered`, end to end), and
+`stamp.Check` and `stamp.SignedBy` admit nothing under one
+(`stamp.TestASmallOrderAdmissionKeyVerifiesNothing`).
 
 ## Mutation testing
 

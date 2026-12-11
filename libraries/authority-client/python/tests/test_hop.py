@@ -4,7 +4,6 @@ import hashlib
 import secrets
 import threading
 import time
-import warnings
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pathlib import Path
 
@@ -131,7 +130,8 @@ def test_keys_are_reread_when_old_and_trusted_no_longer_than_stale():
     source = Keys(published())
     v = verifier(clock=lambda: clock[0], source=source)
     rotated = KeysResponse(issuer=published().issuer, admission_keys=published().admission_keys)
-    rotated.keys.add(key_id="rotated", algorithm="Ed25519", public_key=bytes(32))
+    # A real key: 32 zero bytes are a point of order 4, which no reader admits.
+    rotated.keys.add(key_id="rotated", algorithm="Ed25519", public_key=Ed25519PrivateKey.from_private_bytes(bytes([9]) * 32).public_key().public_bytes_raw())
     source.response = rotated
     source.hold = threading.Event()
     clock[0] += ADMISSION_MAX_AGE + 1  # aged admission keys: a re-read starts; the held key serves this call
@@ -500,16 +500,11 @@ def test_bare_token_matches_shared_verdict(row):
     if row["accept"]:
         assert v.verify_token(row["token"]).claims.audience == row["audience"]
         return
-    try:
+    # No reader is excused from any vector: an acceptance fails.
+    with pytest.raises(Unauthenticated) as refused:
         v.verify_token(row["token"])
-    except Unauthenticated as refused:
-        assert refused.code == row["reason"]
-        assert row["token"] not in str(refused)
-        return
-    # Accepted where every verifier is required to refuse: only a recorded
-    # defect passes, and it is said on every run (test_work_context.py).
-    assert "python" in row.get("known_accepted", []), f"Python accepts {row['name']!r}, which every verifier is required to refuse"
-    warnings.warn(f"KNOWN DEFECT (recorded in the vector, not fixed here): Python accepts {row['name']!r}, which every verifier is required to refuse")
+    assert refused.value.code == row["reason"]
+    assert row["token"] not in str(refused.value)
 
 
 def test_bare_token_stale_wait_async_and_safe_reasons():

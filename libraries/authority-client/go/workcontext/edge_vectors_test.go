@@ -30,10 +30,12 @@ import (
 //   - encodings of an otherwise valid, validly signed payload that protobuf
 //     parsers accept and that are not the canonical one.
 //
-// Every one of them is REQUIRED to be refused. Where a verifier accepts one
-// today the vector says so by name (known_accepted): that is a recorded
-// defect, each runner reports it on every run, and the Go runner fails when
-// Go's own answer stops matching the record (see vectors_test.go).
+// Every negative one is refused by every reader, for the reason the vector
+// names: the three readers apply one rule (ed25519strict in Go,
+// ed25519_strict.py, ed25519-strict.ts) before or beside their Ed25519
+// library, so the verdict no longer depends on the library or its version.
+// Each vector the libraries used to disagree on is first shown here to be
+// what it claims: crypto/ed25519 itself still ACCEPTS it (lenientLibrary).
 
 // The curve, in big integers: enough arithmetic to write a signature no
 // honest signer would, and nothing a verifier here runs.
@@ -162,26 +164,39 @@ func edgeVectors(t *testing.T) []vector {
 		return raw
 	}
 	var out []vector
-	add := func(name, reason string, key, payload, signature []byte, knownAccepted ...string) {
+	add := func(name, reason string, key, payload, signature []byte) {
 		out = append(out, vector{Name: name, Token: b64(payload) + "." + b64(signature), Audience: session.GetAudience(), Issuer: session.GetIssuer(),
 			Now: session.GetNotBeforeUnix() + 1, Keys: map[string]string{session.GetKeyId(): base64.StdEncoding.EncodeToString(key)},
-			Reason: reason, KnownAccepted: knownAccepted})
+			Accept: reason == "", Reason: reason})
+	}
+	// lenientLibrary shows a vector is what it claims: the standard library,
+	// asked directly, accepts it. A vector it refuses by itself would prove
+	// nothing about the strict rule.
+	lenientLibrary := func(name string, key, payload, signature []byte) {
+		t.Helper()
+		if !ed25519.Verify(key, payload, signature) {
+			t.Fatalf("%s: crypto/ed25519 refuses it by itself, so the vector does not exercise the strict rule", name)
+		}
 	}
 	payload := payloadOf(session)
 	zero := make([]byte, 32)
-	// THE RECORDED DISAGREEMENT. On the five vectors marked lenient, the Go
-	// reader (crypto/ed25519, Go 1.27) and the Python reader (cryptography
-	// 51, its bundled OpenSSL) ACCEPT, and the TypeScript reader (node:crypto,
-	// Node 26, OpenSSL 3.5) refuses: one token, three verifiers, two answers.
-	// The requirement is the refusal. Every refusal here is named
-	// "signature": a verifier that checked the key's order first would say
-	// so sooner, and none does.
-	lenient := []string{"go", "python"}
+	// THE DISAGREEMENT THAT WAS. On the vectors shown lenient, crypto/ed25519
+	// (Go 1.27) and Python's cryptography 51 accept, and Node's OpenSSL 3.5
+	// refuses: one token, three verifiers, two answers. Each reader now
+	// checks the key where it enters (invalid_key) and R and S beside the
+	// library (signature), and all three refuse.
+	const (
+		orderTwo       = "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"
+		orderFour      = "0000000000000000000000000000000000000000000000000000000000000000"
+		orderFourPlusP = "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f" // y = p, which is y = 0
+		orderEightTwo  = "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"
+	)
 
 	// A published key of small order signs nothing: with R the identity and
 	// S zero, S·B = R + k·A holds for every message whenever k·A is the
 	// identity, so ANYONE can write this "signature".
-	add("Ed25519: the key is the identity point", "signature", unhex(t, identity), payload, slices.Concat(unhex(t, identity), zero), lenient...)
+	lenientLibrary("the identity as key", unhex(t, identity), payload, slices.Concat(unhex(t, identity), zero))
+	add("Ed25519: the key is the identity point", "invalid_key", unhex(t, identity), payload, slices.Concat(unhex(t, identity), zero))
 	// A key of order 8 passes one message in eight; the task id is drawn
 	// until this one's challenge is a multiple of 8.
 	for n := 0; ; n++ {
@@ -189,19 +204,70 @@ func edgeVectors(t *testing.T) []vector {
 		c.TaskId = fmt.Sprintf("small-order-%d", n)
 		drawn := payloadOf(c)
 		if k := challenge(unhex(t, identity), unhex(t, orderEight), drawn); new(big.Int).Mod(k, big.NewInt(8)).Sign() == 0 {
-			add("Ed25519: the key has order 8", "signature", unhex(t, orderEight), drawn, slices.Concat(unhex(t, identity), zero), lenient...)
+			lenientLibrary("a key of order 8", unhex(t, orderEight), drawn, slices.Concat(unhex(t, identity), zero))
+			add("Ed25519: the key has order 8", "invalid_key", unhex(t, orderEight), drawn, slices.Concat(unhex(t, identity), zero))
 			break
 		}
 	}
 	// The identity spelled two other ways: y = p + 1, and x = 0 with the
 	// sign bit set. Neither is the canonical encoding of any point.
-	add("Ed25519: the key is the identity, y not reduced", "signature", unhex(t, identityPlusP), payload, slices.Concat(unhex(t, identity), zero), lenient...)
-	add("Ed25519: the key is the identity, x = 0 with the sign bit", "signature", unhex(t, identityNegZero), payload, slices.Concat(unhex(t, identity), zero), lenient...)
+	for _, spelled := range []struct{ name, key string }{
+		{"Ed25519: the key is the identity, y not reduced", identityPlusP},
+		{"Ed25519: the key is the identity, x = 0 with the sign bit", identityNegZero},
+	} {
+		lenientLibrary(spelled.name, unhex(t, spelled.key), payload, slices.Concat(unhex(t, identity), zero))
+		add(spelled.name, "invalid_key", unhex(t, spelled.key), payload, slices.Concat(unhex(t, identity), zero))
+	}
+	// The other points of small order: one message in two, four or eight
+	// verifies under each with R the identity and S zero, so the task id is
+	// drawn until this one's does.
+	for _, small := range []struct{ name, key string }{
+		{"Ed25519: the key has order 2", orderTwo},
+		{"Ed25519: the key has order 4", orderFour},
+		{"Ed25519: the key has order 4, y not reduced", orderFourPlusP},
+		{"Ed25519: the key is the other y of order 8", orderEightTwo},
+	} {
+		for n := 0; ; n++ {
+			c := proto.CloneOf(session)
+			c.TaskId = fmt.Sprintf("small-order-%d", n)
+			drawn := payloadOf(c)
+			if ed25519.Verify(unhex(t, small.key), drawn, slices.Concat(unhex(t, identity), zero)) {
+				add(small.name, "invalid_key", unhex(t, small.key), drawn, slices.Concat(unhex(t, identity), zero))
+				break
+			}
+			if n > 4096 {
+				t.Fatalf("%s: no drawn message verifies under it with the standard library", small.name)
+			}
+		}
+	}
+	// A key that is no point at all (the smallest y above 1 with no x), and a
+	// point that is not of small order spelled with y not reduced (the
+	// smallest such y, plus p). Under each, the authority's genuine
+	// signature: the key is what is refused.
+	genuineSession := ed25519.Sign(signer, payload)
+	offCurve, respelled := false, false
+	for y := int64(2); y < 19 && !(offCurve && respelled); y++ {
+		xx := mul(mod(new(big.Int).Sub(mul(big.NewInt(y), big.NewInt(y)), big.NewInt(1))),
+			new(big.Int).ModInverse(mod(new(big.Int).Add(mul(curveD, mul(big.NewInt(y), big.NewInt(y))), big.NewInt(1))), fieldP))
+		isPoint := new(big.Int).ModSqrt(xx, fieldP) != nil
+		if !isPoint && !offCurve {
+			add("Ed25519: the key is not a point on the curve", "invalid_key", little(big.NewInt(y)), payload, genuineSession)
+			offCurve = true
+		}
+		if isPoint && !respelled {
+			add("Ed25519: the key is a point of large order, y not reduced", "invalid_key", little(new(big.Int).Add(fieldP, big.NewInt(y))), payload, genuineSession)
+			respelled = true
+		}
+	}
+	if !offCurve || !respelled {
+		t.Fatal("no small y is off the curve, or none is on it")
+	}
 
 	// Under the authority's own key. R of small order (the identity): S = k·a
 	// satisfies the equation, and only the key's holder can write it.
 	smallR := little(new(big.Int).Mod(new(big.Int).Mul(challenge(unhex(t, identity), public, payload), secret), groupL))
-	add("Ed25519: R is the identity point", "signature", public, payload, slices.Concat(unhex(t, identity), smallR), lenient...)
+	lenientLibrary("R the identity", public, payload, slices.Concat(unhex(t, identity), smallR))
+	add("Ed25519: R is the identity point", "signature", public, payload, slices.Concat(unhex(t, identity), smallR))
 	// The same R spelled y = p + 1: the challenge is over the bytes sent.
 	spelledR := little(new(big.Int).Mod(new(big.Int).Mul(challenge(unhex(t, identityPlusP), public, payload), secret), groupL))
 	add("Ed25519: R is not a canonical encoding", "signature", public, payload, slices.Concat(unhex(t, identityPlusP), spelledR))
@@ -223,6 +289,54 @@ func edgeVectors(t *testing.T) []vector {
 	mixedS := new(big.Int).Mul(challenge(mixedR, public, payload), secret)
 	mixedS.Add(mixedS, nonce).Mod(mixedS, groupL)
 	add("Ed25519: valid only under cofactored verification", "signature", public, payload, slices.Concat(mixedR, little(mixedS)))
+
+	// S = L exactly: zero, spelled a second way, with the R that goes with
+	// S = 0 under the authority's key (R = -k·A needs k, which needs R, so
+	// the signature cannot verify; the rule on S refuses it first anyway).
+	add("Ed25519: S is the group order", "signature", public, payload, slices.Concat(genuine[:32], little(groupL)))
+
+	// A MIXED-ORDER key, A = a·B + T with T of order 8: not one of the eight
+	// small-order points, so it passes the key check, and its holder signs
+	// under it. Two vectors, one verdict each:
+	//
+	//   - R of small order, chosen so that R = -k·T, with S = k·a. The
+	//     cofactorless equation holds and the standard library accepts; only
+	//     the rule on R refuses it;
+	//   - R = r·B and a message whose challenge is a multiple of 8, so k·T
+	//     vanishes and S = r + k·a satisfies the cofactorless equation: every
+	//     reader ACCEPTS it. A mixed-order key is not refused (ed25519strict
+	//     says why); this row holds the three readers to that one answer.
+	torsion := decodePoint(t, unhex(t, orderEight))
+	mixedKey := base.times(secret).add(torsion).encode()
+	smallRFound, heldFound := false, false
+	for n := 0; n < 1<<16 && !(smallRFound && heldFound); n++ {
+		c := proto.CloneOf(session)
+		c.TaskId = fmt.Sprintf("mixed-order-%d", n)
+		drawn := payloadOf(c)
+		for m := int64(1); m < 8 && !smallRFound; m++ {
+			r := torsion.times(big.NewInt(m))
+			k := challenge(r.encode(), mixedKey, drawn)
+			if bytes.Equal(r.add(torsion.times(k)).encode(), unhex(t, identity)) {
+				signature := slices.Concat(r.encode(), little(new(big.Int).Mod(new(big.Int).Mul(k, secret), groupL)))
+				lenientLibrary("R of small order under a mixed-order key", mixedKey, drawn, signature)
+				add("Ed25519: R has small order under a mixed-order key", "signature", mixedKey, drawn, signature)
+				smallRFound = true
+			}
+		}
+		if !heldFound {
+			r := base.times(nonce).encode()
+			if k := challenge(r, mixedKey, drawn); new(big.Int).Mod(k, big.NewInt(8)).Sign() == 0 {
+				s := new(big.Int).Mul(k, secret)
+				s.Add(s, nonce).Mod(s, groupL)
+				lenientLibrary("a mixed-order key's own signature", mixedKey, drawn, slices.Concat(r, little(s)))
+				add("Ed25519: a mixed-order key, valid without the cofactor", "", mixedKey, drawn, slices.Concat(r, little(s)))
+				heldFound = true
+			}
+		}
+	}
+	if !smallRFound || !heldFound {
+		t.Fatal("no drawn message gives the two mixed-order vectors")
+	}
 
 	// Non-canonical protobuf, each signed by the authority over the altered
 	// bytes, so only the canonical-encoding rule can refuse it.

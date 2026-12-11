@@ -89,7 +89,10 @@ func (s *Service) VerifyInstallationStep(ctx context.Context, token, audience st
 	if err != nil {
 		return nil, 0, err
 	}
-	inspector := workcontext.Inspector{Issuer: v.Issuer, Keys: v.Keys, Now: v.Now}
+	if err := strictSignature(token); err != nil {
+		return nil, 0, err
+	}
+	inspector := workcontext.Inspector{Issuer: v.Issuer, Keys: v.Keys, VerificationKeys: v.VerificationKeys, Now: v.Now}
 	if _, err := inspector.Inspect(token, audience); err != nil {
 		return nil, 0, err
 	}

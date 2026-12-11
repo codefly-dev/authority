@@ -31,6 +31,11 @@ func TrustFromKeys(response *authorityv1.KeysResponse) (workcontext.Trust, error
 		}
 		trust.VerificationKeys[id] = public
 	}
+	// A published set holding one key of small order, off the curve or
+	// spelled a second way is refused whole.
+	if err := workcontext.CheckKeys(nil, trust.VerificationKeys); err != nil {
+		return workcontext.Trust{}, err
+	}
 	if trust.Issuer == "" || len(trust.VerificationKeys) == 0 {
 		return workcontext.Trust{}, refusal.InvalidKey
 	}

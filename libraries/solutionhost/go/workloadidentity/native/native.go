@@ -33,6 +33,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/codefly-dev/authority/libraries/delivery/go/ed25519strict"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity"
 )
 
@@ -107,6 +108,11 @@ func (s Subject) boundKey() (ed25519.PublicKey, error) {
 	if err != nil || len(key) != ed25519.PublicKeySize || base64.RawURLEncoding.EncodeToString(key) != s.Key {
 		return nil, fmt.Errorf("native subject binds a key that is not a canonical base64url Ed25519 public key")
 	}
+	// The key a host will register for the workload: checked where it
+	// enters, so a credential never binds a key anyone can sign under.
+	if err := ed25519strict.CheckPublicKey(key); err != nil {
+		return nil, fmt.Errorf("native subject binds a key that is refused: %w", err)
+	}
 	return ed25519.PublicKey(key), nil
 }
 
@@ -146,8 +152,13 @@ func (a Anchor) key() (ed25519.PublicKey, error) {
 		return nil, fmt.Errorf("anchor issuer %q is not a native issuer", a.Issuer)
 	}
 	key, err := base64.RawURLEncoding.DecodeString(a.PublicKey)
-	if err != nil || len(key) != ed25519.PublicKeySize {
-		return nil, errors.New("anchor public key is not an Ed25519 key")
+	if err != nil || len(key) != ed25519.PublicKeySize || base64.RawURLEncoding.EncodeToString(key) != a.PublicKey {
+		return nil, errors.New("anchor public key is not a canonical base64url Ed25519 key")
+	}
+	// The launcher's key is pinned here: a key of small order would attest
+	// a credential anyone wrote.
+	if err := ed25519strict.CheckPublicKey(key); err != nil {
+		return nil, fmt.Errorf("anchor public key is refused: %w", err)
 	}
 	return key, nil
 }
@@ -402,7 +413,7 @@ func (a *Attester) Attest(_ context.Context, credential, audience string) (*work
 		return nil, reject("not a native credential")
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil || !ed25519.Verify(a.key, []byte(parts[0]+"."+parts[1]), signature) {
+	if err != nil || !ed25519strict.Verify(a.key, []byte(parts[0]+"."+parts[1]), signature) {
 		return nil, reject("signature does not verify under the run's anchor")
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])

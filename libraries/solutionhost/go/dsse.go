@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+
+	"github.com/codefly-dev/authority/libraries/delivery/go/ed25519strict"
 )
 
 // PayloadTypeModuleManifest identifies a canonical module manifest in DSSE.
@@ -98,7 +100,7 @@ func verifySignature(public crypto.PublicKey, message, signature []byte) error {
 	valid := false
 	switch key := public.(type) {
 	case ed25519.PublicKey:
-		valid = ed25519.Verify(key, message, signature)
+		valid = ed25519strict.Verify(key, message, signature)
 	case *ecdsa.PublicKey:
 		digest := sha256.Sum256(message)
 		valid = ecdsa.VerifyASN1(key, digest[:], signature)

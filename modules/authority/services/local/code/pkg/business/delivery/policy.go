@@ -6,6 +6,7 @@ package delivery
 import (
 	"bytes"
 	"crypto"
+	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/codefly-dev/authority/libraries/delivery/go/ed25519strict"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
 )
 
@@ -71,6 +73,12 @@ func keysFromDirectory(directory string) (map[string]crypto.PublicKey, error) {
 		public, err := x509.ParsePKIXPublicKey(block.Bytes)
 		if err != nil {
 			return nil, fmt.Errorf("signer %q's public key does not parse: %w", s.Name, err)
+		}
+		// A pinned release key is checked where it enters.
+		if key, isEd25519 := public.(ed25519.PublicKey); isEd25519 {
+			if err := ed25519strict.CheckPublicKey(key); err != nil {
+				return nil, fmt.Errorf("signer %q's public key is refused: %w", s.Name, err)
+			}
 		}
 		keys[s.KeyID] = public
 	}

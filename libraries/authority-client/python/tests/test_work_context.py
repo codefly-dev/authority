@@ -3,7 +3,6 @@ import hashlib
 import json
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timedelta, timezone
-import warnings
 from pathlib import Path
 
 import pytest
@@ -157,24 +156,21 @@ VECTORS = json.loads((Path(__file__).parents[2] / "testdata/vectors.json").read_
 @pytest.mark.parametrize("vector", VECTORS, ids=lambda v: v["name"])
 def test_python_reaches_gos_verdict_on_every_shared_vector(vector):
     keys = {kid: base64.b64decode(raw) for kid, raw in vector["keys"].items()}
-    trust = Trust(vector["issuer"], keys, now=lambda: datetime.fromtimestamp(vector["now"], timezone.utc))
-    # The same verdict reached through the binding a hop writes.
+    # The same verdict reached through the binding a hop writes. The trust is
+    # built inside: a key refused where it enters is the vector's refusal.
     bound = bound_token(stamped(vector["token"]))
+
+    def run():
+        trust = Trust(vector["issuer"], keys, now=lambda: datetime.fromtimestamp(vector["now"], timezone.utc))
+        return authenticate_token(bound, vector["audience"], trust)
+
     if vector["accept"]:
-        authenticate_token(bound, vector["audience"], trust)
+        run()
         return
-    try:
-        authenticate_token(bound, vector["audience"], trust)
-    except Unauthenticated as refused:
-        assert vector["reason"] in str(refused)
-        return
-    # Accepted, where every verifier is required to refuse. That passes only
-    # for a vector that records this reader as accepting it (known_accepted,
-    # written by workcontext/edge_vectors_test.go): a recorded defect, said
-    # on every run. Whether it is accepted is the Ed25519 library's answer,
-    # so a build that refuses it is simply right.
-    assert "python" in vector.get("known_accepted", []), f"Python accepts {vector['name']!r}, which every verifier is required to refuse"
-    warnings.warn(f"KNOWN DEFECT (recorded in the vector, not fixed here): Python accepts {vector['name']!r}, which every verifier is required to refuse")
+    # No reader is excused from any vector: an acceptance fails.
+    with pytest.raises(Unauthenticated) as refused:
+        run()
+    assert refused.value.code == vector["reason"]
 
 
 def test_synthetic_is_read_from_the_root_not_the_hops_own_session():

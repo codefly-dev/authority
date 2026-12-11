@@ -261,40 +261,52 @@ func FuzzCheckRegistration(f *testing.F) {
 	f.Fuzz(check)
 }
 
-// KNOWN DEFECT, the hop's side of the Ed25519 edge vectors
-// (workcontext/edge_vectors_test.go) and not fixed here: a registrant chooses
-// the admission key it registers, crypto/ed25519 accepts a public key of
-// small order, and under the identity point the "signature" (identity, 0)
-// verifies EVERY message. So a registration proof for that key can be written
-// with no private key at all, and once an authority publishes the key, anyone
-// can write an admission under it for any method, audience and token.
-//
-// Who can reach it: only a workload that may register an admission key (a
-// hop, with its launcher's credential), choosing to register this one. It
-// forges nothing it could not already sign; what it loses is the property
-// that an admission was signed by SOMEONE holding the hop's key. The remedy
-// is to refuse a small-order key where a key is registered or published.
-//
-// This asserts the defect IS PRESENT and fails the day it is closed.
-func TestKnownDefectASmallOrderAdmissionKeyVerifiesEverything(t *testing.T) {
-	identity := make(ed25519.PublicKey, ed25519.PublicKeySize)
-	identity[0] = 1
-	anyone := base64.RawURLEncoding.EncodeToString(append([]byte(identity), make([]byte, 32)...))
+// The hop's side of the Ed25519 edge vectors (eprint 2020/1244). Under a key
+// of small order the equation S·B = R + k·A holds with R the identity and S
+// zero whenever k·A is the identity: for every message under the identity
+// point, for one message in two, four or eight under the others. So a
+// registration proof and an admission written with NO private key would
+// verify. Every such key is refused by the one key check (ed25519strict):
+// CheckRegistration names the key, and Check and SignedBy admit nothing under
+// it. The minimised input, key 01 00..00 with signature 01 00..00 ‖ 00..00,
+// is the first row.
+func TestASmallOrderAdmissionKeyVerifiesNothing(t *testing.T) {
 	now := time.Unix(fuzzNow, 0)
-
 	const credential, audience = "hop-credential", "https://authority.test"
-	registration, err := registrationPayload(audience, credential, identity, strings.Repeat("ef", 32), fuzzNow)
-	if err != nil {
-		t.Fatal(err)
+	for _, encoded := range []string{
+		"0100000000000000000000000000000000000000000000000000000000000000", // the identity
+		"0100000000000000000000000000000000000000000000000000000000000080", // the identity, x = 0 with the sign bit
+		"eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // the identity, y = p + 1
+		"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // order 2
+		"0000000000000000000000000000000000000000000000000000000000000000", // order 4
+		"0000000000000000000000000000000000000000000000000000000000000080", // order 4
+		"c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a", // order 8
+		"26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", // order 8
+	} {
+		key, _ := hex.DecodeString(encoded)
+		identity := make([]byte, 32)
+		identity[0] = 1
+		anyone := base64.RawURLEncoding.EncodeToString(append(identity, make([]byte, 32)...))
+		// One message in eight verifies under a key of order 8 with the
+		// standard library: draw nonces so some row would.
+		for n := 0; n < 64; n++ {
+			nonce := strings.Repeat("ef", 31) + hex.EncodeToString([]byte{byte(n)})
+			registration, err := registrationPayload(audience, credential, key, nonce, fuzzNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := CheckRegistration(base64.RawURLEncoding.EncodeToString(registration)+"."+anyone, key, credential, audience, now); err == nil || !strings.Contains(err.Error(), "registers a key that is refused") {
+				t.Fatalf("key %s: a registration proof written with no private key was answered %v", encoded, err)
+			}
+			admission, _ := json.Marshal([]any{"codefly-hop-v1", fuzzMethod, fuzzAudience, digestOf(fuzzToken), nonce, fuzzNow, fuzzNow + 30})
+			md := metadata.Pairs("x-codefly-hop-proof", base64.RawURLEncoding.EncodeToString(admission)+"."+anyone, "x-codefly-work-context", fuzzToken, "x-codefly-hop-context", digestOf(fuzzToken))
+			var reason refusal.Reason
+			if _, err := Check(md, encoded, fuzzMethod, fuzzAudience, now); !errors.As(err, &reason) || reason != refusal.StampProof {
+				t.Fatalf("key %s: an admission written with no private key was answered %v", encoded, err)
+			}
+			if by := SignedBy(md, []string{encoded}); by != "" {
+				t.Fatalf("key %s: an admission written with no private key is read as signed by it", encoded)
+			}
+		}
 	}
-	_, registered := CheckRegistration(base64.RawURLEncoding.EncodeToString(registration)+"."+anyone, identity, credential, audience, now)
-
-	admission, _ := json.Marshal([]any{"codefly-hop-v1", fuzzMethod, fuzzAudience, digestOf(fuzzToken), strings.Repeat("ef", 32), fuzzNow, fuzzNow + 30})
-	md := metadata.Pairs("x-codefly-hop-proof", base64.RawURLEncoding.EncodeToString(admission)+"."+anyone, "x-codefly-work-context", fuzzToken, "x-codefly-hop-context", digestOf(fuzzToken))
-	_, admitted := Check(md, hex.EncodeToString(identity), fuzzMethod, fuzzAudience, now)
-
-	if registered != nil || admitted != nil {
-		t.Fatalf("a small-order admission key no longer verifies everything (registration: %v, admission: %v): the known defect is closed; delete this test", registered, admitted)
-	}
-	t.Log("KNOWN DEFECT (not fixed here): under the identity point as admission key, a registration proof and an admission written with no private key both verify")
 }

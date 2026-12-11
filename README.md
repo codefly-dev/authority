@@ -1096,20 +1096,22 @@ What the file records now, written from it and never by hand:
 | Order | Library | Released | To come |
 | --- | --- | --- | --- |
 | 1 | `libraries/resources/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
-| 2 | `libraries/delivery/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
-| 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.5.0` | `libraries/authority-client/go/v0.5.1`: two proto comments, regenerated; no wire or API change |
-| 5 | `libraries/hop/go` | `libraries/hop/go/v0.5.0` | `libraries/hop/go/v0.5.1`: a fix: a module that answers before the hop has relayed the request is still the one whose status or reply the caller is told |
+| 2 | `libraries/delivery/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | `libraries/delivery/go/v0.1.0`: new package ed25519strict, the one Ed25519 check; Verify refuses a small-order or non-canonical key or R and base64 that is not canonical |
+| 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.1.0` | `libraries/solutionhost/go/v0.2.0`: stricter: Ed25519 through ed25519strict, canonical base64 in DSSE envelopes and native credentials, a native credential lives at most MaxCredentialLifetime |
+| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.5.0` | `libraries/authority-client/go/v0.6.0`: stricter: Ed25519 keys and signatures through ed25519strict in the Work Context reader and the stamp; two proto comments, regenerated |
+| 5 | `libraries/hop/go` | `libraries/hop/go/v0.5.0` | `libraries/hop/go/v0.6.0`: stricter: route templates outside the strict grammar are refused, matching is linear; admission keys are checked; a module that answers before the hop relayed the request is still the one the caller is told |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
 | 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.5.0` | `libraries/authority-core/go/v0.6.0`: new API: the access journal hook and what it is handed (Config.Journal, EndInstallationGrants, GrantIDsDigest, Event.Ended), the unserved-module rule (Config.Unserved, SourceModules); storetest lists expired grants by subject |
 | 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.2.0` | `libraries/conformance/go/v0.3.0`: new required cases (per-person revocation, team membership, an unserved module); a refusal is held to its code and to a reason only where the contract states one; the production second-process case admits replicas |
 
 Tags to push after the merge, in this order, each only once every one above it exists:
 
-1. `libraries/authority-client/go/v0.5.1`
-2. `libraries/hop/go/v0.5.1`
-3. `libraries/authority-core/go/v0.6.0`
-4. `libraries/conformance/go/v0.3.0`
+1. `libraries/delivery/go/v0.1.0`
+2. `libraries/solutionhost/go/v0.2.0`
+3. `libraries/authority-client/go/v0.6.0`
+4. `libraries/hop/go/v0.6.0`
+5. `libraries/authority-core/go/v0.6.0`
+6. `libraries/conformance/go/v0.3.0`
 <!-- release-order:end -->
 
 Once a tag is pushed, `released` is set to it in the file (and `carries`

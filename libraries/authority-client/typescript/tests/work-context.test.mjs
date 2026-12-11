@@ -88,19 +88,13 @@ test('trust comes only from published Ed25519 keys', () => {
 function payloadOnly(token) { return token.split('.')[0]; }
 
 const vectors = JSON.parse(readFileSync(new URL('../../testdata/vectors.json',import.meta.url),'utf8'));
-// A vector every verifier is required to refuse. An acceptance passes only for
-// a vector that records this reader as accepting it (known_accepted, written
-// by go/workcontext/edge_vectors_test.go): a recorded defect, said on every
-// run. Whether it is accepted is the Ed25519 library's answer, so a build
-// that refuses it is simply right.
+// A vector every reader refuses: no reader is excused from any, so an
+// acceptance fails, and so does a refusal for another reason.
 function requiredRefusal(t, v, run, refused) {
   let result;
   try { result = run(); } catch (e) { assert.ok(refused(e), `${v.reason}: ${e}`); return; }
-  const said = () => {
-    assert.ok((v.known_accepted ?? []).includes('typescript'), `TypeScript accepts ${JSON.stringify(v.name)}, which every verifier is required to refuse`);
-    t.diagnostic(`KNOWN DEFECT (recorded in the vector, not fixed here): TypeScript accepts ${JSON.stringify(v.name)}, which every verifier is required to refuse`);
-  };
-  return result instanceof Promise ? result.then(said, e => assert.ok(refused(e), `${v.reason}: ${e}`)) : said();
+  const accepted = () => assert.fail(`TypeScript accepts ${JSON.stringify(v.name)}, which every reader refuses`);
+  return result instanceof Promise ? result.then(accepted, e => assert.ok(refused(e), `${v.reason}: ${e}`)) : accepted();
 }
 // Go writes the vectors and its verdict on each (workcontext/vectors_test.go):
 // this reader must reach the same verdict, for the same reason, on every one.
@@ -109,7 +103,7 @@ for (const v of vectors) {
     const trust = {issuer: v.issuer, keys: new Map(Object.entries(v.keys).map(([kid, raw]) => [kid, new Uint8Array(Buffer.from(raw,'base64'))])), now: () => v.now*1000};
     const run = () => authenticateToken(v.token, v.audience, trust);
     if (v.accept) run();
-    else requiredRefusal(t, v, run, e => e instanceof Unauthenticated && e.message.includes(v.reason));
+    else requiredRefusal(t, v, run, e => e instanceof Unauthenticated && e.code === v.reason);
   });
 }
 

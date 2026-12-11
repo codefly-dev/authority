@@ -18,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+
+	"github.com/codefly-dev/authority/libraries/delivery/go/ed25519strict"
 )
 
 // PayloadType names the authority's document inside its envelope.
@@ -82,7 +84,9 @@ func Verify(document, encoded []byte, keys map[string]crypto.PublicKey) (string,
 	valid := false
 	switch key := public.(type) {
 	case ed25519.PublicKey:
-		valid = ed25519.Verify(key, message, sig)
+		// Strictly: a key of small order or a second spelling of a
+		// signature verifies nothing (ed25519strict).
+		valid = ed25519strict.Verify(key, message, sig)
 	case *ecdsa.PublicKey:
 		digest := sha256.Sum256(message)
 		valid = ecdsa.VerifyASN1(key, digest[:], sig)

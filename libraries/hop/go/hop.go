@@ -27,7 +27,6 @@ package hop
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -45,6 +44,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-client/go/refusal"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/stamp"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/workcontext"
+	"github.com/codefly-dev/authority/libraries/delivery/go/ed25519strict"
 	"github.com/codefly-dev/authority/libraries/hop/go/policy"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/resources"
@@ -730,7 +730,9 @@ func (v *Verifier) read(ctx context.Context) (workcontext.Trust, []string, error
 		if key.GetAlgorithm() != core.Algorithm || key.GetPurpose() != stamp.Purpose {
 			continue
 		}
-		if len(key.GetPublicKey()) != ed25519.PublicKeySize {
+		// A published admission key is checked where it enters: under one
+		// of small order an admission anyone wrote would verify.
+		if ed25519strict.CheckPublicKey(key.GetPublicKey()) != nil {
 			return workcontext.Trust{}, nil, refusal.InvalidKey
 		}
 		if public := hex.EncodeToString(key.GetPublicKey()); !slices.Contains(admission, public) {

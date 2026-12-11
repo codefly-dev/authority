@@ -8,7 +8,6 @@ import (
 	"errors"
 	"flag"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,14 +33,6 @@ type vector struct {
 	Keys     map[string]string `json:"keys"`
 	Accept   bool              `json:"accept"`
 	Reason   string            `json:"reason,omitempty"`
-	// KnownAccepted names the verifiers ("go", "python", "typescript") that
-	// today ACCEPT a vector every verifier is required to refuse: a recorded
-	// defect, never a second verdict. Accept stays false. Each runner reports
-	// such a vector on every run instead of failing on it, and fails on any
-	// acceptance that is not recorded here; the Go runners also fail when Go
-	// refuses a vector that still records "go", so the record is removed
-	// with the defect. See edge_vectors_test.go.
-	KnownAccepted []string `json:"known_accepted,omitempty"`
 }
 
 func vectors(t *testing.T) []vector {
@@ -270,16 +261,11 @@ func TestTheSharedVectorsAreGosVerdicts(t *testing.T) {
 					} else {
 						_, err = reader.AuthenticateToken(v.Token, v.Audience, trust)
 					}
-					known := slices.Contains(v.KnownAccepted, "go")
 					switch {
 					case v.Accept:
 						if err != nil {
 							t.Fatalf("Go refuses a vector it should accept: %v", err)
 						}
-					case err == nil && known:
-						t.Logf("KNOWN DEFECT (recorded in the vector, not fixed here): Go accepts %q, which every verifier is required to refuse", v.Name)
-					case known:
-						t.Fatalf("Go now refuses %q (%v): remove \"go\" from its known_accepted", v.Name, err)
 					default:
 						var reason refusal.Reason
 						if !errors.Is(err, reader.ErrUnauthenticated) || !errors.As(err, &reason) || reason.Code() != v.Reason {
