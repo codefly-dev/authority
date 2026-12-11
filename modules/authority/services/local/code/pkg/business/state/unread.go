@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 )
@@ -94,6 +95,10 @@ const (
 	unreadDelivered = "is held from an earlier start of this host, which this start has not read again: it is not served, and nothing it obtained is admitted, until a start reads its kept delivery again (with the host's delivery trust, under a release key it still pins) or it is delivered again"
 	unreadStandIn   = "is a stand-in held from an earlier start of this host, which no fixture or composition document of this start declares: it is not served, and nothing it obtained is admitted, until a start's fixture or composition declares it again as the store holds it, or its own delivery replaces it"
 	unreadChanged   = "is a stand-in held from an earlier start of this host, which this start's fixture or composition declares differently from what the store holds: it is not served, and nothing it obtained is admitted, until the document declares it as the store holds it again (a changed declaration needs a new store), or its own delivery replaces it"
+	// unreadChanged where what differs is the enforcement profile the run
+	// states for the stand-in: what the store holds it under, what this
+	// start states, and the first again.
+	unreadProfile = "is a stand-in held from an earlier start of this host under %s, and this start's composition states %s for it: it is not served, and nothing it obtained is admitted, until the composition's enforcement states %s for it again (a stand-in's profile is fixed when the store is seeded; another needs a new store), or its own delivery replaces it"
 	// A withdrawal this host admitted and kept, which the core has not
 	// taken (the store refused that commit): the module is still composed,
 	// and is served no more (delivery.go, withdrawAdmittedLocked).
@@ -127,10 +132,25 @@ func (s *State) readStandIn(held, stated Manifest) error {
 		s.readHere(held.Name)
 		return nil
 	}
+	why := unreadChanged
+	if held.Enforcement != stated.Enforcement {
+		// The commonest way a stand-in comes to differ with nothing of its
+		// own declaration touched: the run's composition states another
+		// enforcement profile for it, or stopped stating one. Said by
+		// name, so the operator knows which line to put back.
+		why = fmt.Sprintf(unreadProfile, profileName(held.Enforcement), profileName(stated.Enforcement), profileName(held.Enforcement))
+	}
 	s.profilesMu.Lock()
-	s.unread[held.Name] = unreadChanged
+	s.unread[held.Name] = why
 	s.profilesMu.Unlock()
 	return nil
+}
+
+func profileName(profile string) string {
+	if profile == "" {
+		return "no enforcement profile"
+	}
+	return "the " + strconv.Quote(profile) + " enforcement profile"
 }
 
 // UnreadModules names the modules this host does not serve because they are

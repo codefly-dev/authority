@@ -950,3 +950,43 @@ func TestADeliverySaysSoWhenTheHostsGateCouldNotFollowIt(t *testing.T) {
 		t.Fatalf("a delivery after which the host could not read its gate again answers: %v; want it to say so", err)
 	}
 }
+
+// A start whose documents still state a stand-in for a module that was
+// delivered and then withdrawn does not start, and says what to do. It did
+// not start before this branch either (the same two deliveries and boots on
+// main answer the same refusal), under a message that named no remedy: "a
+// sketch cannot replace it". A withdrawal is terminal, so the stand-in does
+// not come back: the operator removes it from the documents, or starts on a
+// new store. With the stand-in removed, the start starts.
+func TestAStartThatStillStatesAStandInForAWithdrawnDeliveryNamesTheRemedy(t *testing.T) {
+	o := testkit.NewOutliving(t)
+	o.Extra = []byte("modules:\n  - module: oracle\n    kinds: [{kind: oracle.answers, actions: [read]}]\n")
+	o.Launcher.Declare(testkit.Workload("oracle"))
+	signer, verifier := testkit.NewRelease(t, "local")
+	host := serve(t, o, signer, verifier)
+	if err := deliver(t, host, signer, "oracle", 2, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := deliver(t, host, signer, "oracle", 3, true); err != nil {
+		t.Fatal(err)
+	}
+	host.stop()
+	o.Stop()
+	_, err := o.BootBeside(t)
+	if err == nil {
+		t.Fatal("a start whose fixture states a stand-in for a withdrawn delivery started: the case would prove nothing of what it says")
+	}
+	for _, said := range []string{"oracle", "withdrawn", "terminal", "remove oracle from the fixture and the composition document", "new store"} {
+		if !strings.Contains(err.Error(), said) {
+			t.Fatalf("the start that does not start says %q, which does not say %q: the operator is told what happened and what to do", err, said)
+		}
+	}
+	o.Extra = nil
+	k, err := o.BootBeside(t)
+	if err != nil {
+		t.Fatalf("with the stand-in removed from the fixture, the start: %v", err)
+	}
+	if _, composed := k.State.Module("oracle"); composed {
+		t.Fatal("the withdrawn module is composed again")
+	}
+}
