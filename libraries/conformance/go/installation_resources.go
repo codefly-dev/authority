@@ -341,4 +341,112 @@ func (c *client) installationResources(t *testing.T, ctx context.Context, fixtur
 			t.Fatalf("a module page's create attached to %q, want its installation %s", got, id)
 		}
 	})
+	// DEL-REV-013, DEL-OTH-004. A's solution is delegated to by two people
+	// who hold A's admin role: Owner, an administrator of the organisation,
+	// and a member who is none. What the solution is issued from each
+	// delegation attaches, since each grantor holds create; it transfers the
+	// organisation's resource for the administrator alone, since a transfer
+	// is decided by what the capability's person holds now; and once a
+	// delegation is revoked its capability attaches and transfers nothing.
+	t.Run("an attachment and a transfer on a delegation's capability follow its grantor's holdings, and record nothing once the delegation is revoked", func(t *testing.T) {
+		if fixture.UnentitledToken == "" || fixture.DeliveryCredential == nil {
+			t.Fatal("required conformance fixture missing: a member holding no role (UnentitledToken)")
+		}
+		const attached, transferred, late, lateTransfer, theirs = "conformance-delegated-attached", "conformance-delegated-transferred", "conformance-delegated-late", "conformance-delegated-late-transfer", "conformance-delegated-member"
+		principal := c.installationOwnerByID(t, ctx, fixture, f.A.Installation)
+		member := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": fixture.UnentitledToken})
+		role := map[string]any{"organization_id": fixture.Organization, "installation_id": f.A.Installation, "role": "admin", "person_id": str(member, "person_id")}
+		c.must(t, owner, "host.installation.v1.InstallationService", "GrantRole", role)
+		var granted []string
+		t.Cleanup(func() {
+			for _, id := range granted {
+				_, _ = c.call(owner, "host.authority.v1.AuthorityService", "RevokeDelegation", map[string]any{"delegation_id": id})
+			}
+			_, _ = c.call(owner, "host.installation.v1.InstallationService", "RevokeRole", role)
+			for _, id := range []string{attached, transferred, late, lateTransfer, theirs} {
+				_, _ = c.call(ctx, "host.authority.v1.AuthorityService", "DetachResource", map[string]any{"actor": map[string]any{"credential": f.StoreCredential},
+					"organization_id": fixture.Organization, "resource_kind": f.Kind, "resource_id": id})
+			}
+		})
+		// delegated is what A's solution is issued from person's delegation
+		// of create and admin on A's data at the store.
+		delegated := func(person context.Context) (id string, capability protoreflect.Message) {
+			t.Helper()
+			d := c.must(t, person, "host.authority.v1.AuthorityService", "Delegate", map[string]any{"module": f.A.Solution, "purpose": "conformance: attach and transfer",
+				"scopes": []any{ownedBy(scopeAsk(f.Kind, []string{"admin", "create"}, nil), principal)}})
+			id = str(d, "delegation_id")
+			granted = append(granted, id)
+			capability, err := issue(map[string]any{"delegation": map[string]any{"delegation_id": id}, "actor": map[string]any{"credential": f.A.Credential},
+				"operation_binding_id": binding, "audience": f.Store})
+			if err != nil {
+				t.Fatalf("an issue from a delegation of create and admin to %s: %v", f.A.Solution, err)
+			}
+			return id, capability
+		}
+		transfer := func(capability protoreflect.Message, id string) (protoreflect.Message, error) {
+			return c.call(ctx, "host.authority.v1.AuthorityService", "AuthorizeTransfer", map[string]any{
+				"token": str(capability, "token"), "actor": map[string]any{"credential": f.StoreCredential},
+				"resource_kind": f.Kind, "resource_id": id, "from_owner_id": fixture.Organization, "to_principal_id": principal})
+		}
+		// owned is the ids A's user reads: exactly what A owns.
+		owned := func() []string {
+			t.Helper()
+			viewed, err := through(t, user, f.A)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, sc := range effectiveScopes(msg(viewed, "context")) {
+				if str(sc, "resource_kind") == f.Kind {
+					ids = append(ids, listStrings(sc, "resource_ids")...)
+				}
+			}
+			slices.Sort(ids)
+			return ids
+		}
+		before := owned()
+		id, held := delegated(owner)
+		_, membersHeld := delegated(as(ctx, member))
+
+		// While the delegation stands: each grantor holds create, so each
+		// capability attaches what it creates to A.
+		for resource, capability := range map[string]protoreflect.Message{attached: held, theirs: membersHeld} {
+			out, err := attach(str(capability, "token"), f.StoreCredential, resource)
+			if err != nil {
+				t.Fatalf("an attachment on a standing delegation's capability: %v", err)
+			}
+			if got := str(out, "installation_id"); got != f.A.Installation {
+				t.Fatalf("a resource created under a delegation to %s attached to %q, want %s", f.A.Solution, got, f.A.Installation)
+			}
+		}
+		// The transfer is the grantor's to make or not: the same ask, on the
+		// same delegated scopes, by an administrator and by a member who is none.
+		out, err := transfer(held, transferred)
+		if err != nil {
+			t.Fatalf("a transfer on the capability of a delegation an administrator of the organisation granted: %v", err)
+		}
+		if got := str(out, "principal_id"); got != principal {
+			t.Fatalf("the transfer answers owner %q, want %s", got, principal)
+		}
+		_, err = transfer(membersHeld, lateTransfer)
+		denied(t, "a transfer on the capability of a delegation granted by a member who is no administrator of the organisation", err, codes.PermissionDenied)
+		want := slices.Sorted(slices.Values(append(slices.Clone(before), attached, theirs, transferred)))
+		if got := owned(); !slices.Equal(got, want) {
+			t.Fatalf("after the attachments and the transfer %s owns %v, want %v", f.A.Installation, got, want)
+		}
+
+		c.must(t, owner, "host.authority.v1.AuthorityService", "RevokeDelegation", map[string]any{"delegation_id": id})
+
+		_, err = attach(str(held, "token"), f.StoreCredential, late)
+		denied(t, "an attachment on a revoked delegation's capability", err, codes.PermissionDenied)
+		_, err = transfer(held, lateTransfer)
+		denied(t, "a transfer on a revoked delegation's capability", err, codes.PermissionDenied)
+		if got := owned(); !slices.Equal(got, want) {
+			t.Fatalf("a refused attachment or transfer was recorded: %s owns %v, want %v", f.A.Installation, got, want)
+		}
+		// The other grantor's delegation stands, and still attaches.
+		if _, err := attach(str(membersHeld, "token"), f.StoreCredential, theirs); err != nil {
+			t.Fatalf("revoking one delegation refused an attachment on another's capability: %v", err)
+		}
+	})
 }
