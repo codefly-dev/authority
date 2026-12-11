@@ -240,6 +240,10 @@ func init() {
 			make: lenient(func(m memory, c *wireCall) bool { return seen(m, "RevokeDelegation") == 2 && checking(m, c, true) })},
 		wireFault{name: "admits what an issue racing a suspension obtained", want: "Suspend of the grantor racing issues from their delegation",
 			make: lenient(func(m memory, c *wireCall) bool { return suspended(m) && checking(m, c, false) })},
+		wireFault{name: "admits what an issue racing the revocation of the grantor's role obtained", want: "RevokeRole racing issues from the grantor's delegation",
+			make: lenient(func(m memory, c *wireCall) bool {
+				return since(m, "RevokeRole") && !since(m, "RevokeRole", "GrantRole") && checking(m, c, false)
+			})},
 	)
 }
 

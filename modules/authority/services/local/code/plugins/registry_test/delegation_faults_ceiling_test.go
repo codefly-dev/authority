@@ -65,6 +65,10 @@ func init() {
 	faults("delegation: once the role its grantor held the scopes by is revoked a delegation issues nothing",
 		wireFault{name: "issues from a delegation what its grantor held when they granted it", want: "an issue from a delegation whose grantor no longer holds the role",
 			make: lenient(func(m memory, c *wireCall) bool { return lost(m) && fromDelegation(c) })},
+		wireFault{name: "admits a delegation's capability after its grantor's role was revoked", want: "what the delegation issued before its grantor's role was revoked is still admitted",
+			make: lenient(func(m memory, c *wireCall) bool {
+				return lost(m) && c.method == "Check" && ofDelegation(m, c) && byFirstGrantor(m, m["delegated:"+presented(c)])
+			})},
 		wireFault{name: "admits a child of a delegation's capability after the grantor's role was revoked", want: "a child of what the delegation issued before its grantor's role",
 			make: lenient(func(m memory, c *wireCall) bool { return lost(m) && c.method == "Check" && ofChild(m, c) })},
 		wireFault{name: "issues a hop on a delegation's capability after the grantor's role was revoked", want: "a hop is issued on a delegation's capability whose grantor's role was revoked",
