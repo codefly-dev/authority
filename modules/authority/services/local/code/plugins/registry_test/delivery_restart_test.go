@@ -331,8 +331,11 @@ func TestAStartThatCannotReadItsKeptDeliveriesAgainRefusesTheirModulesAndServesT
 	if _, err := k.State.VerifyWorkload(context.Background(), k.Credential(t, module)); err == nil {
 		t.Fatal("a workload of a module whose kept delivery was not read again is verified")
 	}
-	if _, err := k.Issuer.Check(context.Background(), "any", module, ""); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
-		t.Fatalf("a check at the module of a kept delivery nothing read again: %v", err)
+	if err := o.CheckAt(t, k, module); !testkit.NotServed(err) || !strings.Contains(err.Error(), "held from an earlier start") {
+		t.Fatalf("a check of a capability at the module of a kept delivery nothing read again: %v", err)
+	}
+	if _, err := k.Issuer.Check(context.Background(), "any", module, ""); err == nil || testkit.NotServed(err) {
+		t.Fatalf("a check of a token that proves nothing at that module: %v; want it refused and told nothing of the module", err)
 	}
 	// Everything else is served.
 	if err := k.State.RefusedModule("records"); err != nil {

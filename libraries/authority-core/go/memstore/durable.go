@@ -636,9 +636,13 @@ type MemoryJournal struct {
 	FailAfterApply error
 	// FailLoad, when set, fails every read.
 	FailLoad error
-	// FailOn, when set, is asked before each commit, counted from 1 since it
-	// was set, and refuses the commit with what it answers, applying
-	// nothing: a store that takes some commits and then none.
+	// FailOn, when set, is asked before each commit and refuses the commit
+	// with what it answers, applying nothing: a store that takes some
+	// commits and then none. The commit it is handed is counted from 1
+	// since the last commit made while FailOn was nil, NOT since FailOn was
+	// set: set twice with no commit between, the second one's count goes
+	// on from the first's. A test that cuts more than once sets it through
+	// FailFrom, which counts for itself.
 	FailOn  func(commit int) error
 	commits int
 	// OnCommit, when set, is called as each commit begins, before anything
@@ -704,6 +708,28 @@ func (j *MemoryJournal) Lose(cause error) {
 	j.mu.Unlock()
 	if lost != nil {
 		lost(cause)
+	}
+}
+
+// FailFrom refuses every commit from the one numbered commit on, counted
+// from 1 from this call, with cause: a process that dies at that commit. It
+// counts for itself, so one cut that follows another with no commit taken
+// between them is cut where it says, and not at its first commit. A commit
+// of zero or less cuts nothing and clears FailOn.
+func (j *MemoryJournal) FailFrom(commit int, cause error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if commit <= 0 {
+		j.FailOn = nil
+		return
+	}
+	n := 0
+	j.FailOn = func(int) error {
+		n++
+		if n >= commit {
+			return cause
+		}
+		return nil
 	}
 }
 

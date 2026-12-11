@@ -25,16 +25,16 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
       "directory": "libraries/authority-client/go",
-      "released": "v0.5.0",
+      "released": "v0.5.1",
       "next": "v0.5.1",
-      "carries": "two proto comments, regenerated; no wire or API change"
+      "tree": "sha256:7de75440acd9a62a75f6e76bf1bde9583a8f2e49802920e4169e88e62bed3882"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
-      "released": "v0.5.0",
+      "released": "v0.5.1",
       "next": "v0.5.1",
-      "carries": "a fix: a module that answers before the hop has relayed the request is still the one whose status or reply the caller is told"
+      "tree": "sha256:4788aa1422497f4639389a13e735a119fa9c7a07ea9fd3f4838bdfc023a69aa5"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/fixture-composition/go",
@@ -46,16 +46,16 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
-      "released": "v0.5.0",
-      "next": "v0.6.0",
-      "carries": "new API: the access journal hook and what it is handed (Config.Journal, EndInstallationGrants, GrantIDsDigest, Event.Ended), the unserved-module rule (Config.Unserved, SourceModules); storetest lists expired grants by subject"
+      "released": "v0.6.0",
+      "next": "v0.6.1",
+      "carries": "revocation ends capabilities held through binding modules and unreadable delegations are concealed"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
-      "released": "v0.2.0",
-      "next": "v0.3.0",
-      "carries": "new required cases (per-person revocation, team membership, an unserved module); a refusal is held to its code and to a reason only where the contract states one; the production second-process case admits replicas"
+      "released": "v0.3.0",
+      "next": "v0.4.0",
+      "carries": "required delegation cases and artifact fixture fields"
     }
   ]
 }

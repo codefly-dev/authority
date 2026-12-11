@@ -155,3 +155,27 @@ func told(what string, a, b error, named ...string) error {
 	}
 	return nil
 }
+
+// differentRefusal holds two refusals to not being one answer: where the
+// codes are the same, the words differ once what each request named is taken
+// out. It is how a case holds that a host does not answer one refusal with
+// another's reason (a module not served told its delegation was revoked)
+// without requiring any wording: only that the two are not said alike.
+func differentRefusal(t testing.TB, what string, a, b error, named ...string) {
+	t.Helper()
+	said := func(err error) string {
+		text := status.Convert(err).Message()
+		for _, name := range named {
+			if name != "" {
+				text = strings.ReplaceAll(text, name, "…")
+			}
+		}
+		return text
+	}
+	if a == nil || b == nil {
+		t.Fatalf("%s: one of the two was not refused at all: %v, %v", what, a, b)
+	}
+	if status.Code(a) == status.Code(b) && said(a) == said(b) {
+		t.Fatalf("%s: the two are answered alike, %s: %s", what, status.Code(a), said(a))
+	}
+}

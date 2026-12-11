@@ -44,6 +44,8 @@ Tags to push after the merge, in this order, each only once every one above it e
 
 1. ` + "`libraries/client/go/v0.5.1`" + `
 2. ` + "`libraries/hop/go/v0.6.0`" + `
+
+Then the record, at once and before any other pull request merges: in ` + "`docs/release-order.json`" + ` each of these becomes ` + "`released`" + ` (with ` + "`next`" + ` equal to it, its ` + "`carries`" + ` removed and its ` + "`tree`" + ` recorded), and this account is written again from it (` + "`go run ./cmd/releaseorder -write`" + ` in ` + "`tools/packagegate`" + `). From the first tag pushed until that pull request lands, the package gate fails every pull request, on purpose: a version recorded as to come is a tag already (` + "`TestTheVersionsTheReleaseOrderNamesAreHeldToTheRepositorysTags`" + `). So the tags are pushed when nothing else is waiting to merge, and the record is the next thing merged; a pull request open meanwhile is rebased on it.
 `
 	readme := func(before, block, after string) string {
 		return "# a repository\n\n`libraries/hop/go/v9.9.9` was a tag long ago, and is no part of the account.\n\n" +

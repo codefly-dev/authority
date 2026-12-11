@@ -215,7 +215,9 @@ var endProcess = os.Exit
 
 // runSigner creates an ephemeral Work Context signing key for the selected
 // local profile. An invalid or unavailable algorithm prevents issuer startup.
-func runSigner(algorithm string) (crypto.Signer, error) {
+// A variable so that a test of the service can hold the key a start signs
+// with, and present the start a capability it will find authentic.
+var runSigner = func(algorithm string) (crypto.Signer, error) {
 	switch algorithm {
 	case workcontext.Algorithm:
 		_, signer, err := ed25519.GenerateKey(rand.Reader)
@@ -452,7 +454,14 @@ func configureLocalAuthority(ctx context.Context, _ *adapters.Configuration) (Cl
 	// each whose kept delivery did not read. Refusing to start would take
 	// every organisation down with them; they are named instead.
 	for _, module := range st.UnreadModules() {
-		w.Error("module " + module + " is held from an earlier start and this start has not read it again: it is refused (nothing is issued or checked at it, its workloads are not verified, and nothing it obtained is admitted) until a start reads its kept delivery again (" + delivery.TrustAnchorEnvironment + " names the trust directory, which must still pin a release key the delivery verifies under) or the module is delivered again; every other module is served")
+		// The reason names what would read the module again: its kept
+		// delivery (the trust directory) for a delivered module, the fixture or composition
+		// document for a stand-in, which has no delivery.
+		why := "it is held from an earlier start and this start has not read it again"
+		if refusal := st.RefusedModule(module); refusal != nil {
+			why = refusal.Error()
+		}
+		w.Error("module " + module + " is refused (nothing is issued or checked at it, its workloads are not verified, and nothing it obtained is admitted): " + why + "; for a delivered module, " + delivery.TrustAnchorEnvironment + " names the trust directory; every other module is served")
 	}
 	booted = true
 	return clean, nil

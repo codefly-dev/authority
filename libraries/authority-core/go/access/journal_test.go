@@ -475,3 +475,56 @@ func TestTheDigestOfTheGrantsAnUninstallEndsDoesNotDependOnTheStoresOrder(t *tes
 		t.Fatalf("bytewise order puts digits, then upper case, then lower: got … %s, %s", sorted[len(sorted)-2], sorted[len(sorted)-1])
 	}
 }
+
+// A record's lists line up entry for entry whatever the names hold. A
+// resource id may hold a comma (decide.ValidResourceID refuses none), and so
+// may a subject's id: joined bare, the references of two grants read as
+// three, and nothing said which id went with which reference. Each list is
+// written by JoinNames and read back by SplitNames; a name with no comma
+// and no percent sign is written as it always was.
+func TestAJournalRecordsListsLineUpWhenANameHoldsAComma(t *testing.T) {
+	store := memstore.New()
+	ctx := context.Background()
+	const installation = "acme/holder"
+	subject := domain.AccessSubject{Kind: domain.AccessInstallation, ID: installation}
+	resources := []string{"q3,final", "plain", "50%,off", "100%25"}
+	var recorded []domain.Event
+	if err := store.WriteAccess(ctx, func(tx access.Tx) error {
+		for n, resource := range resources {
+			g := domain.AccessGrant{ID: fmt.Sprintf("grant-%d", n), AccessKey: domain.AccessKey{Organization: acme, Kind: "doc", ResourceID: resource, Subject: subject}, Actions: []string{"read"}}
+			if err := tx.PutAccessGrant(g); err != nil {
+				return err
+			}
+		}
+		_, err := access.EndInstallationGrants(ctx, tx, func(_ context.Context, _ access.Tx, e domain.Event) error {
+			recorded = append(recorded, e)
+			return nil
+		}, acme, installation, "alex")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(recorded) != 1 {
+		t.Fatalf("%d records", len(recorded))
+	}
+	e := recorded[0]
+	ids, references := access.SplitNames(e.Detail["grant_ids"]), access.SplitNames(e.Detail["references"])
+	if len(ids) != len(resources) || len(references) != len(resources) || e.Detail["grants"] != strconv.Itoa(len(resources)) {
+		t.Fatalf("a record of %d grants names %d ids and %d references (%q): the lists do not line up", len(resources), len(ids), len(references), e.Detail["references"])
+	}
+	for i, id := range ids {
+		var n int
+		if _, err := fmt.Sscanf(id, "grant-%d", &n); err != nil || references[i] != "doc/"+resources[n] {
+			t.Fatalf("grant %s is named beside the reference %q; it was on %q", id, references[i], "doc/"+resources[n])
+		}
+	}
+	// Ordinary names are written as they always were.
+	if got := access.JoinNames([]string{"doc/da", "doc/db@v1"}); got != "doc/da,doc/db@v1" {
+		t.Fatalf("names with no comma are written %q", got)
+	}
+	for _, names := range [][]string{nil, {"a"}, {"a,b", "c"}, {"%2C", ",", "%"}, {"person:smith, jane", "person:carol"}} {
+		if got := access.SplitNames(access.JoinNames(names)); !slices.Equal(got, names) {
+			t.Fatalf("%q is read back as %q", names, got)
+		}
+	}
+}

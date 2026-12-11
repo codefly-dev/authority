@@ -51,6 +51,11 @@ func (s *Service) IssueInstallationStep(ctx context.Context, attempt Installatio
 	if src.attempt != attempt {
 		return Issued{}, domain.NotNow("installation step attempt changed")
 	}
+	// Nothing is set up at a module this host does not serve (unserved.go):
+	// read off the attempt the store holds, never the claimant's copy.
+	if err := s.ServedModule(ctx, src.attempt.Target); err != nil {
+		return Issued{}, err
+	}
 	minter := *s.minter()
 	minter.Seals = src
 	minter.Now = func() time.Time { return now }
@@ -89,12 +94,19 @@ func (s *Service) VerifyInstallationStep(ctx context.Context, token, audience st
 	if err != nil {
 		return nil, 0, err
 	}
-	inspector := workcontext.Inspector{Issuer: v.Issuer, Keys: v.Keys, Now: v.Now}
+	inspector := inspectorOf(v)
 	if _, err := inspector.Inspect(token, audience); err != nil {
 		return nil, 0, err
 	}
 	decoded, err := workcontext.Decode(token)
 	if err != nil {
+		return nil, 0, err
+	}
+	// The token is authentic at this audience: a module this host does not
+	// serve is set up no more than it is checked (unserved.go). The setup
+	// path never enters ordinary verification, so the rule is applied here,
+	// to the audience and, below, to the installation's target.
+	if err := s.ServedModule(ctx, audience); err != nil {
 		return nil, 0, err
 	}
 	// Inspection authenticates the lookup key but grants nothing. Core's full
@@ -105,6 +117,9 @@ func (s *Service) VerifyInstallationStep(ctx context.Context, token, audience st
 		return nil, 0, err
 	}
 	a := src.attempt
+	if err := s.ServedModule(ctx, a.Target); err != nil {
+		return nil, 0, err
+	}
 	if audience == "" || audience != a.TargetID || wc.GetTenantId() != a.Organization || wc.GetOrganizationId() != a.Organization ||
 		wc.GetOwnerPrincipalId() != src.principal || wc.GetOwnerPrincipalKind() != "service" || wc.GetTaskId() != a.Consent.OperationID ||
 		len(wc.GetActorChain()) != 0 || len(wc.GetAuthorityScopes()) != 1 || !proto.Equal(wc.GetAuthorityScopes()[0], stepScope(a.InstallationID)) ||

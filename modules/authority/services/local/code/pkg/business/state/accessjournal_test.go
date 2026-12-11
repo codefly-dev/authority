@@ -188,6 +188,7 @@ func TestAFullAccessJournalAddsLessThanItsBudgetToEveryCommit(t *testing.T) {
 	huge := func(n int) domain.Event {
 		long := strings.Repeat("n", 4096)
 		return domain.Event{Kind: domain.AccessForgotten, Organization: long, Actor: long, Subject: fmt.Sprintf("%s-%d", long, n),
+			Ended:  []domain.AccessGrant{{ID: "0badf00d-0000-4000-8000-000000000000"}},
 			Detail: map[string]string{"grants": "100000", "grant_ids": strings.Repeat("0badf00d-0000-4000-8000-000000000000,", 100_000)}}
 	}
 	for name, change := range map[string]func(int) domain.Event{"ordinary changes": ordinary, "the largest changes kept whole": largest, "changes far too large to keep whole": huge} {
@@ -231,5 +232,42 @@ func TestAChangeTooLargeToKeepWholeIsKeptInShortWithItsDigest(t *testing.T) {
 	if got.Kind != large.Kind || got.Organization != "acme" || got.Actor != "alex" || got.Subject != "acme/holder" ||
 		got.Detail["kept_in_short"] != "true" || got.Detail["bytes"] != strconv.Itoa(len(data)) || got.Detail["sha256"] != hex.EncodeToString(digest[:]) || got.Detail["grant_ids"] != "" {
 		t.Fatalf("a change of %d bytes is kept as %+v", len(data), got)
+	}
+}
+
+// An uninstall that ends a dozen grants is already too large to keep whole
+// here, far below the 256 grants the core's record names. Kept in short it
+// named no grant and said nothing of them. It says how many ended and
+// carries the digest of their ids, as the core's own record does past its
+// limit, so anyone holding the ids can hold them to it.
+func TestAnUninstallKeptInShortSaysHowManyGrantsEndedAndCarriesTheirDigest(t *testing.T) {
+	store := memstore.New()
+	var ended []domain.AccessGrant
+	var ids, references []string
+	for n := range 12 {
+		g := domain.AccessGrant{ID: fmt.Sprintf("0badf00d-0000-4000-8000-%012d", n), AccessKey: domain.AccessKey{Organization: "acme", Kind: "doc", ResourceID: fmt.Sprintf("resource-%02d", n)}}
+		ended, ids, references = append(ended, g), append(ids, g.ID), append(references, "doc/"+g.ResourceID)
+	}
+	e := domain.Event{Kind: domain.AccessForgotten, Organization: "acme", Actor: "alex", Subject: "acme/holder", Ended: ended,
+		Detail: map[string]string{"reason": string(domain.InstallationUninstalled), "grants": "12", "grant_ids": access.JoinNames(ids), "references": access.JoinNames(references)}}
+	if data, _ := json.Marshal(e); len(data) <= AccessChangeMaxBytes || len(ended) >= access.JournaledGrantsLimit {
+		t.Fatalf("an uninstall of %d grants is %d bytes: within the limit, the case would prove nothing", len(ended), len(data))
+	}
+	if err := journalAccessChange(store, e); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := (&State{store: store}).AccessChanges()
+	if err != nil || len(changes) != 1 {
+		t.Fatalf("%d changes, %v", len(changes), err)
+	}
+	got := changes[0].Detail
+	if got["kept_in_short"] != "true" || got["grant_ids"] != "" {
+		t.Fatalf("the uninstall is kept as %+v", got)
+	}
+	if got["grants"] != "12" || got["grant_ids_sha256"] != access.GrantIDsDigest(ids) {
+		t.Fatalf("kept in short, an uninstall of 12 grants says grants=%q and carries the digest %q; want 12 and %s", got["grants"], got["grant_ids_sha256"], access.GrantIDsDigest(ids))
+	}
+	if data, _ := json.Marshal(changes[0]); len(data) > AccessChangeMaxBytes {
+		t.Fatalf("the short form is %d bytes, over the %d a change takes", len(data), AccessChangeMaxBytes)
 	}
 }

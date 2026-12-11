@@ -145,9 +145,18 @@ func (s *Service) RevokeDelegation(ctx context.Context, who Person, id string) (
 
 // Delegation reads one delegation for its module or its grantor; anyone else
 // learns nothing, not even that it exists. Exactly one of who and module is set.
+// A module this host does not serve reads none, its own included.
 func (s *Service) Delegation(ctx context.Context, id string, who *Person, module *Workload) (domain.Delegation, error) {
 	var d domain.Delegation
 	err := s.store.Read(ctx, func(tx Tx) error {
+		// A module asks on its workload credential alone: one this host
+		// does not serve is answered nothing on it, whatever it names
+		// (unserved.go).
+		if module != nil {
+			if err := s.unservedModule(tx, module.Module); err != nil {
+				return err
+			}
+		}
 		var err error
 		d, err = tx.Delegation(id)
 		switch {
@@ -306,7 +315,14 @@ func (s *Service) issueForDelegation(ctx context.Context, id string, actor Workl
 	if err != nil {
 		return Issued{}, err
 	}
-	if again, err := s.Delegation(ctx, id, nil, &actor); errors.Is(err, domain.ErrSuspended) {
+	// Read again as the module, once the capability is signed. Two refusals
+	// of that read are the caller's true answer and are passed on as they
+	// are, to the caller and to the decision recorded: a suspension, and
+	// the module not being served (unserved.go), which that read refuses
+	// too. Rewritten as "revoked or expired", an unserved module's issue on
+	// a delegation that stands told both of a revocation that never
+	// happened.
+	if again, err := s.Delegation(ctx, id, nil, &actor); errors.Is(err, domain.ErrSuspended) || errors.Is(err, errUnserved) {
 		return Issued{}, err
 	} else if err != nil || !again.Active(s.cfg.Clock()) {
 		return Issued{}, domain.Refuse("delegation %s is revoked or expired", id)

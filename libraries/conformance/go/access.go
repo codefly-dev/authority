@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codefly-dev/authority/libraries/authority-client/go/enforce"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -62,6 +63,12 @@ type AccessCase struct {
 	InstalledRead  *InstalledReadCase
 	MinRevision    bool
 	Lag            func(t *testing.T) (catchUp func())
+	// ListInProcess is EnforcementCase.ListInProcess, the same hook: it
+	// lists module for the in-process enforcement profile, or stops listing
+	// it. The suite delivers B under that profile and, in H25, stops the
+	// host serving it: the one way every host has to stop serving a
+	// composed module without withdrawing it.
+	ListInProcess func(ctx context.Context, module string, listed bool) error
 }
 
 // InstalledReadCase is a host's installed-content read: Issue answers a Work
@@ -139,10 +146,10 @@ func newAccessSuite(t *testing.T, conn grpc.ClientConnInterface, descriptors []b
 		t.Fatalf("required conformance fixture missing: %s", problem)
 	}
 	if f.Uninstall == nil || f.RemoveFromOrganization == nil || f.SignManifest == nil || f.SignAuthority == nil ||
-		f.DeliveryCredential == nil || f.OtherOrganization == "" || f.Team == "" || f.Kind == "" || f.CollectionKind == "" || f.CollectionKind == f.Kind ||
+		f.ListInProcess == nil || f.DeliveryCredential == nil || f.OtherOrganization == "" || f.Team == "" || f.Kind == "" || f.CollectionKind == "" || f.CollectionKind == f.Kind ||
 		f.Store == "" || f.StoreCredential == "" || f.C.Solution == "" ||
 		slices.Contains([]string{f.Admin, f.UserHolder, f.Author, f.Member, f.AdminHolder, f.TeamMember, f.TeamLeaver, f.OrgLeaver, f.Reader, f.OtherAdmin, f.OtherMember}, "") {
-		t.Fatal("required conformance fixture missing: access case")
+		t.Fatal("required conformance fixture missing: access case (ListInProcess, the host's listing of the in-process enforcement profile, is part of it since 2026-12-11)")
 	}
 	ctx := context.Background()
 	as := &accessSuite{f: f, principalSuite: &principalSuite{c: c, f: f.SolutionPrincipalCase, ctx: ctx, sessions: map[string]protoreflect.Message{},
@@ -174,6 +181,11 @@ func (as *accessSuite) deliver(t *testing.T) {
 	}, 0); err != nil {
 		t.Fatalf("deliver %s: %v", f.Store, err)
 	}
+	// B is held under the in-process profile, which the host lists for it:
+	// H25 stops the host serving it.
+	if err := f.ListInProcess(as.ctx, f.B.Solution, true); err != nil {
+		t.Fatalf("ListInProcess(%s, true): %v", f.B.Solution, err)
+	}
 	for _, s := range []SolutionUnderTest{f.A, f.B} {
 		as.deliverSolution(t, s, f.Generation, []string{"read", "share"}, false)
 	}
@@ -192,7 +204,7 @@ func (as *accessSuite) deliverSolution(t *testing.T, s SolutionUnderTest, genera
 	if reader {
 		bindings = append(bindings, solutionhost.AuthorityBinding{ID: "reader", Audience: f.Store, Operations: map[string][]string{"invoke": {f.Kind + ":read"}}})
 	}
-	if _, err := as.c.deliver(as.ctx, as.delivery(), s.Solution, "solution", generation, []string{own}, map[string]any{
+	document := map[string]any{
 		"installation_role": "solution",
 		"owner_aware":       true,
 		"scope_ceilings":    []any{scopeAsk(own, []string{"read", "write"}, nil)},
@@ -201,7 +213,11 @@ func (as *accessSuite) deliverSolution(t *testing.T, s SolutionUnderTest, genera
 			map[string]any{"name": "admin", "scopes": []any{scopeAsk(own, []string{"read", "write"}, nil), scopeAsk(f.Kind, documents, nil), scopeAsk(f.CollectionKind, collections, nil)}},
 			map[string]any{"name": "user", "scopes": []any{scopeAsk(own, []string{"read"}, nil), scopeAsk(f.Kind, user, nil)}},
 		},
-	}, 0, bindings...); err != nil {
+	}
+	if s == f.B {
+		document["enforcement"] = enforce.InProcess
+	}
+	if _, err := as.c.deliver(as.ctx, as.delivery(), s.Solution, "solution", generation, []string{own}, document, 0, bindings...); err != nil {
 		t.Fatalf("deliver %s: %v", s.Solution, err)
 	}
 }
