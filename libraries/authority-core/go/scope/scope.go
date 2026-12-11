@@ -7,6 +7,7 @@ package scope
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -345,6 +346,15 @@ func Same(a, b []*basev1.WorkScopeV1) bool {
 // Owned is scopes selecting only owner's resources: the shape every scope a
 // solution's role grants takes, on the data its principal owns. An empty owner
 // would select every owner's resources, so it is refused, never rendered.
+//
+// A row that already names ANOTHER owner is refused too, by name. Owned
+// narrows: it is the meet of scopes with everything owner holds, and what
+// another owner holds is no part of that, so the row could only be dropped
+// (silently, and whoever wrote it believes it was granted) or written as
+// this owner's, which is what it did: a row of v's came back as u's.
+// Neither is an answer to give a caller, and none should ask: Owned is
+// handed role declarations, which a manifest may not write an owner into.
+// A row naming owner itself is kept as it is.
 func Owned(scopes []*basev1.WorkScopeV1, owner string) ([]*basev1.WorkScopeV1, error) {
 	if owner == "" {
 		return nil, errors.New("scope: an owner-selected scope names its owner; an empty owner would select every owner's resources")
@@ -354,6 +364,9 @@ func Owned(scopes []*basev1.WorkScopeV1, owner string) ([]*basev1.WorkScopeV1, e
 		// A nil row is nothing, as it is to Normalize and Intersect.
 		if sc == nil {
 			continue
+		}
+		if held := sc.GetResourceOwnerId(); held != "" && held != owner {
+			return nil, fmt.Errorf("scope: a row of %q is held by owner %q and cannot be selected to owner %q: a scope is narrowed to its owner, never handed to another", sc.GetResourceKind(), held, owner)
 		}
 		c := proto.CloneOf(sc)
 		c.ResourceOwnerId = owner

@@ -240,18 +240,19 @@ func checkLaws(l law, a, b, c []*basev1.WorkScopeV1) {
 			"Attenuates=%v ScopesAttenuate=%v; %s", scope.Attenuates(a, b), core.ScopesAttenuate(a, b), inputs)
 	}
 
-	// An owner selection only narrows the rows it is meant for: those naming
-	// no owner, or that owner. (A row another owner holds is re-owned, not
-	// emptied: TestKnownDeviationOwnedReownsAnotherOwnersRow.)
-	var mine []*basev1.WorkScopeV1
-	for _, sc := range a {
-		if sc.GetResourceOwnerId() == "" || sc.GetResourceOwnerId() == "u" {
-			mine = append(mine, sc)
-		}
+	// An owner selection only narrows, and refuses what it cannot narrow: a
+	// row another owner holds. On every other list it is the meet with
+	// everything that owner holds.
+	foreign := slices.ContainsFunc(a, func(sc *basev1.WorkScopeV1) bool {
+		return sc != nil && sc.GetResourceOwnerId() != "" && sc.GetResourceOwnerId() != "u"
+	})
+	owned, err := scope.Owned(a, "u")
+	if foreign {
+		l.holds("Owned refuses a row another owner holds", err != nil && owned == nil, "Owned=%s: %v; %s", show(owned), err, inputs)
+	} else {
+		l.holds("Owned never widens", err == nil && within(meaning(owned), meaning(a)), "Owned=%s of %s: %v; %s", show(owned), show(a), err, inputs)
+		l.holds("Owned is the meet with the owner's whole reach", maps.Equal(meaning(owned), both(meaning(a), ownerReach("u"))), "Owned=%s of %s; %s", show(owned), show(a), inputs)
 	}
-	owned, err := scope.Owned(mine, "u")
-	l.holds("Owned never widens", err == nil && within(meaning(owned), meaning(mine)), "Owned=%s of %s: %v; %s", show(owned), show(mine), err, inputs)
-	l.holds("Owned is the meet with the owner's whole reach", maps.Equal(meaning(owned), both(meaning(mine), ownerReach("u"))), "Owned=%s of %s; %s", show(owned), show(mine), inputs)
 
 	// Limits: c is a parent's authority, b one hop's grant under it.
 	parent := &basev1.WorkContextV1{AuthorityScopes: c, ActorChain: []*basev1.WorkActorV1{{GrantedScopes: b}}}
@@ -374,6 +375,7 @@ func TestScopeLawsOnGeneratedScopes(t *testing.T) {
 	}
 	// A conditional law that never met its condition proved nothing.
 	for _, name := range []string{"the issuer and the verifier agree on attenuation", "Intersect is the greatest lower bound", "Attenuates is transitive", "a hop is within every ancestor's limit", "a limit is never widened", "a kind gone through and not carried is denied",
+		"Owned refuses a row another owner holds", "Owned never widens",
 		"a meet that is the narrower side row for row is within the wider", "within, the meet writes only its operands' own rows",
 		"within a wider side holding no row of its own inside, the meet is the narrower side row for row"} {
 		if l.seen[name] < 300 {
@@ -407,22 +409,20 @@ func TestOwnedReadsANilRowAsNothing(t *testing.T) {
 	}
 }
 
-// KNOWN DEVIATION, found by "Owned never widens" and not changed here: Owned
-// writes its owner onto every row, so a row ANOTHER owner holds comes back as
-// this owner's. Read as a narrowing (the meet with "everything u owns") the
-// answer would be nothing. No caller can reach it today: Owned is given role
-// declarations, which a manifest may not write an owner into
-// (decide/manifest.go), so this is an unguarded precondition, not a live
-// widening. It asserts the behaviour IS PRESENT and fails when it changes.
-func TestKnownDeviationOwnedReownsAnotherOwnersRow(t *testing.T) {
-	owned, err := scope.Owned([]*basev1.WorkScopeV1{sc("doc", "v", []string{"read"})}, "u")
-	if err != nil {
-		t.Fatal(err)
+// Found by "Owned never widens", and fixed: Owned wrote its owner onto every
+// row, so a row ANOTHER owner holds came back as this owner's. It is refused
+// by name; a row of the owner's own, and an owner-blind row, are selected as
+// before. The minimised input.
+func TestOwnedRefusesARowAnotherOwnerHolds(t *testing.T) {
+	owned, err := scope.Owned([]*basev1.WorkScopeV1{sc("doc", "", []string{"read"}), sc("doc", "v", []string{"read"})}, "u")
+	if err == nil || owned != nil || !strings.Contains(err.Error(), `held by owner "v"`) {
+		t.Fatalf("Owned([doc read, doc@v read], u) = %s, %v", show(owned), err)
 	}
-	if len(owned) != 1 || owned[0].GetResourceOwnerId() != "u" {
-		t.Fatalf("Owned no longer re-owns another owner's row (%v): delete this test and let \"Owned never widens\" read every row", owned)
+	owned, err = scope.Owned([]*basev1.WorkScopeV1{sc("doc", "", []string{"read"}), sc("doc", "u", []string{"write"}, "x")}, "u")
+	want := []*basev1.WorkScopeV1{sc("doc", "u", []string{"read"}), sc("doc", "u", []string{"write"}, "x")}
+	if err != nil || !scope.Same(owned, want) {
+		t.Fatalf("Owned([doc read, doc@u write {x}], u) = %s, %v", show(owned), err)
 	}
-	t.Logf("KNOWN DEVIATION (not changed here): Owned([doc@v read], u) = %s", show(owned))
 }
 
 // Found by stating the laws row for row, and fixed: Intersect wrote out rows
