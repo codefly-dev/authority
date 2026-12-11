@@ -13,4 +13,8 @@ func (c *client) delegationCases(t *testing.T, ctx context.Context, f Fixture) {
 	c.delegationRevoked(t, ctx, f)
 	c.delegationCeiling(t, ctx, f)
 	c.delegationGranting(t, ctx, f)
+	c.delegationGrantor(t, ctx, f)
+	c.delegationDelegate(t, ctx, f)
+	c.delegationIsolation(t, ctx, f)
+	c.delegationLifetime(t, ctx, f)
 }
