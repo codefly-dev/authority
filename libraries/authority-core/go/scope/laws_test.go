@@ -185,7 +185,10 @@ func checkLaws(l law, a, b, c []*basev1.WorkScopeV1) {
 	l.holds("Intersect is commutative", scope.Same(ab, ba), "Intersect(a,b)=%s Intersect(b,a)=%s; %s", show(ab), show(ba), inputs)
 	left, right := scope.Intersect(ab, c), scope.Intersect(a, scope.Intersect(b, c))
 	l.holds("Intersect is associative in meaning", maps.Equal(meaning(left), meaning(right)), "(a∩b)∩c=%s a∩(b∩c)=%s; %s", show(left), show(right), inputs)
-	l.holds("Intersect is idempotent in meaning", maps.Equal(meaning(scope.Intersect(a, a)), meaning(a)), "Intersect(a,a)=%s; %s", show(scope.Intersect(a, a)), inputs)
+	// Idempotent row for row: a meets itself as its own normal form, and a
+	// meet meets itself as itself.
+	l.holds("Intersect is idempotent", scope.Same(scope.Intersect(a, a), scope.Normalize(a)), "Intersect(a,a)=%s Normalize(a)=%s; %s", show(scope.Intersect(a, a)), show(scope.Normalize(a)), inputs)
+	l.holds("a meet meets itself as itself", scope.Same(scope.Intersect(ab, ab), ab), "Intersect(a,b)=%s, with itself %s; %s", show(ab), show(scope.Intersect(ab, ab)), inputs)
 	l.holds("Intersect is a lower bound", scope.Attenuates(ab, a) && scope.Attenuates(ab, b), "Intersect(a,b)=%s; %s", show(ab), inputs)
 	if scope.Attenuates(c, a) && scope.Attenuates(c, b) {
 		l.holds("Intersect is the greatest lower bound", scope.Attenuates(c, ab), "Intersect(a,b)=%s; %s", show(ab), inputs)
@@ -200,6 +203,28 @@ func checkLaws(l law, a, b, c []*basev1.WorkScopeV1) {
 	}
 	l.holds("Attenuates iff the meet is the narrower side, in meaning",
 		scope.Attenuates(a, b) == maps.Equal(meaning(ab), meaning(a)), "Attenuates(a,b)=%v Intersect(a,b)=%s; %s", scope.Attenuates(a, b), show(ab), inputs)
+	// Row for row, as far as it can hold (TestTheMeetIsNotAlwaysTheNarrowerSideRowForRow
+	// says why it cannot hold always). A meet that IS the narrower side's
+	// normal form proves attenuation; and when a is within b, the meet
+	// manufactures nothing: every row of it is a row of a or of b, at that
+	// row's own kind, owner and action, selecting no more than they do.
+	if scope.Same(ab, scope.Normalize(a)) {
+		l.holds("a meet that is the narrower side row for row is within the wider", scope.Attenuates(a, b), "Intersect(a,b)=%s; %s", show(ab), inputs)
+	}
+	if scope.Attenuates(a, b) {
+		for _, row := range ab {
+			for _, action := range row.GetActions() {
+				one := []*basev1.WorkScopeV1{sc(row.GetResourceKind(), row.GetResourceOwnerId(), []string{action}, row.GetResourceIds()...)}
+				own := append(exactly(a, row.GetResourceKind(), row.GetResourceOwnerId(), action), exactly(b, row.GetResourceKind(), row.GetResourceOwnerId(), action)...)
+				l.holds("within, the meet writes only its operands' own rows", len(own) > 0 && scope.Attenuates(one, own),
+					"Intersect(a,b)=%s holds %s, which neither a nor b holds at that kind, owner and action; %s", show(ab), show(one), inputs)
+			}
+		}
+		if plainOver(a, b) {
+			l.holds("within a wider side holding no row of its own inside, the meet is the narrower side row for row", scope.Same(ab, scope.Normalize(a)),
+				"Intersect(a,b)=%s Normalize(a)=%s; %s", show(ab), show(scope.Normalize(a)), inputs)
+		}
+	}
 	l.holds("Attenuates reads normalized and raw rows alike", scope.Attenuates(scope.Normalize(a), b) == scope.Attenuates(a, b) &&
 		scope.Attenuates(a, scope.Normalize(b)) == scope.Attenuates(a, b), "%s", inputs)
 
@@ -239,6 +264,39 @@ func checkLaws(l law, a, b, c []*basev1.WorkScopeV1) {
 		l.holds("a limit is within every set that constrained its kind", within(meaning(bound), meaning(ofKind(c, kind))) || len(ofKind(c, kind)) == 0,
 			"kind %q limit=%s; %s", kind, show(bound), inputs)
 	}
+}
+
+// exactly is the rows of list at exactly this kind, owner and action, as
+// rows of that action alone: no owner-blind row for an owner, no AnyAction
+// row for an action.
+func exactly(list []*basev1.WorkScopeV1, kind, owner, action string) []*basev1.WorkScopeV1 {
+	var out []*basev1.WorkScopeV1
+	for _, row := range list {
+		if row != nil && row.GetResourceKind() == kind && row.GetResourceOwnerId() == owner && slices.Contains(row.GetActions(), action) {
+			out = append(out, sc(kind, owner, []string{action}, row.GetResourceIds()...))
+		}
+	}
+	return out
+}
+
+// plainOver is whether b holds no row of its own inside a: every (kind,
+// owner, action) b names that a also reaches is one a names itself, with
+// nothing of b's there beyond a's. Then nothing of b's can appear in the
+// meet beside a's rows.
+func plainOver(a, b []*basev1.WorkScopeV1) bool {
+	for _, row := range scope.Normalize(b) {
+		for _, action := range row.GetActions() {
+			one := []*basev1.WorkScopeV1{sc(row.GetResourceKind(), row.GetResourceOwnerId(), []string{action}, row.GetResourceIds()...)}
+			inside := scope.Intersect(one, a)
+			if len(inside) == 0 {
+				continue
+			}
+			if !scope.Attenuates(inside, exactly(a, row.GetResourceKind(), row.GetResourceOwnerId(), action)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // checkChain mints a chain of hops the way IssueChild does and holds every
@@ -315,7 +373,9 @@ func TestScopeLawsOnGeneratedScopes(t *testing.T) {
 		checkAll(l, data)
 	}
 	// A conditional law that never met its condition proved nothing.
-	for _, name := range []string{"the issuer and the verifier agree on attenuation", "Intersect is the greatest lower bound", "Attenuates is transitive", "a hop is within every ancestor's limit", "a limit is never widened", "a kind gone through and not carried is denied"} {
+	for _, name := range []string{"the issuer and the verifier agree on attenuation", "Intersect is the greatest lower bound", "Attenuates is transitive", "a hop is within every ancestor's limit", "a limit is never widened", "a kind gone through and not carried is denied",
+		"a meet that is the narrower side row for row is within the wider", "within, the meet writes only its operands' own rows",
+		"within a wider side holding no row of its own inside, the meet is the narrower side row for row"} {
 		if l.seen[name] < 300 {
 			t.Fatalf("%q was checked %d times", name, l.seen[name])
 		}
@@ -365,36 +425,66 @@ func TestKnownDeviationOwnedReownsAnotherOwnersRow(t *testing.T) {
 	t.Logf("KNOWN DEVIATION (not changed here): Owned([doc@v read], u) = %s", show(owned))
 }
 
-// KNOWN DEVIATION, found by stating two of the laws row for row and not
-// changed here: Intersect's result is right in MEANING and is not a normal
-// form. It writes an action out beside the AnyAction row that already covers
-// it, and an owner's row beside the owner-blind row that already covers it.
-// So two laws hold in meaning (checkLaws) and fail as an equality of rows:
+// Found by stating the laws row for row, and fixed: Intersect wrote out rows
+// it manufactured itself beside the wider rows of its own result that cover
+// them. An owner-blind "read" meeting another owner's AnyAction is that
+// owner's "read", which is right; written beside the owner-blind "read" it
+// was cut from, it said nothing, and Intersect(a, a) was not Normalize(a).
+// The minimised input.
+func TestIntersectWithItselfIsTheNormalForm(t *testing.T) {
+	any, x := []string{scope.AnyAction}, "x"
+	a := []*basev1.WorkScopeV1{sc("doc", "v", any, x), sc("doc", "", []string{"read"}, x)}
+	self := scope.Intersect(a, a)
+	if !scope.Same(self, scope.Normalize(a)) {
+		t.Fatalf("Intersect(a, a) = %s, Normalize(a) = %s", show(self), show(scope.Normalize(a)))
+	}
+	// The manufactured row is still written where nothing wider holds it.
+	narrowed := scope.Intersect([]*basev1.WorkScopeV1{sc("doc", "", []string{"read"}, x)}, []*basev1.WorkScopeV1{sc("doc", "v", any, x)})
+	if !scope.Same(narrowed, []*basev1.WorkScopeV1{sc("doc", "v", []string{"read"}, x)}) {
+		t.Fatalf("an owner-blind read meeting an owner's AnyAction is %s, want that owner's read", show(narrowed))
+	}
+}
+
+// "Attenuates(a, b) iff Intersect(a, b) is Normalize(a)" holds in meaning for
+// every a and b (checkLaws), and CANNOT hold row for row for every a and b
+// while Intersect is commutative row for row and Normalize keeps the rows it
+// is given. The witness: each of these two lists is within the other, and
+// their normal forms differ, so a commutative meet cannot be both.
 //
-//   - Attenuates(a, b) iff Intersect(a, b) is Normalize(a);
-//   - Intersect(a, a) is Normalize(a).
+// The only way out is a Normalize that drops a row a wider row covers (an
+// action beside AnyAction, an owner's row beside the owner-blind one). That
+// was tried and is not done: those rows are read. The owner link of a
+// decision is proven by a call arriving with the scope selected to its
+// installation BESIDE the owner-blind one
+// (decide.TestTraceNamesTheFirstRefusingLinkAndKeepsWalking, "a module's
+// headless read of its own types arrives selected to its installation too";
+// authority.TestAModulesHeadlessDefineAtAnOwnerAwareModuleIsBornOwnedAndItsPageReadsItBack),
+// and Core's verifier reads actions literally, so "read" beside AnyAction is
+// what admits a "read" there. Both tests fail under a reducing Normalize.
 //
-// Commutativity and associativity do hold row for row. What the deviation
-// costs is any caller comparing an Intersect result with scope.Same to learn
-// whether something was cut (issue.go and decide/dependency.go do): it can
-// read "cut" where nothing was. That errs toward refusing. This asserts the
-// rows DIFFER and the meanings agree, and fails when either changes.
-func TestKnownDeviationIntersectIsNotANormalForm(t *testing.T) {
+// What does hold row for row is in checkLaws: Intersect is commutative and
+// idempotent; a meet equal to Normalize(a) proves a is within b; and when a
+// is within b the meet holds only rows of a or of b, and is Normalize(a)
+// itself when b holds no row of its own inside a.
+func TestTheMeetIsNotAlwaysTheNarrowerSideRowForRow(t *testing.T) {
 	any, x := []string{scope.AnyAction}, "x"
 	a := []*basev1.WorkScopeV1{sc("doc", "u", any, x)}
 	b := []*basev1.WorkScopeV1{sc("doc", "u", []string{scope.AnyAction, "read"}, x)}
-	met := scope.Intersect(a, b)
-	if !scope.Attenuates(a, b) || !maps.Equal(meaning(met), meaning(a)) {
-		t.Fatalf("a is no longer within b in meaning: Intersect = %s", show(met))
+	if !scope.Attenuates(a, b) || !scope.Attenuates(b, a) {
+		t.Fatal("the two lists are no longer each within the other")
 	}
-	twice := []*basev1.WorkScopeV1{sc("doc", "v", any, x), sc("doc", "", []string{"read"}, x)}
-	self := scope.Intersect(twice, twice)
-	if !maps.Equal(meaning(self), meaning(twice)) {
-		t.Fatalf("Intersect(a, a) changed a's meaning: %s", show(self))
+	if scope.Same(scope.Normalize(a), scope.Normalize(b)) {
+		t.Fatalf("Normalize now drops the row AnyAction covers (%s): if that is meant, the law can be stated row for row; see the two tests named above first", show(scope.Normalize(b)))
 	}
-	if scope.Same(met, scope.Normalize(a)) && scope.Same(self, scope.Normalize(twice)) {
-		t.Fatal("Intersect now answers in normal form: delete this test and state both laws row for row in checkLaws")
+	ab, ba := scope.Intersect(a, b), scope.Intersect(b, a)
+	if !scope.Same(ab, ba) {
+		t.Fatalf("Intersect is not commutative row for row: %s and %s", show(ab), show(ba))
 	}
-	t.Logf("KNOWN DEVIATION (not changed here): Intersect(%s, %s) = %s, Normalize = %s", show(a), show(b), show(met), show(scope.Normalize(a)))
-	t.Logf("KNOWN DEVIATION (not changed here): Intersect(a, a) = %s for a = %s, Normalize = %s", show(self), show(twice), show(scope.Normalize(twice)))
+	if !maps.Equal(meaning(ab), meaning(a)) || !maps.Equal(meaning(ab), meaning(b)) {
+		t.Fatalf("the meet %s does not mean what a and b mean", show(ab))
+	}
+	// It is the side that holds the row: b's own "read" is kept.
+	if !scope.Same(ab, scope.Normalize(b)) {
+		t.Fatalf("Intersect = %s, want b's rows %s", show(ab), show(scope.Normalize(b)))
+	}
 }

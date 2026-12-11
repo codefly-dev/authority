@@ -26,7 +26,7 @@ command you run.
 | `libraries/authority-client/testdata/templates.json` | written by `routing.TestTheSharedTemplateVectorsAreThisMatchersVerdicts`, replayed by `enforce`, the Python client and the TypeScript client; `routing.TestBothProfilesReadARouteTemplateTheSameWay` | The four copies of the route grammar and matcher (the hop's, the in-process enforcer's, Python's, TypeScript's) reach one verdict on 340 templates and 915 paths; the two Go copies also on 50000 generated pairs, with the same refusal text. |
 | `libraries/authority-core/go/solutionhostfuzz` (tests of `libraries/solutionhost/go`) | `FuzzParseManifest`, `FuzzVerifiedPayload`, `FuzzParseFrontend`, `FuzzVerifyDelivered`, `TestEverySingleByteEditOfASignedDocumentIsRefused` | No input panics. A manifest that parses has one canonical encoding, a fixed point. A verified payload is its document's canonical bytes and is one document kind. A carrier that verifies carries a payload the pinned key signed; an edit of the document, the payload, the signature, the payload type or the key id is refused. |
 | same (tests of `solutionhost/go/workloadidentity/native`) | `FuzzAttest`, `TestEverySingleByteEditOfANativeCredentialIsRefused` | Only the credential the launcher issued attests, in the one spelling it was issued in, for its audience. |
-| `libraries/authority-core/go/scope` | `FuzzScopeLaws`, `TestScopeLawsOnGeneratedScopes` | The laws listed in `scope/laws_test.go`: `Intersect` is commutative, associative, idempotent, the greatest lower bound and monotone; `Attenuates` is a preorder and holds exactly when the meet is the narrower side; `Normalize` keeps the meaning and is a sorted normal form; `Constrain` and `Project` never widen; along a generated chain every hop is within every ancestor's limits; the issuer's `Attenuates` and the verifier's `ScopesAttenuate` agree. |
+| `libraries/authority-core/go/scope` | `FuzzScopeLaws`, `TestScopeLawsOnGeneratedScopes` | The laws listed in `scope/laws_test.go`: `Intersect` is commutative and idempotent row for row (`Intersect(a, a)` is `Normalize(a)`), associative, the greatest lower bound and monotone; `Attenuates` is a preorder and holds exactly when the meet is the narrower side in meaning, and row for row as far as that can hold (below); `Normalize` keeps the meaning and is a sorted normal form of the rows it is given; `Owned` refuses a row another owner holds and otherwise only narrows; `Constrain` and `Project` never widen; along a generated chain every hop is within every ancestor's limits; the issuer's `Attenuates` and the verifier's `ScopesAttenuate` agree. |
 | `libraries/authority-client/testdata/vectors.json` | the `Ed25519: ...` and `protobuf ...` rows, replayed by the Go, Python and TypeScript readers | Twenty-one negative vectors every reader refuses, for the reason each names, and one every reader accepts (a mixed-order key). No reader is excused from any. |
 | `libraries/delivery/go/ed25519strict` | `FuzzVerify`, and the tests beside it | The one Ed25519 check of the Go code. What verifies strictly verifies under `crypto/ed25519`, under a key the key check admits; no point of small order verifies as a key or as R; every non-canonical encoding and every small-order point is refused, exhaustively. |
 | `tools/packagegate` | `TestEd25519IsVerifiedThroughOneCheckedFunctionPerLanguage` | No shipped Go, Python or TypeScript file calls its Ed25519 library's verification except the one checked function of its language. |
@@ -63,18 +63,36 @@ A failure writes the minimised input under the package's
 for ever. Fix the defect, or, where the fault was the property's, fix the
 property and keep the seed. Two such seeds are committed.
 
-## Known defects, kept failing in the open
+## The scope algebra, row for row
 
-A defect a test found and that is not fixed here is pinned by a test that
-asserts the defect IS PRESENT, logs `KNOWN DEFECT` on every run, and fails the
-day the behaviour changes, naming what to delete. None is skipped. Where a
-fuzz property must excuse the class to stay runnable, the excuse sits beside
-the property and is removed with the same test.
+`Intersect` used to write out rows it manufactured itself beside the wider
+rows of its own result that cover them (an owner-blind `read` meeting an
+owner's any-action row is that owner's `read`, written beside the owner-blind
+`read` it was cut from). It no longer does, so `Intersect(a, a)` is
+`Normalize(a)` row for row, and a meet meets itself as itself.
 
-| Test | Defect |
-|---|---|
-| `scope.TestKnownDeviationIntersectIsNotANormalForm` | `Intersect`'s result is right in meaning and is not a normal form, so "`Attenuates(a, b)` iff `Intersect(a, b)` is `Normalize(a)`" and "`Intersect(a, a)` is `Normalize(a)`" hold in meaning, not row for row. |
-| `scope.TestKnownDeviationOwnedReownsAnotherOwnersRow` | `Owned` writes its owner onto a row another owner holds. No caller passes one. |
+"`Attenuates(a, b)` iff `Intersect(a, b)` is `Normalize(a)`" holds in meaning
+for every `a` and `b`, and cannot hold row for row for every `a` and `b`:
+`[k * {x}]` and `[k *,read {x}]` are each within the other and have different
+normal forms, so a meet that is commutative row for row cannot equal both
+(`scope.TestTheMeetIsNotAlwaysTheNarrowerSideRowForRow`). The one way out is
+a `Normalize` that drops a row a wider row covers, and those rows are read:
+a decision's owner link is proven by a call arriving with a scope selected to
+its installation beside the owner-blind one, and Core's verifier reads
+actions literally. Two tests of the authority fail under such a `Normalize`
+(they are named in that test), so it is not done. What holds row for row,
+for every generated `a` and `b`:
+
+- a meet equal to `Normalize(a)` proves `a` is within `b`;
+- when `a` is within `b`, every row of the meet is a row of `a` or of `b`, at
+  that row's own kind, owner and action, selecting no more than they do;
+- when `a` is within `b` and `b` holds no row of its own inside `a`, the meet
+  is `Normalize(a)`.
+
+Neither caller that compares with `scope.Same` compares an `Intersect`
+result: `issue.go` compares an agent's cut (a filter of actions) with what
+was cut, and `decide/dependency.go` compares `DependencyCarried` (a filter of
+kinds, normalized) with the declaration. No decision of theirs changes.
 
 ## One Ed25519 rule, three readers
 
