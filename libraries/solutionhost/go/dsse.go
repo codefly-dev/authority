@@ -75,22 +75,30 @@ func decodeEnvelope(encoded []byte) (dsseEnvelope, []byte, []byte, error) {
 	}
 	payload, err := decodeBase64(envelope.Payload)
 	if err != nil || len(payload) == 0 {
-		return envelope, nil, nil, fmt.Errorf("DSSE payload must be nonempty base64")
+		return envelope, nil, nil, fmt.Errorf("DSSE payload must be nonempty canonical standard base64")
 	}
 	sig, err := decodeBase64(envelope.Signatures[0].Sig)
 	if err != nil || len(sig) == 0 {
-		return envelope, nil, nil, fmt.Errorf("DSSE signature must be nonempty base64")
+		return envelope, nil, nil, fmt.Errorf("DSSE signature must be nonempty canonical standard base64")
 	}
 	return envelope, payload, sig, nil
 }
 
-// DSSE permits both the standard and URL-safe base64 alphabets.
+// decodeBase64 reads a field of an envelope, which has one spelling: padded
+// standard base64, as the signer here writes it (Sign), with no white space
+// or line break and zero in the unused bits. DSSE lets a reader accept the
+// URL-safe alphabet as well; this one does not, because the signature covers
+// the payload's bytes and not the envelope's text, so every further spelling
+// a reader accepts is one more envelope that verifies and was never written.
 func decodeBase64(encoded string) ([]byte, error) {
 	decoded, err := base64.StdEncoding.Strict().DecodeString(encoded)
-	if err == nil {
-		return decoded, nil
+	if err != nil {
+		return nil, err
 	}
-	return base64.URLEncoding.Strict().DecodeString(encoded)
+	if base64.StdEncoding.EncodeToString(decoded) != encoded {
+		return nil, fmt.Errorf("not canonical base64")
+	}
+	return decoded, nil
 }
 
 func verifySignature(public crypto.PublicKey, message, signature []byte) error {

@@ -778,8 +778,9 @@ func encodePage(t pageToken) string {
 
 func decodePage(encoded string) (pageToken, error) {
 	var t pageToken
-	raw, err := base64.RawURLEncoding.DecodeString(encoded)
-	if err != nil || len(raw) > 1024 || json.Unmarshal(raw, &t) != nil || t.From < 0 {
+	// One spelling, canonical unpadded base64url, as encodePage writes it.
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
+	if err != nil || base64.RawURLEncoding.EncodeToString(raw) != encoded || len(raw) > 1024 || json.Unmarshal(raw, &t) != nil || t.From < 0 {
 		return pageToken{}, domain.Malformed("the page token is not one this host issued")
 	}
 	return t, nil

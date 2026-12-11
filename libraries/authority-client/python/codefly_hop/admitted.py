@@ -122,11 +122,16 @@ _MALFORMED = "hop: the admission stamp is malformed"
 def grants_of(value: str) -> tuple[Grant, ...]:
     """Decode ``ADMITTED_KEY``'s value, or ``ValueError``. It authenticates
     nothing: a module reads ``admitted``, which the Verifier established."""
-    text = value.replace("\r", "").replace("\n", "")
+    # The header has one spelling, canonical unpadded base64url: no white
+    # space, no line break, zero in the unused bits.
+    text = value
     if not re.fullmatch(r"[A-Za-z0-9_-]*", text) or len(text) % 4 == 1:
         raise ValueError(_MALFORMED)
     try:
-        entries = json.loads(base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).decode("utf-8", "replace"))
+        raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+        if base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") != text:
+            raise ValueError(_MALFORMED)
+        entries = json.loads(raw.decode("utf-8", "replace"))
     except ValueError as error:
         raise ValueError(_MALFORMED) from error
     if entries is None:

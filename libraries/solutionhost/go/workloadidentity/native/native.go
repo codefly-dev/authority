@@ -397,13 +397,20 @@ func (a *Attester) Attest(_ context.Context, credential, audience string) (*work
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", workloadidentity.ErrUnavailable, err)
 	}
-	parts := strings.Split(strings.TrimSpace(credential), ".")
+	// A credential has ONE spelling: three segments of canonical unpadded
+	// base64url, with nothing around or inside them. The signature covers
+	// the first two as text and not its own encoding, so without this rule
+	// one issued credential attests under many spellings (white space, a
+	// line break, padding, unused bits of the last character), and anything
+	// that keys on the credential's text (a registration proof signs its
+	// digest) can be handed the same credential twice.
+	parts := strings.Split(credential, ".")
 	if len(parts) != 3 {
 		return nil, reject("not a compact JWS")
 	}
-	rawHeader, err := base64.RawURLEncoding.DecodeString(parts[0])
-	if err != nil {
-		return nil, reject("unreadable header")
+	rawHeader, ok := canonicalSegment(parts[0])
+	if !ok {
+		return nil, reject("the header is not canonical unpadded base64url")
 	}
 	var header struct {
 		Algorithm string `json:"alg"`
@@ -412,13 +419,16 @@ func (a *Attester) Attest(_ context.Context, credential, audience string) (*work
 	if err := json.Unmarshal(rawHeader, &header); err != nil || header.Algorithm != "EdDSA" || header.Type != NativeTokenType {
 		return nil, reject("not a native credential")
 	}
-	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil || !ed25519strict.Verify(a.key, []byte(parts[0]+"."+parts[1]), signature) {
-		return nil, reject("signature does not verify under the run's anchor")
+	payload, ok := canonicalSegment(parts[1])
+	if !ok {
+		return nil, reject("the payload is not canonical unpadded base64url")
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return nil, reject("unreadable payload")
+	signature, ok := canonicalSegment(parts[2])
+	if !ok {
+		return nil, reject("the signature is not canonical unpadded base64url")
+	}
+	if !ed25519strict.Verify(a.key, []byte(parts[0]+"."+parts[1]), signature) {
+		return nil, reject("signature does not verify under the run's anchor")
 	}
 	var body claims
 	if err := json.Unmarshal(payload, &body); err != nil {
@@ -461,6 +471,19 @@ func (a *Attester) Attest(_ context.Context, credential, audience string) (*work
 		// credential's own id is the incarnation: a restart is a new one.
 		Facts: &workloadidentity.Facts{InstanceUID: body.ID, Phase: workloadidentity.PhaseRunning, Containers: containersOf(subject)},
 	}, nil
+}
+
+// canonicalSegment decodes one segment of a credential, and answers false
+// unless text is the one unpadded base64url spelling of the bytes: the
+// alphabet alone (no white space, no line break, no padding), and zero in
+// the unused bits of the last character. Encoding the bytes again and
+// comparing holds all of it at once.
+func canonicalSegment(text string) ([]byte, bool) {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(text)
+	if err != nil || base64.RawURLEncoding.EncodeToString(raw) != text {
+		return nil, false
+	}
+	return raw, true
 }
 
 func containersOf(subject Subject) []workloadidentity.Container {

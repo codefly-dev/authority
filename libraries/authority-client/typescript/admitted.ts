@@ -116,11 +116,15 @@ export function encodeGrants(grants: readonly Grant[]): string {
  * reads admitted, which the Verifier established. */
 export function grantsOf(value: string): Grant[] {
   const malformed = (): Error => new Error("hop: the admission stamp is malformed");
-  const text = value.replace(/[\r\n]/g, "");
+  // The header has one spelling, canonical unpadded base64url: no white
+  // space, no line break, zero in the unused bits.
+  const text = value;
   if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) throw malformed();
   let entries: unknown;
   try {
-    entries = JSON.parse(Buffer.from(text, "base64url").toString("utf8"));
+    const raw = Buffer.from(text, "base64url");
+    if (raw.toString("base64url") !== text) throw malformed();
+    entries = JSON.parse(raw.toString("utf8"));
   } catch {
     throw malformed();
   }

@@ -24,7 +24,7 @@ command you run.
 | same | `FuzzAdmissionAgainstTheReference`, `TestAdmissionMatchesTheReferenceOnGeneratedCalls` | `Admission.Required`, `Carried`, their owner-selected forms and `Whole` answer as "every declared permission is held by some grant" does. |
 | `libraries/hop/go/routing` | `FuzzRouteMatches`, `TestRouteMatchesAgreesWithTheTemplatesMeaningOnGeneratedRoutes`, `FuzzCanonicalPath`, `FuzzDecodeRouting` | The matcher agrees with a regular expression built from the template grammar; a non-canonical path never matches; a decoded snapshot is valid, round trips, and resolves a call only to an endpoint of the audience asked for that publishes a matching route. |
 | `libraries/authority-core/go/solutionhostfuzz` (tests of `libraries/solutionhost/go`) | `FuzzParseManifest`, `FuzzVerifiedPayload`, `FuzzParseFrontend`, `FuzzVerifyDelivered`, `TestEverySingleByteEditOfASignedDocumentIsRefused` | No input panics. A manifest that parses has one canonical encoding, a fixed point. A verified payload is its document's canonical bytes and is one document kind. A carrier that verifies carries a payload the pinned key signed; an edit of the document, the payload, the signature, the payload type or the key id is refused. |
-| same (tests of `solutionhost/go/workloadidentity/native`) | `FuzzAttest`, `TestEverySingleByteEditOfANativeCredentialIsRefusedOrAKnownRespelling` | Only the credential the launcher issued attests, for its audience (see the known defect below). |
+| same (tests of `solutionhost/go/workloadidentity/native`) | `FuzzAttest`, `TestEverySingleByteEditOfANativeCredentialIsRefused` | Only the credential the launcher issued attests, in the one spelling it was issued in, for its audience. |
 | `libraries/authority-core/go/scope` | `FuzzScopeLaws`, `TestScopeLawsOnGeneratedScopes` | The laws listed in `scope/laws_test.go`: `Intersect` is commutative, associative, idempotent, the greatest lower bound and monotone; `Attenuates` is a preorder and holds exactly when the meet is the narrower side; `Normalize` keeps the meaning and is a sorted normal form; `Constrain` and `Project` never widen; along a generated chain every hop is within every ancestor's limits; the issuer's `Attenuates` and the verifier's `ScopesAttenuate` agree. |
 | `libraries/authority-client/testdata/vectors.json` | the `Ed25519: ...` and `protobuf ...` rows, replayed by the Go, Python and TypeScript readers | Twenty-one negative vectors every reader refuses, for the reason each names, and one every reader accepts (a mixed-order key). No reader is excused from any. |
 | `libraries/delivery/go/ed25519strict` | `FuzzVerify`, and the tests beside it | The one Ed25519 check of the Go code. What verifies strictly verifies under `crypto/ed25519`, under a key the key check admits; no point of small order verifies as a key or as R; every non-canonical encoding and every small-order point is refused, exhaustively. |
@@ -72,7 +72,6 @@ the property and is removed with the same test.
 
 | Test | Defect |
 |---|---|
-| `solutionhostfuzz.TestKnownDefectANativeCredentialHasManySpellings` | The native attester decodes a credential's segments without requiring canonical base64url, so one issued credential attests with CR or LF inside its signature segment, or nonzero unused bits in its last character. Malleability, not forgery. |
 | `routing.TestKnownDefectRouteMatchingIsExponentialInASegmentsVariables` | Matching one path segment against a template segment naming n variables takes time exponential in n. The path is the caller's; the template is the publisher's. |
 | `routing.TestKnownDefectAVariableBeforeASpanningVariableIsIgnored` | `/a/{x}-{rest=**}` matches `/a/zzz`: everything before the first `{` of a last segment holding `{name=**}` is dropped. |
 | `scope.TestKnownDeviationIntersectIsNotANormalForm` | `Intersect`'s result is right in meaning and is not a normal form, so "`Attenuates(a, b)` iff `Intersect(a, b)` is `Normalize(a)`" and "`Intersect(a, a)` is `Normalize(a)`" hold in meaning, not row for row. |
@@ -137,6 +136,33 @@ by `stamp.CheckRegistration` and by the local authority's
 (`issuer.TestAnAdmissionKeyOfSmallOrderIsNeverRegistered`, end to end), and
 `stamp.Check` and `stamp.SignedBy` admit nothing under one
 (`stamp.TestASmallOrderAdmissionKeyVerifiesNothing`).
+
+## One spelling
+
+Whatever is decoded from bytes a caller controls has one spelling: the
+alphabet alone (no white space, no line break), padding exactly as the format
+has it, and zero in the unused bits of the last character. A signature covers
+the decoded bytes and never its own encoding, so every further spelling a
+reader takes is a second text for one signed thing. Each decoder encodes
+what it decoded and compares.
+
+| Where | Encoding required | Test |
+|---|---|---|
+| a native workload credential: header, payload and signature (`native.Attest`); the key it binds; the anchor's key | unpadded base64url; nothing around the credential | `native.TestANativeCredentialHasOneSpelling` |
+| a DSSE envelope's payload and signature (`solutionhost`) | padded standard base64; the URL-safe alphabet, which DSSE lets a reader take, is refused | `solutionhost.TestADSSEEnvelopeHasOneSpelling`, `TestDSSERefusesURLSafeBase64` |
+| the authority document's envelope (`delivery.Verify`) | padded standard base64 | `delivery.TestTheEnvelopeHasOneSpelling` |
+| a Work Context token (Core's codec; the Python and TypeScript readers) | unpadded base64url, already held by the shared vectors | `vectors.json`, the `payload ...` and `signature ...` rows |
+| the hop admission proof and the registration proof (`stamp`) | unpadded base64url, already held; the admission key is named in lowercase hex | `stamp.TestEverySingleByteEditOfAnAdmittedProofIsRefused`, `TestAnAdmissionKeyIsNamedInLowercaseHex` |
+| the admitted-grants header (`hop.GrantsOf`, `grants_of`, `grantsOf`) | unpadded base64url; the Python and TypeScript readers no longer drop line breaks | `hop.TestTheAdmittedHeaderHasOneSpelling`, `FuzzGrantsOf`, the two clients' malformed-stamp cases |
+| the hop's reading of its own credential (`hop.CredentialAudience`) | unpadded base64url | `FuzzCredentialAudience` |
+| an access page token (`access.decodePage`) | unpadded base64url | `access.TestAPageTokenHasOneSpelling` |
+| a PKCE challenge (`oauthwire.ValidateChallenge`) | 43 characters of strict unpadded base64url, already held | |
+
+Not changed, because nothing is believed from them: the three readers'
+`keyIDOf` (the key a token names, read only to choose which keys to judge it
+by; the token is then authenticated in full), and the conformance suites'
+decoding of tokens they issued themselves. A key id is a name compared as
+text and is decoded nowhere.
 
 ## Mutation testing
 

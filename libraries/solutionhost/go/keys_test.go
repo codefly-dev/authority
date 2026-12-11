@@ -310,7 +310,11 @@ func TestEnvelopeRejectsUnexpectedWireShapes(t *testing.T) {
 	}
 }
 
-func TestDSSEAcceptsURLSafeBase64(t *testing.T) {
+// An envelope has one spelling, padded standard base64 as Sign writes it.
+// DSSE lets a reader accept the URL-safe alphabet too, and this reader did;
+// it no longer does (see decodeBase64): the same signed payload in a second
+// alphabet is a second envelope that verifies and that nobody wrote.
+func TestDSSERefusesURLSafeBase64(t *testing.T) {
 	carrier := signedValid(t)
 	changed := changeEnvelope(t, carrier, func(e *wireEnvelope) {
 		payload, err := base64.StdEncoding.DecodeString(e.Payload)
@@ -319,9 +323,11 @@ func TestDSSEAcceptsURLSafeBase64(t *testing.T) {
 		require.NoError(t, err)
 		e.Payload = base64.URLEncoding.EncodeToString(payload)
 		e.Signatures[0].Sig = base64.URLEncoding.EncodeToString(sig)
+		// The two alphabets differ in this fixture, or the test proves nothing.
+		require.NotEqual(t, base64.StdEncoding.EncodeToString(sig)+base64.StdEncoding.EncodeToString(payload), e.Signatures[0].Sig+e.Payload)
 	})
 	_, err := solutionhost.VerifyDelivered(context.Background(), changed, testVerifier(t))
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "canonical standard base64")
 }
 
 // A small-order Ed25519 point accepts a fixed signature for every message, and

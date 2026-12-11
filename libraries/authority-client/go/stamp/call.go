@@ -114,8 +114,10 @@ func Check(md metadata.MD, publicKey, method, audience string, now time.Time) (C
 		return v[0]
 	}
 	payload, signature, ok := proof(md)
+	// The key is named in lowercase hex, its one spelling: the nonce a
+	// verifier reserves is keyed on this text.
 	pub, err := hex.DecodeString(publicKey)
-	if !ok || err != nil || !ed25519strict.Verify(pub, payload, signature) {
+	if !ok || err != nil || hex.EncodeToString(pub) != publicKey || !ed25519strict.Verify(pub, payload, signature) {
 		return fail(refusal.StampProof)
 	}
 	var fields []json.RawMessage
@@ -216,7 +218,7 @@ func SignedBy(md metadata.MD, publicKeys []string) string {
 	}
 	for _, key := range publicKeys {
 		pub, err := hex.DecodeString(key)
-		if err == nil && ed25519strict.Verify(pub, payload, signature) {
+		if err == nil && hex.EncodeToString(pub) == key && ed25519strict.Verify(pub, payload, signature) {
 			return key
 		}
 	}

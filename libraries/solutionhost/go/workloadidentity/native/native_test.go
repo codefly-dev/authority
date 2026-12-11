@@ -310,3 +310,52 @@ func mustPayload(t *testing.T, token string) []byte {
 	}
 	return payload
 }
+
+// A credential has one spelling. The signature covers the header and the
+// payload as text and not its own encoding, so before the canonical rule one
+// issued credential attested under many spellings of its signature segment
+// (a line break inside it, padding, another value of the unused bits of its
+// last character) and with white space around it. Each is refused, and the
+// credential as issued still attests.
+func TestANativeCredentialHasOneSpelling(t *testing.T) {
+	issuer, attester := issuerAndAttester(t)
+	issued, err := issuer.Issue(subject(), "accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := attester.Attest(context.Background(), issued, "accounts"); err != nil {
+		t.Fatalf("the credential as issued is refused: %v", err)
+	}
+	header, rest, _ := strings.Cut(issued, ".")
+	payload, signature, _ := strings.Cut(rest, ".")
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	// A 64-byte signature is 86 characters whose last carries 4 unused bits.
+	unusedBit := func(segment string) string {
+		last := len(segment) - 1
+		return segment[:last] + string(alphabet[strings.IndexByte(alphabet, segment[last])^1])
+	}
+	join := func(h, p, s string) string { return h + "." + p + "." + s }
+	respellings := map[string]string{
+		"nonzero unused bits in the signature's last character": join(header, payload, unusedBit(signature)),
+		"a line feed inside the signature":                      join(header, payload, signature[:10]+"\n"+signature[10:]),
+		"a carriage return inside the signature":                join(header, payload, signature[:10]+"\r"+signature[10:]),
+		"a line feed after the signature":                       issued + "\n",
+		"a space before the credential":                         " " + issued,
+		"a space after the credential":                          issued + " ",
+		"padding on the signature":                              join(header, payload, signature+"=="),
+		"the signature in the standard alphabet":                join(header, payload, strings.NewReplacer("-", "+", "_", "/").Replace(signature)),
+		"a line feed inside the header":                         join(header[:4]+"\n"+header[4:], payload, signature),
+		"a line feed inside the payload":                        join(header, payload[:4]+"\n"+payload[4:], signature),
+	}
+	for name, credential := range respellings {
+		if credential == issued {
+			// The standard-alphabet spelling is the same text when the
+			// signature holds no '-' or '_'.
+			continue
+		}
+		_, err := attester.Attest(context.Background(), credential, "accounts")
+		if !errors.Is(err, workloadidentity.ErrRejected) {
+			t.Errorf("%s: answered %v, want a rejection", name, err)
+		}
+	}
+}

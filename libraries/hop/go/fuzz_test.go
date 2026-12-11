@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -204,6 +205,10 @@ func FuzzGrantsOf(f *testing.F) {
 		f.Add(base64.RawURLEncoding.EncodeToString([]byte(raw)))
 	}
 	f.Add("not base64!")
+	// One value spelled other ways: each is refused (the header has one spelling).
+	for _, respelled := range admittedRespellings {
+		f.Add(respelled)
+	}
 	f.Fuzz(func(t *testing.T, value string) {
 		grants, err := GrantsOf(value)
 		if err != nil {
@@ -211,6 +216,11 @@ func FuzzGrantsOf(f *testing.F) {
 				t.Fatal("a refusal hands back grants")
 			}
 			return
+		}
+		// What decodes is canonical unpadded base64url: the alphabet alone,
+		// and zero in the unused bits.
+		if raw, err := base64.RawURLEncoding.DecodeString(value); err != nil || base64.RawURLEncoding.EncodeToString(raw) != value || strings.ContainsAny(value, "\r\n =") {
+			t.Fatalf("a header that is not canonical base64url decodes: %q", value)
 		}
 		encoded, err := EncodeGrants(grants)
 		if err != nil {
@@ -227,6 +237,25 @@ func FuzzGrantsOf(f *testing.F) {
 			t.Fatalf("the encoding is not a fixed point: %q then %q", encoded, twice)
 		}
 	})
+}
+
+// admittedRespellings are the header value "W10" (the JSON array []) spelled
+// other ways: a line break inside it, padding, the standard alphabet's
+// padding, and another value of the unused bits of its last character.
+var admittedRespellings = []string{"W1\n0", "W1\r\n0", "W10\n", " W10", "W10=", "W11", "W12", "W13"}
+
+// The admitted-grants header has one spelling. Before the canonical rule the
+// Go reader took a line break and any value of the unused bits, and the
+// Python and TypeScript readers removed line breaks before decoding.
+func TestTheAdmittedHeaderHasOneSpelling(t *testing.T) {
+	if grants, err := GrantsOf("W10"); err != nil || len(grants) != 0 {
+		t.Fatalf("the canonical spelling: %v %v", grants, err)
+	}
+	for _, value := range admittedRespellings {
+		if _, err := GrantsOf(value); err == nil {
+			t.Errorf("%q decodes", value)
+		}
+	}
 }
 
 func FuzzCredentialAudience(f *testing.F) {

@@ -67,7 +67,11 @@ func Verify(document, encoded []byte, keys map[string]crypto.PublicKey) (string,
 	if len(e.Signatures) != 1 {
 		return "", errors.New("delivery: the envelope must carry exactly one signature")
 	}
-	payload, err := base64.StdEncoding.DecodeString(e.Payload)
+	// An envelope has one spelling: canonical padded standard base64, as
+	// Sign writes it. The signature covers the document and not the
+	// envelope's text, so a spelling a reader accepts beyond that one is an
+	// envelope that verifies and was never written.
+	payload, err := canonical(e.Payload)
 	if err != nil || !bytes.Equal(payload, document) {
 		return "", errors.New("delivery: the envelope's payload is not the document delivered with it")
 	}
@@ -76,9 +80,9 @@ func Verify(document, encoded []byte, keys map[string]crypto.PublicKey) (string,
 	if !ok {
 		return "", fmt.Errorf("delivery: key %q is not pinned", keyID)
 	}
-	sig, err := base64.StdEncoding.DecodeString(e.Signatures[0].Sig)
+	sig, err := canonical(e.Signatures[0].Sig)
 	if err != nil {
-		return "", errors.New("delivery: the signature is not base64")
+		return "", errors.New("delivery: the signature is not canonical base64")
 	}
 	message := pae(document)
 	valid := false
@@ -95,6 +99,20 @@ func Verify(document, encoded []byte, keys map[string]crypto.PublicKey) (string,
 		return "", fmt.Errorf("delivery: the signature by %q does not verify", keyID)
 	}
 	return keyID, nil
+}
+
+// canonical decodes padded standard base64 and refuses any spelling but the
+// one EncodeToString writes: white space, a line break, missing padding, or
+// anything but zero in the unused bits.
+func canonical(encoded string) ([]byte, error) {
+	decoded, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil {
+		return nil, err
+	}
+	if base64.StdEncoding.EncodeToString(decoded) != encoded {
+		return nil, errors.New("not canonical base64")
+	}
+	return decoded, nil
 }
 
 // Digest names a document as the authority's document names the core

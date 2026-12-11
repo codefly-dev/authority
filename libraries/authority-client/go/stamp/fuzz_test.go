@@ -310,3 +310,28 @@ func TestASmallOrderAdmissionKeyVerifiesNothing(t *testing.T) {
 		}
 	}
 }
+
+// An admission key is named in lowercase hex, its one spelling: the nonce a
+// verifier reserves is keyed on that text, so a second spelling of the key
+// would be a second reservation of one admission. The Python and TypeScript
+// readers require the same.
+func TestAnAdmissionKeyIsNamedInLowercaseHex(t *testing.T) {
+	admitted, _ := proofSeeds(t)
+	raw, _ := hex.DecodeString(fuzzSeed)
+	public := hex.EncodeToString(ed25519.NewKeyFromSeed(raw).Public().(ed25519.PublicKey))
+	md := metadata.Pairs("x-codefly-hop-proof", admitted, "x-codefly-work-context", fuzzToken, "x-codefly-hop-context", digestOf(fuzzToken))
+	now := time.Unix(fuzzNow, 0)
+	if _, err := Check(md, public, fuzzMethod, fuzzAudience, now); err != nil {
+		t.Fatalf("the control: %v", err)
+	}
+	upper := strings.ToUpper(public)
+	if upper == public {
+		t.Fatal("the fixture key has no letter in its hex")
+	}
+	if _, err := Check(md, upper, fuzzMethod, fuzzAudience, now); !errors.Is(err, refusal.StampProof) {
+		t.Fatalf("an admission is admitted under a key named in uppercase: %v", err)
+	}
+	if by := SignedBy(md, []string{upper}); by != "" {
+		t.Fatalf("an admission is read as signed by a key named in uppercase")
+	}
+}

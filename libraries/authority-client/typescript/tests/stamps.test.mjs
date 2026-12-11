@@ -145,7 +145,11 @@ test('a module reads its own narrowing in a test without a verifier', () => {
   assert.ok(!admissionOf(declaration({}, 'constructor'), 'constructor', []).declared);
 });
 
-for (const value of ['', 'W10=', 'bm90IGpzb24', 'WzFd', 'W1siayIsImEiLCIiXV0', 'W1siayIsImEiLCIiLFsxXV1d', 'W1siayIsImEiLDEsW11dXQ', 'e30']) {
+test('the admission stamp has one spelling', () => assert.deepEqual(grantsOf('W10'), []));
+// The last seven are "W10" (the JSON array []) spelled other ways: a line
+// break inside or after it, a space, another value of the unused bits.
+for (const value of ['', 'W10=', 'bm90IGpzb24', 'WzFd', 'W1siayIsImEiLCIiXV0', 'W1siayIsImEiLCIiLFsxXV1d', 'W1siayIsImEiLDEsW11dXQ', 'e30',
+  'W1\n0', 'W1\r\n0', 'W10\n', ' W10', 'W11', 'W12', 'W13']) {
   test(`a malformed admission stamp decodes to no grants: ${JSON.stringify(value)}`, () => {
     assert.throws(() => grantsOf(value), /malformed/);
   });

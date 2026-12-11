@@ -167,7 +167,14 @@ def test_a_grant_that_selects_no_owner_lends_an_owner_selected_reading_nothing()
     assert carried.carried().owners() == ["installation-a"] and carried.carried_owner_selected().empty()
 
 
-@pytest.mark.parametrize("value", ["", "W10=", "bm90IGpzb24", "WzFd", "W1siayIsImEiLCIiXV0", "W1siayIsImEiLCIiLFsxXV1d", "W1siayIsImEiLDEsW11dXQ", "e30"])
+def test_the_admission_stamp_has_one_spelling():
+    assert grants_of("W10") == ()
+
+
+# The last eight are "W10" (the JSON array []) spelled other ways: a line break
+# inside or after it, a space, padding, another value of the unused bits.
+@pytest.mark.parametrize("value", ["", "W10=", "bm90IGpzb24", "WzFd", "W1siayIsImEiLCIiXV0", "W1siayIsImEiLCIiLFsxXV1d", "W1siayIsImEiLDEsW11dXQ", "e30",
+                                   "W1\n0", "W1\r\n0", "W10\n", " W10", "W11", "W12", "W13"])
 def test_a_malformed_admission_stamp_decodes_to_no_grants(value):
     with pytest.raises(ValueError):
         grants_of(value)
