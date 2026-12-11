@@ -131,7 +131,10 @@ func TestRotateTakesEachStepOfARotationWhenItIsDueAndNeverSkipsOne(t *testing.T)
 // published, where two calls each reading "no next key" both asked the key
 // service for one and left an orphan version nobody published.
 func TestRotateCalledAtOnceCreatesOneVersion(t *testing.T) {
-	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	// NewKeyring dates its first key by the wall clock, before the ring's
+	// clock can be set, so the ring's clock is two periods after the wall
+	// clock: a fixed date stopped being after the key the day it passed.
+	now := time.Now()
 	_, first, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
