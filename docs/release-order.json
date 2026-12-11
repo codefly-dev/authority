@@ -25,14 +25,14 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
       "directory": "libraries/authority-client/go",
-      "released": "v0.5.0",
+      "released": "v0.5.1",
       "next": "v0.6.0",
       "carries": "stricter: Ed25519 keys and signatures through ed25519strict in the Work Context reader and the stamp; a strict route grammar with a linear matcher; one spelling of base64 and hex; two proto comments, regenerated"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
-      "released": "v0.5.0",
+      "released": "v0.5.1",
       "next": "v0.6.0",
       "carries": "stricter: route templates outside the strict grammar are refused, matching is linear; admission keys are checked; a module that answers before the hop relayed the request is still the one the caller is told"
     },
@@ -46,16 +46,16 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
-      "released": "v0.5.0",
-      "next": "v0.6.0",
-      "carries": "new API: the access journal hook (Config.Journal, EndInstallationGrants, Event.Ended, JoinNames), the unserved rule (Config.Unserved, ServedModule), also refusing setup credentials and Install; storetest; strict keys, routes and scope.Owned"
+      "released": "v0.6.0",
+      "next": "v0.7.0",
+      "carries": "strict keys, route grammar and scope ownership"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
-      "released": "v0.2.0",
-      "next": "v0.3.0",
-      "carries": "new required cases (per-person revocation, team membership, an unserved module) and hooks (AccessCase.ListInProcess, a real StopFirst); a reason is held only where the contract states one; the second-process case admits replicas"
+      "released": "v0.3.0",
+      "next": "v0.3.1",
+      "carries": "builds against the updated host libraries"
     }
   ]
 }
