@@ -128,8 +128,11 @@ type RestartCase struct {
 	// from the store when the first is gone, and then asks Connect again,
 	// which answers a process that serves (the second is one).
 	//
-	// The stop is real, and the suite reads it off the connection Connect
-	// answered first: a call on it (AuthorityService.Keys) must answer
+	// What a stop is: the first serves nothing more and has given up its
+	// hold on the durable state. A killed process is one way; a start that
+	// runs inside the fixture's own process and closes its listener and its
+	// hold on the store is another, and the suite does not tell them apart.
+	// The suite reads the stop off the connection Connect answered first: a call on it (AuthorityService.Keys) must answer
 	// Unavailable within ReplicaStopWithin of StopFirst returning, which is
 	// what a connection to a process that is gone answers. So StopFirst
 	// leaves that connection open (closed by the fixture, it answers
