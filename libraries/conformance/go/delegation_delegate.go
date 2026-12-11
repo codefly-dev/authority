@@ -28,10 +28,12 @@ func (c *client) delegationDelegate(t *testing.T, ctx context.Context, f Fixture
 	c.run(t, f, caseDelegationDelegateUninstalled, func(t *testing.T, c *client, f Fixture) {
 		page, relay, other := dlg("uninstalled", "page"), dlg("uninstalled", "relay"), dlg("uninstalled", "other")
 		w := c.world(t, ctx, f)
-		w.seated(page, []string{"read"}, []string{"read"})
-		w.relay(relay, 1, to("target", page, "read"))
+		w.sharedTarget(page, []string{"read"})
+		w.solution(relay, 1, relay+".item", []any{read}, to("target", page, "read"))
+		installed := w.installSolution(relay)
+		w.grant(str(installed, "id"), "user", w.viewer)
 		w.relay(other, 1, to("target", page, "read"))
-		id, theirs := w.delegate(w.viewer, relay, read), w.delegate(w.viewer, other, read)
+		id, theirs := w.delegate(w.viewer, relay, solutionScope(installed, "read")), w.delegate(w.viewer, other, read)
 		held, kept := w.mustFrom(id, relay, "target", page), w.mustFrom(theirs, other, "target", page)
 		w.mustCheck("what the delegation issued while its module is installed", held)
 
@@ -47,9 +49,8 @@ func (c *client) delegationDelegate(t *testing.T, ctx context.Context, f Fixture
 		_ = kept
 		w.mustCheck("what another module's delegation issues after the uninstall", w.mustFrom(theirs, other, "target", page))
 
-		// Installed again, by a delivery at the next generation: what was
-		// issued before the uninstall stays refused.
-		w.relay(relay, 2, to("target", page, "read"))
+		// A new consent installs the same delivered workload again.
+		w.installSolution(relay)
 		denied(t, "Check of what a delegation issued before its module was uninstalled, once the module is installed again", w.check(held), refusedGone...)
 		// The contract does not say whether the grant itself survives a
 		// reinstall; what the host does is logged, and either way nothing
@@ -65,14 +66,17 @@ func (c *client) delegationDelegate(t *testing.T, ctx context.Context, f Fixture
 	c.run(t, f, caseDelegationDelegateRedelivered, func(t *testing.T, c *client, f Fixture) {
 		page, relay := dlg("redelivered", "page"), dlg("redelivered", "relay")
 		w := c.world(t, ctx, f)
-		w.seated(page, []string{"read", "write"}, []string{"read", "write"})
-		w.relay(relay, 1, to("target", page, "read"), to("second", page, "read"))
-		id := w.delegate(w.viewer, relay, read)
+		w.sharedTarget(page, []string{"read", "write"})
+		w.solution(relay, 1, relay+".item", []any{read}, to("target", page, "read"), to("second", page, "read"))
+		installed := w.installSolution(relay)
+		w.grant(str(installed, "id"), "user", w.viewer)
+		id := w.delegate(w.viewer, relay, solutionScope(installed, "read"))
 		through, kept := w.mustFrom(id, relay, "second", page), w.mustFrom(id, relay, "target", page)
 		w.mustCheck("what the delegation issued through the binding, while it is declared", through)
 
 		// The next generation: one binding gone, the other carrying more.
-		w.relay(relay, 2, to("target", page, "read", "write"))
+		w.solution(relay, 2, relay+".item", []any{scopeAsk(delegatedKind, []string{"read", "write"}, nil)}, to("target", page, "read", "write"))
+		w.installSolution(relay)
 
 		_, err := w.from(id, relay, "second", page)
 		denied(t, "an issue from a delegation through a binding its module no longer declares", err, codes.NotFound)
@@ -84,10 +88,10 @@ func (c *client) delegationDelegate(t *testing.T, ctx context.Context, f Fixture
 		})
 		// The control: the binding does carry write now, for a delegation
 		// that names it.
-		wide := w.delegate(w.viewer, relay, scopeAsk(delegatedKind, []string{"read", "write"}, nil))
+		wide := w.delegate(w.viewer, relay, solutionScope(installed, "read", "write"))
 		w.carries("an issue from a delegation of read and write through the widened binding", w.mustFrom(wide, relay, "target", page), "read", "write")
 		w.carries("an issue from the earlier delegation through the widened binding", w.mustFrom(id, relay, "target", page), "read")
-		_, err = w.from(id, relay, "target", page, map[string]any{"scopes": []any{scopeAsk(delegatedKind, []string{"write"}, nil)}})
+		_, err = w.from(id, relay, "target", page, map[string]any{"scopes": []any{solutionScope(installed, "write")}})
 		denied(t, "an ask from the earlier delegation for what the widened binding now carries", err, codes.PermissionDenied)
 		_ = kept
 		w.revokeDelegation(w.viewer, id)
@@ -141,7 +145,8 @@ func (c *client) delegationDelegate(t *testing.T, ctx context.Context, f Fixture
 	c.run(t, f, caseDelegationAudienceGone, func(t *testing.T, c *client, f Fixture) {
 		page, kept, relay := dlg("gone", "page"), dlg("gone", "kept"), dlg("gone", "relay")
 		w := c.world(t, ctx, f)
-		w.seated(page, []string{"read"}, []string{"read"})
+		w.solution(page, 1, delegatedKind, []any{read})
+		w.grant(str(w.installSolution(page), "id"), "user", w.viewer)
 		w.seated(kept, []string{"read"}, []string{"read"})
 		w.relay(relay, 1, to("target", page, "read"), to("kept", kept, "read"))
 		id := w.delegate(w.viewer, relay, read)

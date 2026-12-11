@@ -131,9 +131,11 @@ func (c *client) delegationGranting(t *testing.T, ctx context.Context, f Fixture
 			t.Fatal("required conformance fixture missing: Lifecycle.Revoke, by which the host uninstalls an installation")
 		}
 		w := c.world(t, ctx, f)
-		w.seated(page, []string{"read"}, []string{"read"})
+		w.sharedTarget(page, []string{"read"})
 		w.relay(relay, 1, to("target", page, "read"))
-		w.relay(gone, 1, to("target", page, "read"))
+		w.solution(gone, 1, gone+".item", []any{read}, to("target", page, "read"))
+		installed := w.installSolution(gone)
+		w.grant(str(installed, "id"), "user", w.viewer)
 		delegate := func(module, purpose string, scopes ...any) (protoreflect.Message, error) {
 			return c.call(as(ctx, w.viewer), authorityService, "Delegate", map[string]any{"module": module, "purpose": purpose, "scopes": scopes})
 		}
@@ -168,13 +170,13 @@ func (c *client) delegationGranting(t *testing.T, ctx context.Context, f Fixture
 
 		// A module that is composed and not installed here: nothing could
 		// issue from a delegation to it. The control is the grant before.
-		d, err = delegate(gone, "conformance: installed", read)
+		d, err = delegate(gone, "conformance: installed", solutionScope(installed, "read"))
 		granted("Delegate to the module while it is installed", d, err)
 		_, installation := c.pageInstallation(t, ctx, f, gone)
 		if err := f.Lifecycle.Revoke(ctx, installation); err != nil {
 			t.Fatalf("Lifecycle.Revoke(%s): %v", installation, err)
 		}
-		_, err = delegate(gone, "conformance: uninstalled", read)
+		_, err = delegate(gone, "conformance: uninstalled", solutionScope(installed, "read"))
 		denied(t, "Delegate to a module that is not installed at the grantor's organisation", err, codes.FailedPrecondition)
 	})
 }

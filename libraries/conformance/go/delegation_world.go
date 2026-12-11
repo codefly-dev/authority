@@ -25,7 +25,9 @@ import (
 // Organization, SignManifest, SignAuthority, DeliveryCredential and, for a
 // host that installs modules itself, InstallModule), and each case's modules
 // are its own: nothing a case does to a role, a binding or an installation
-// reaches another case on a shared host.
+// reaches another case on a shared host. Cases that uninstall or approve a
+// wider binding use a solution and its organization-scoped installation.
+// Its roles reach only data owned by that installation's principal.
 //
 // A refusal is held to its status code and to what follows from it (nothing
 // issued, the next Check refused), never to its words, and wherever a
@@ -87,18 +89,22 @@ func to(id, audience string, actions ...string) solutionhost.AuthorityBinding {
 // organisation.
 func (w *delegationWorld) page(alias string, generation uint64, kind string, served, user []string, bindings ...solutionhost.AuthorityBinding) string {
 	w.t.Helper()
-	return w.pageReaching(alias, generation, kind, served, user, nil, bindings...)
+	return w.pageReaching(alias, generation, kind, served, user, nil, false, bindings...)
 }
 
 // pageReaching is page whose roles also name reach: scopes of kinds other
 // pages serve, which a person seated here holds through this page's
 // bindings to them.
-func (w *delegationWorld) pageReaching(alias string, generation uint64, kind string, served, user []string, reach []any, bindings ...solutionhost.AuthorityBinding) string {
+func (w *delegationWorld) pageReaching(alias string, generation uint64, kind string, served, user []string, reach []any, shared bool, bindings ...solutionhost.AuthorityBinding) string {
 	w.t.Helper()
 	ceilings := []any{scopeAsk(kind, served, nil)}
 	document := map[string]any{"scope_ceilings": ceilings, "installation_role": "none",
 		"roles": []any{map[string]any{"name": "admin", "scopes": append(slices.Clone(ceilings), reach...)},
 			map[string]any{"name": "user", "scopes": append([]any{scopeAsk(kind, user, nil)}, reach...)}}}
+	if shared {
+		document["owner_aware"] = true
+		document["shared_kinds"] = []any{kind}
+	}
 	page := &solutionhost.Frontend{Title: "Conformance " + alias, ExposedModule: "./Page", HostContract: 1, Payload: w.f.PagePayload}
 	if _, err := w.c.deliverPage(w.ctx, w.f, page, alias, "module", generation, []string{kind}, document, 0, bindings...); err != nil {
 		w.t.Fatalf("deliver %s at generation %d as a module page: %v", alias, generation, err)
@@ -113,6 +119,13 @@ func (w *delegationWorld) seated(alias string, served, user []string, bindings .
 	installation := w.page(alias, 1, delegatedKind, served, user, bindings...)
 	w.grant(installation, "user", w.viewer)
 	return installation
+}
+
+// sharedTarget serves the same kind to multiple solution installations
+// without selecting one owner's resources. The grant asks for that whole kind.
+func (w *delegationWorld) sharedTarget(alias string, actions []string) {
+	w.t.Helper()
+	w.grant(w.pageReaching(alias, 1, delegatedKind, actions, actions, nil, true), "user", w.viewer)
 }
 
 // role is one person's role on one installation, as GrantRole and RevokeRole
@@ -138,6 +151,30 @@ func (w *delegationWorld) relay(alias string, generation uint64, bindings ...sol
 	if _, err := w.c.deliver(w.ctx, w.f, alias, "module", generation, []string{alias + ".item"}, nil, 0, bindings...); err != nil {
 		w.t.Fatalf("deliver %s at generation %d: %v", alias, generation, err)
 	}
+}
+
+// solution delivers a workload whose installation the organization's
+// administrator can consent to, uninstall and reinstall independently of
+// the delivery's binding. Its user role grants the supplied scopes.
+func (w *delegationWorld) solution(alias string, generation uint64, kind string, scopes []any, bindings ...solutionhost.AuthorityBinding) {
+	w.t.Helper()
+	document := map[string]any{"owner_aware": true, "scope_ceilings": []any{scopeAsk(kind, []string{"read"}, nil)},
+		"roles": []any{map[string]any{"name": "admin", "scopes": scopes}, map[string]any{"name": "user", "scopes": scopes}}}
+	if _, err := w.c.deliver(w.ctx, w.f, alias, "solution", generation, []string{kind}, document, 0, bindings...); err != nil {
+		w.t.Fatalf("deliver solution %s at generation %d: %v", alias, generation, err)
+	}
+}
+
+func (w *delegationWorld) installSolution(alias string) protoreflect.Message {
+	w.t.Helper()
+	ctx := as(w.ctx, w.admin)
+	installed := w.c.must(w.t, ctx, installationService, "Install", map[string]any{
+		"organization_id": w.f.Organization, "target": alias, "owner_person_id": str(w.admin, "person_id"),
+		"approval": w.c.reviewInstallation(w.t, ctx, w.f.Organization, alias)})
+	if enumName(installed, "status") != "STATUS_ACTIVE" {
+		w.t.Fatalf("%s was not installed active after approval: %v", alias, installed)
+	}
+	return installed
 }
 
 // delegate is session's grant of scopes to module, standing until revoked.
@@ -278,3 +315,9 @@ func gap(t *testing.T, f Fixture, line string, holds func(t *testing.T) error) {
 
 // errf is the reason a gap line does not hold.
 func errf(format string, args ...any) error { return fmt.Errorf(format, args...) }
+
+func solutionScope(installation protoreflect.Message, actions ...string) map[string]any {
+	sc := scopeAsk(delegatedKind, actions, nil)
+	sc["resource_owner_id"] = str(installation, "principal_id")
+	return sc
+}

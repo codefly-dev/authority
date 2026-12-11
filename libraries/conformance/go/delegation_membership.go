@@ -97,7 +97,7 @@ func (sp *principalSuite) delegationLeaver(t *testing.T) func(t *testing.T) {
 	sp.grant(t, f.A, "user", sp.person(t, f.OrgLeaver))
 	sp.grant(t, f.A, "user", sp.person(t, f.Reader))
 	d, others := sp.delegateThroughA(t, f.OrgLeaver), sp.delegateThroughA(t, f.Reader)
-	held, kept := sp.must(t)(d.issue()), sp.must(t)(others.issue())
+	held := sp.must(t)(d.issue())
 	if err := sp.check(held); err != nil {
 		t.Fatalf("what the delegation issued while its grantor is a member: %v", err)
 	}
@@ -107,11 +107,11 @@ func (sp *principalSuite) delegationLeaver(t *testing.T) func(t *testing.T) {
 		denied(t, "Check of what that delegation issued before the removal", sp.check(held), codes.PermissionDenied)
 		_, err = sp.hop(t, held)
 		denied(t, "a hop on what that delegation issued before the removal", err, codes.PermissionDenied)
-		// Another member's delegation to the same solution is untouched.
-		if err := sp.check(kept); err != nil {
+		// Removing a member may advance the organization's revision. The
+		// other member's standing delegation still issues a usable capability.
+		if err := sp.check(sp.must(t)(others.issue())); err != nil {
 			t.Fatalf("another member's delegation's capability was refused by somebody else's removal from the organisation: %v", err)
 		}
-		sp.must(t)(others.issue())
 		// The grantor is gone; an administrator ends what they left behind.
 		out := sp.must(t)(sp.c.call(sp.as(t, f.Admin), authorityService, "RevokeDelegation", map[string]any{"delegation_id": d.id}))
 		if got := msg(out, "delegation"); str(got, "delegation_id") != d.id || bool_(got, "active") {

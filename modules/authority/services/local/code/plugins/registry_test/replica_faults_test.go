@@ -565,7 +565,8 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 	first := &watched{ClientConnInterface: host.conn, pair: pair, process: "first"}
 	var answering grpc.ClientConnInterface = first
 	restart := &conformance.RestartCase{
-		ReplicaKeysWithin: 300 * time.Millisecond,
+		WorkloadCredential: func(module, service string) string { return host.kit.ServiceCredential(t, module, service) },
+		ReplicaKeysWithin:  300 * time.Millisecond,
 		// The first face is taken down; the second, a server of its own
 		// over the same state, goes on. The server is stopped and the
 		// connection to it left open, as a host's fixture leaves it: the

@@ -141,7 +141,7 @@ func init() {
 		wireFault{name: "admits what a delegation issued before its module was uninstalled", want: "Check of what a delegation issued before its module was uninstalled:",
 			make: lenient(func(m memory, c *wireCall) bool { return checking(m, c, false) })},
 		wireFault{name: "revives what a delegation issued when its module is installed again", want: "once the module is installed again",
-			make: lenient(func(m memory, c *wireCall) bool { return seen(m, "ApplyManifest") >= 4 && checking(m, c, false) })},
+			make: lenient(func(m memory, c *wireCall) bool { return seen(m, "Install") >= 2 && checking(m, c, false) })},
 	)
 
 	again := func(m memory) bool { return seen(m, "ApplyManifest") >= 3 }

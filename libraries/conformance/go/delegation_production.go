@@ -24,8 +24,8 @@ const caseDelegationRestart = "a restart revives nothing a revoked or ended dele
 // has ended by the restart.
 func (p *production) restartDelegationCapabilities(t *testing.T) {
 	relay, f := dlg("production", "relay"), p.f.Host
-	if f.DeliveryCredential == nil {
-		t.Fatal("required production fixture missing: Host.DeliveryCredential, the delivery workload credential of a delivered module")
+	if p.f.Restart == nil || p.f.Restart.WorkloadCredential == nil {
+		t.Fatal("required production fixture missing: Restart.WorkloadCredential, the credential of a running service")
 	}
 	binding := solutionhost.AuthorityBinding{ID: "target", Audience: productionModule, Operations: map[string][]string{"invoke": {productionKind + ":read"}}}
 	if _, err := p.c.deliver(p.ctx, f, relay, "module", 1, []string{relay + ".item"}, nil, 0, binding); err != nil {
@@ -37,7 +37,9 @@ func (p *production) restartDelegationCapabilities(t *testing.T) {
 		return p.c.must(t, grantor(), authorityService, "Delegate", map[string]any{"module": relay, "purpose": purpose, "ttl_seconds": ttl,
 			"scopes": []any{scopeAsk(productionKind, []string{"read"}, nil)}})
 	}
-	actor := func() map[string]any { return map[string]any{"credential": f.DeliveryCredential(relay)} }
+	actor := func() map[string]any {
+		return map[string]any{"credential": p.f.Restart.WorkloadCredential(relay, relay)}
+	}
 	from := func(d protoreflect.Message) (protoreflect.Message, error) {
 		return p.c.call(p.ctx, authorityService, "Issue", map[string]any{"delegation": map[string]any{"delegation_id": str(d, "delegation_id")},
 			"actor": actor(), "audience": productionModule, "operation_binding_id": "target"})
@@ -119,11 +121,13 @@ func (p *production) rotationDelegation(t *testing.T) {
 	if k == nil || k.PublishNext == nil || k.Promote == nil || k.Withdraw == nil {
 		t.Fatal("required production fixture missing: Keys (PublishNext, Promote, Withdraw); a host that cannot rotate its signing key does not meet the profile")
 	}
-	if f.DeliveryCredential == nil {
-		t.Fatal("required production fixture missing: Host.DeliveryCredential, the delivery workload credential of a delivered module")
+	if p.f.Restart == nil || p.f.Restart.WorkloadCredential == nil {
+		t.Fatal("required production fixture missing: Restart.WorkloadCredential, the credential of a running service")
 	}
 	grantor := func() context.Context { return as(p.ctx, p.signIn(t, f.ViewerToken)) }
-	actor := func() map[string]any { return map[string]any{"credential": f.DeliveryCredential(productionModule)} }
+	actor := func() map[string]any {
+		return map[string]any{"credential": p.f.Restart.WorkloadCredential(productionModule, productionModule)}
+	}
 	delegate := func(purpose string) string {
 		t.Helper()
 		return str(p.c.must(t, grantor(), authorityService, "Delegate", map[string]any{"module": productionModule, "purpose": purpose,

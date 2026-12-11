@@ -96,6 +96,8 @@ type RestartCase struct {
 	// WorkloadCredential is the workload credential of one service of a
 	// module the suite delivered, as the host's launcher issues it: the
 	// suite's productionNarrowed module runs a second service, "probe".
+	// Delegation and replica cases also ask for the module's own service.
+	// DeliveryCredential authenticates the separate publisher.
 	WorkloadCredential func(module, service string) string
 	// SecondProcess starts a second process of the host over the same
 	// durable state while the first one serves, and answers why it did not
@@ -814,8 +816,8 @@ func (p *production) secondProcess(t *testing.T) {
 //     session and request is as stale as one kept by what it is about.
 func (p *production) replicas(t *testing.T) {
 	r := p.f.Restart
-	if r.Uninstall == nil || r.SingleUse == nil {
-		t.Fatal("required production fixture missing: Restart (Uninstall, SingleUse), which the replica case makes through one process and reads at the other")
+	if r.Uninstall == nil || r.SingleUse == nil || r.WorkloadCredential == nil {
+		t.Fatal("required production fixture missing: Restart (Uninstall, SingleUse, WorkloadCredential), which the replica case makes through one process and reads at the other")
 	}
 	k := p.f.Keys
 	if k == nil || k.PublishNext == nil || k.Promote == nil || k.Withdraw == nil {
@@ -827,6 +829,9 @@ func (p *production) replicas(t *testing.T) {
 		p.c.deliverPageWithMethods(t, p.ctx, p.f.Host, page, 1, []string{kind},
 			[]any{map[string]any{"method": "/conformance.Production/Read", "requires": []any{scopeAsk(kind, []string{"read"}, nil)}}}, viewer, "read")
 	}
+	// Obtain the running service's credential before either replica checks
+	// it. The release carrier's credential authenticates delivery only.
+	actorCredential := r.WorkloadCredential(productionModule, productionModule)
 	first := p.c
 	second, err := newClient(r.Replica(t), p.f.Descriptors)
 	if err != nil {
@@ -1024,13 +1029,10 @@ func (p *production) replicas(t *testing.T) {
 	// by the other, and refused by both once the delegation is revoked
 	// through either: reading the delegation back as revoked is not enough,
 	// a process that decides Check from what it knew passes that.
-	if p.f.Host.DeliveryCredential == nil {
-		t.Fatal("required production fixture missing: Host.DeliveryCredential, the delivery workload credential of a delivered module")
-	}
 	issued := func(through process, id string) string {
 		t.Helper()
 		out, err := through.c.call(p.ctx, authorityService, "Issue", map[string]any{"delegation": map[string]any{"delegation_id": id},
-			"actor": map[string]any{"credential": p.f.Host.DeliveryCredential(productionModule)}, "audience": productionModule, "operation_binding_id": productionSelf})
+			"actor": map[string]any{"credential": actorCredential}, "audience": productionModule, "operation_binding_id": productionSelf})
 		if err != nil {
 			t.Fatalf("an issue from a delegation made through the first process, asked of %s: %v", through.name, err)
 		}

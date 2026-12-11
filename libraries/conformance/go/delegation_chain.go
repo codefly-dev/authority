@@ -80,7 +80,7 @@ func (c *client) delegationChain(t *testing.T, ctx context.Context, f Fixture) {
 		there := scopeAsk(onwardKind, []string{"read"}, nil)
 		// The start's roles name what they reach onward, so its user holds
 		// the second kind through it.
-		w.grant(w.pageReaching(start, 1, delegatedKind, []string{"read"}, []string{"read"}, []any{there}, toOnward), "user", w.viewer)
+		w.grant(w.pageReaching(start, 1, delegatedKind, []string{"read"}, []string{"read"}, []any{there}, false, toOnward), "user", w.viewer)
 		w.relay(relay, 1, to("start", start, "read"), toOnward)
 		narrow, both := w.delegate(w.viewer, relay, read), w.delegate(w.viewer, relay, read, there)
 
