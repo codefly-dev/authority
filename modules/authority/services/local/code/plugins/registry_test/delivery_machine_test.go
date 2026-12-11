@@ -11,8 +11,11 @@
 //     module the host does not serve, and reads nothing;
 //   - a module served that was not served before the step has, among the
 //     kept records, the delivery composing the generation the core holds,
-//     signed by a release key this process pins, or this step delivered
-//     that generation under one;
+//     signed by a release key this process pins: a delivery that failed
+//     leaves no module served on a record under a key the process does not
+//     pin, whatever it verified itself (the next start would refuse it);
+//   - a module whose withdrawal was admitted and kept is served no more,
+//     whether or not the core has taken the withdrawal yet;
 //   - a process with no delivery trust serves no delivered module; none
 //     serves the reading an older binary left, or a module held in-process
 //     that the run does not list;
@@ -319,6 +322,15 @@ func (m *machine) holds(after string, started bool) {
 			at, signer = true, held.Carrier.Signer().KeyID
 		}
 	}
+	// A withdrawal admitted is terminal, applied or not: where the core has
+	// not taken it yet (the store refused that commit), the module is still
+	// composed and must not be served meanwhile.
+	withdrawn := false
+	for _, record := range kept {
+		if latest, err := record.Latest.Carrier.Manifest(); err == nil && latest.Removed && latest.Alias == machineModule {
+			withdrawn = true
+		}
+	}
 	m.orphan = m.orphan || !at
 	m.norecord = m.norecord || !named
 	// Served or not, as the core answers a capability the host signed.
@@ -331,6 +343,8 @@ func (m *machine) holds(after string, started bool) {
 	}
 	if serves {
 		switch {
+		case withdrawn:
+			m.failf("[%s] the module is served at generation %d after its withdrawal was admitted and kept: the core has not taken the withdrawal, and nothing holds the module meanwhile", after, composed.Generation)
 		case refusal != nil:
 			m.failf("[%s] the host refuses the module (%v) and the core serves it: a check of a capability at it answers %v", after, refusal, why)
 		case older:
@@ -348,7 +362,7 @@ func (m *machine) holds(after string, started bool) {
 			for i, s := range m.signers {
 				pinned = pinned || (m.pins&(1<<i) != 0 && s.KeyID() == signer)
 			}
-			if !pinned && m.sentGen != composed.Generation {
+			if !pinned {
 				m.failf("[%s] the module is served at generation %d, whose kept delivery is signed by %s, which this process does not pin (pins=%b)", after, composed.Generation, signer, m.pins)
 			}
 		}

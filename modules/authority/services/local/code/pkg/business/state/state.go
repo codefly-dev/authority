@@ -1288,6 +1288,7 @@ func (s *State) VerifyWorkload(ctx context.Context, credential string) (Manifest
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	named := false
 	for _, record := range s.deliveries {
 		manifest, err := record.carrier.Manifest()
 		if err != nil {
@@ -1296,26 +1297,51 @@ func (s *State) VerifyWorkload(ctx context.Context, credential string) (Manifest
 		if manifest.Alias != m.Name {
 			continue
 		}
+		named = true
 		// The workloads are those of the generation the core holds. A
 		// record still to apply does not say which that is (the core may
-		// hold it, or the admission it replaces), so the generation
-		// composed decides. A withdrawal admitted ends every workload at
-		// once, applied or not; and where no admission kept composes what
-		// the core holds, nothing lists its workloads and none is verified.
+		// hold it, or an admission before it), so the generation composed
+		// decides. A withdrawal admitted ends every workload at once,
+		// applied or not; and where no admission this process holds
+		// composes what the core holds, nothing lists its workloads and
+		// none is verified.
+		//
+		// The admissions before it are read as this process holds them,
+		// every one (replaced, and what that replaced): the store keeps one
+		// behind the newest, so a process that saw two admissions in a row
+		// cut before the core took them still holds the one the core
+		// composed, and goes on verifying the workloads of a module it
+		// serves. The next start reads one level, finds none, and its
+		// module is unread, which is refused above.
 		if record.unapplied && !manifest.Removed && manifest.Generation != m.Generation {
 			manifest = nil
-			if record.replaced != nil {
-				if manifest, err = record.replaced.carrier.Manifest(); err != nil {
+			for before := record.replaced; before != nil && manifest == nil; before = before.replaced {
+				held, err := before.carrier.Manifest()
+				if err != nil {
 					return Manifest{}, err
 				}
+				if held.Generation == m.Generation && !held.Removed {
+					manifest = held
+				}
 			}
-			if manifest == nil || manifest.Generation != m.Generation {
+			if manifest == nil {
 				return Manifest{}, fmt.Errorf("%w: no delivery kept for %s composes the generation %d the core holds, so none lists its workloads", ErrForbidden, m.Name, m.Generation)
 			}
 		}
 		if _, listed := manifest.WorkloadNamed(attestation.Workload.Service); !listed || manifest.Removed {
 			return Manifest{}, fmt.Errorf("%w: service %q is not a live workload of %s", ErrForbidden, attestation.Workload.Service, m.Name)
 		}
+	}
+	// A module a delivery composed (the core kept its source) is held to
+	// the workloads a delivery lists. Where no record names it at all (the
+	// records were dropped by refused replays, or lost), nothing lists its
+	// workloads and none is verified: without this, every service that
+	// names the module was. Such a module is unread at a start, which is
+	// refused above; this holds it of itself, whatever read the module in
+	// this process. A stand-in and a module of the run's own composition
+	// list no workloads, and any service of theirs is verified, as before.
+	if !named && m.Source != "" {
+		return Manifest{}, fmt.Errorf("%w: no delivery is kept for %s, which a delivery composed, so none lists its workloads", ErrForbidden, m.Name)
 	}
 	return m, nil
 }

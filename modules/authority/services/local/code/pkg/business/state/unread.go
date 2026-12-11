@@ -94,6 +94,10 @@ const (
 	unreadDelivered = "is held from an earlier start of this host, which this start has not read again: it is not served, and nothing it obtained is admitted, until a start reads its kept delivery again (with the host's delivery trust, under a release key it still pins) or it is delivered again"
 	unreadStandIn   = "is a stand-in held from an earlier start of this host, which no fixture or composition document of this start declares: it is not served, and nothing it obtained is admitted, until a start's fixture or composition declares it again as the store holds it, or its own delivery replaces it"
 	unreadChanged   = "is a stand-in held from an earlier start of this host, which this start's fixture or composition declares differently from what the store holds: it is not served, and nothing it obtained is admitted, until the document declares it as the store holds it again (a changed declaration needs a new store), or its own delivery replaces it"
+	// A withdrawal this host admitted and kept, which the core has not
+	// taken (the store refused that commit): the module is still composed,
+	// and is served no more (delivery.go, withdrawAdmittedLocked).
+	unreadWithdrawn = "was withdrawn, by a withdrawal this host admitted and kept, which the store has not taken yet: it is not served, and nothing it obtained is admitted; the withdrawal delivered again, or the next start, finishes it"
 )
 
 // readStandIn is what a start does with a stand-in its fixture or
@@ -142,13 +146,17 @@ func (s *State) UnreadModules() []string {
 // HoldUnread is trusted host fixture setup, never a request path: it holds
 // module as a start holds one it has not read again, so a test stands a
 // host in for one that could not read a kept delivery.
-func (s *State) HoldUnread(module string) {
+func (s *State) HoldUnread(module string) { s.holdFor(module, unreadDelivered) }
+
+// holdFor holds module, by name, as not served, for why: one of the reasons
+// above, in the words that follow its name in a refusal.
+func (s *State) holdFor(module, why string) {
 	s.profilesMu.Lock()
 	defer s.profilesMu.Unlock()
 	if s.unread == nil {
 		s.unread = map[string]string{}
 	}
-	s.unread[module] = unreadDelivered
+	s.unread[module] = why
 }
 
 // refusedUnread is the refusal of an unread module, named by its name or

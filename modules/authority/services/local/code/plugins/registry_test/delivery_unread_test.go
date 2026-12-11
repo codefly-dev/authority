@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
@@ -683,5 +684,240 @@ func TestAStandInHeldUnreadIsNotErasedByAWithdrawalNamingItsAlias(t *testing.T) 
 				t.Fatalf("the withdrawal erased the stand-in: %+v (composed %v)", held, composed)
 			}
 		})
+	}
+}
+
+// A delivery that fails leaves no module served that was not served before
+// it. A replay composes or re-reads its module in the core before the store
+// has kept what the next start would read it from (the record marked
+// applied, the signatures it was sent again under). Where the store refuses
+// that last commit, the record still carries the old signatures, here of a
+// key this start does not pin: the module was served all the same, by this
+// process alone, and refused again at the next start. The delivery failed,
+// so it is held; sent again, it is served, at that start and the next.
+//
+// Two ways there, each cut at every commit so the one that leaves the core
+// holding the module and the record as it was is found, not assumed:
+// a module held unread, delivered again under the key the start pins; and
+// an admission the core never took (the process that kept it died), sent
+// again under that key to a start that pins it alone.
+func TestADeliveryWhoseLastCommitFailsLeavesNoModuleServedOnARecordTheNextStartRefuses(t *testing.T) {
+	const module = "conformance-production-narrowed"
+	down := errors.New("the process died here")
+	for name, before := range map[string]int{
+		"a module held unread, delivered again under the key pinned":            0,
+		"an admission the core never took, sent again under the one key pinned": 2,
+	} {
+		t.Run(name, func(t *testing.T) {
+			reached := 0
+			for commit := 1; commit <= 5; commit++ {
+				o := testkit.NewOutliving(t)
+				o.Enforcement = map[string]string{module: domain.EnforcementInProcess}
+				retiring, next := testkit.NewReleaseKey(t, "release-retiring"), testkit.NewReleaseKey(t, "release-next")
+				both, bothKeys := testkit.Pinning(t, "local", retiring, next)
+				onlyNext, nextKeys := testkit.Pinning(t, "local", next)
+				journal := o.Journal.(*memstore.MemoryJournal)
+				host := servePinning(t, o, both, bothKeys)
+				journal.FailFrom(before, down)
+				err := deliverInProcess(t, host, retiring, module, 1)
+				journal.FailFrom(0, nil)
+				if (err != nil) != (before != 0) {
+					t.Fatalf("the first delivery, cut at commit %d: %v", before, err)
+				}
+				host.stop()
+
+				host = servePinning(t, o, onlyNext, nextKeys)
+				refusedOrAbsent(t, o, host.kit, module)
+				journal.FailFrom(commit, down)
+				err = deliverInProcess(t, host, next, module, 1)
+				journal.FailFrom(0, nil)
+				composed, held := host.kit.State.Module(module)
+				record, _ := heldRecord(t, host, module)
+				if err != nil && held && composed.Generation == 1 && record.Carrier.Signer().KeyID == retiring.KeyID() {
+					// The core holds the module, this process read it, and
+					// the record is the one this start could not read.
+					reached++
+					if refusal := host.kit.State.RefusedModule(module); refusal == nil {
+						t.Fatalf("cut at commit %d, the delivery failed (%v), the kept record is still signed by %s, which this start does not pin, and the module is served", commit, err, retiring.KeyID())
+					}
+					if why := o.CheckAt(t, host.kit, module); !testkit.NotServed(why) {
+						t.Fatalf("cut at commit %d, the delivery failed and a check at the module answers %v", commit, why)
+					}
+					if _, err := host.kit.State.VerifyWorkload(context.Background(), host.kit.Credential(t, module)); err == nil {
+						t.Fatalf("cut at commit %d, the delivery failed and the module's workload is verified", commit)
+					}
+				}
+				// Sent again, whole: served now, and by the start after.
+				if err := deliverInProcess(t, host, next, module, 1); err != nil {
+					t.Fatalf("cut at commit %d, the delivery sent again: %v", commit, err)
+				}
+				host.stop()
+				host = servePinning(t, o, onlyNext, nextKeys)
+				if err := host.kit.State.RefusedModule(module); err != nil {
+					t.Fatalf("cut at commit %d and sent again whole, the next start refuses the module: %v", commit, err)
+				}
+				host.stop()
+			}
+			if reached == 0 {
+				t.Fatal("no cut left the core holding the module beside a record under the old signatures: the case proves nothing")
+			}
+		})
+	}
+}
+
+// heldRecord is the admission the store keeps for module's binding that
+// composes the generation the core holds, applied or not.
+func heldRecord(t *testing.T, host *served, module string) (state.HeldDelivery, bool) {
+	t.Helper()
+	composed, ok := host.kit.State.Module(module)
+	if !ok {
+		return state.HeldDelivery{Carrier: &state.RestoredDelivery{}}, false
+	}
+	kept, err := host.kit.State.KeptDeliveries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range kept {
+		if held, found := record.At(module, composed.Generation); found {
+			return held, true
+		}
+	}
+	return state.HeldDelivery{Carrier: &state.RestoredDelivery{}}, false
+}
+
+// A withdrawal is admitted for good once it is kept. Where the store
+// refuses the commit in which the core would take it, the module is still
+// composed: it is served no more by the process that admitted its
+// withdrawal, under a reason that names the withdrawal, and the withdrawal
+// sent again finishes it. (It went on being served until that replay or the
+// next start.)
+func TestAWithdrawalAdmittedAndNotYetTakenByTheCoreIsNotServedMeanwhile(t *testing.T) {
+	const module = "conformance-production-narrowed"
+	o := testkit.NewOutliving(t)
+	signer, verifier := testkit.NewRelease(t, "local")
+	host := serve(t, o, signer, verifier)
+	if err := deliverListing(t, host, signer, module, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.kit.State.RefusedModule(module); err != nil {
+		t.Fatal(err)
+	}
+	journal := o.Journal.(*memstore.MemoryJournal)
+	journal.FailFrom(2, errors.New("the process died here"))
+	err := deliver(t, host, signer, module, 2, true)
+	journal.FailFrom(0, nil)
+	if _, composed := host.kit.State.Module(module); err == nil || !composed || !strings.Contains(string(host.kit.State.Store().Record("host/deliveries")), `"Unapplied":true`) {
+		t.Fatalf("the cut left (%v, composed %v): the case would prove nothing", err, composed)
+	}
+	refusal := host.kit.State.RefusedModule(module)
+	if refusal == nil || !strings.Contains(refusal.Error(), "was withdrawn") || strings.Contains(refusal.Error(), "kept delivery") {
+		t.Fatalf("a module whose withdrawal was admitted and kept, and not yet taken by the core, is answered: %v", refusal)
+	}
+	if why := o.CheckAt(t, host.kit, module); !testkit.NotServed(why) || !strings.Contains(why.Error(), "was withdrawn") {
+		t.Fatalf("a check at a module whose withdrawal was admitted answers: %v", why)
+	}
+	if _, err := host.kit.State.VerifyWorkload(context.Background(), host.kit.Credential(t, module)); err == nil {
+		t.Fatal("a workload of a module whose withdrawal was admitted is verified")
+	}
+	if err := deliver(t, host, signer, module, 2, true); err != nil {
+		t.Fatalf("the withdrawal sent again: %v", err)
+	}
+	if _, composed := host.kit.State.Module(module); composed {
+		t.Fatal("the withdrawal sent again left the module composed")
+	}
+	if got := host.kit.State.UnreadModules(); len(got) != 0 {
+		t.Fatalf("the withdrawn module is still held: %v", got)
+	}
+}
+
+// A process goes on verifying the workloads of a module it serves when two
+// admissions in a row were cut before the core took them. The store keeps
+// one admission behind the newest, so the record then reads "3, unapplied,
+// replacing 2" and the admission of generation 1, which the core holds and
+// this process serves, is in no kept record: its workloads were refused
+// until generation 3 was sent again. The process still holds that
+// admission, and reads its workloads from it; a service only the cut
+// generations list is not verified. The next start finds no record that
+// composes what the core holds, and refuses the module, as it must.
+func TestAProcessStillVerifiesTheWorkloadsOfAModuleItServesAfterTwoAdmissionsCutInARow(t *testing.T) {
+	const module, added = "conformance-production-narrowed", "probe"
+	o := testkit.NewOutliving(t)
+	signer, verifier := testkit.NewRelease(t, "local")
+	host := serve(t, o, signer, verifier)
+	if err := deliverListing(t, host, signer, module, 1); err != nil {
+		t.Fatal(err)
+	}
+	journal := o.Journal.(*memstore.MemoryJournal)
+	for generation := uint64(2); generation <= 3; generation++ {
+		journal.FailFrom(2, errors.New("the process died here"))
+		err := deliverListing(t, host, signer, module, generation, added)
+		journal.FailFrom(0, nil)
+		if err == nil {
+			t.Fatalf("generation %d was not cut", generation)
+		}
+	}
+	composed, _ := host.kit.State.Module(module)
+	if _, kept := heldRecord(t, host, module); composed.Generation != 1 || kept {
+		t.Fatalf("the cuts left the core at generation %d with a kept record composing it: %v; the case would prove nothing", composed.Generation, kept)
+	}
+	if err := host.kit.State.RefusedModule(module); err != nil {
+		t.Fatalf("the process that delivered generation 1 refuses it: %v", err)
+	}
+	if _, err := host.kit.State.VerifyWorkload(context.Background(), host.kit.Credential(t, module)); err != nil {
+		t.Fatalf("the workload generation 1 lists, of a module this process serves at generation 1, is not verified: %v", err)
+	}
+	if _, err := host.kit.State.VerifyWorkload(context.Background(), host.kit.ServiceCredential(t, module, added)); err == nil {
+		t.Fatal("a service only the generations the core never took list is verified")
+	}
+	host.stop()
+	refusedOrAbsent(t, o, serve(t, o, signer, verifier).kit, module)
+}
+
+// No workload is verified of a module a delivery composed that no kept
+// record names: nothing lists its workloads. The loop over the records
+// found none to hold a service to and verified every one; only the refusal
+// of an unread module stood in front of it. Here the module is read in this
+// process (the core re-reads its own declaration), so that refusal is out
+// of the way, and the workload check stands by itself. A module of the
+// run's own composition lists no workloads and is verified as before.
+func TestNoWorkloadIsVerifiedOfADeliveredModuleNoKeptRecordNames(t *testing.T) {
+	const module = "conformance-production-narrowed"
+	o := testkit.NewOutliving(t)
+	o.Launcher.Declare(testkit.ServiceWorkload(module, "ghost"))
+	signer, verifier := testkit.NewRelease(t, "local")
+	host := serve(t, o, signer, verifier)
+	if err := deliverListing(t, host, signer, module, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.kit.State.VerifyWorkload(context.Background(), host.kit.Credential(t, module)); err != nil {
+		t.Fatalf("the delivered module's listed workload: %v", err)
+	}
+	// The records are lost; the core holds the module still.
+	if err := host.kit.State.Store().Write(context.Background(), func(tx authority.Tx) error {
+		tx.(memstore.RecordWriter).PutRecord("host/deliveries", nil)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	host.stop()
+	k := o.Boot(t)
+	composed, ok := k.State.Module(module)
+	if kept, err := k.State.KeptDeliveries(); err != nil || len(kept) != 0 || !ok || composed.Source == "" {
+		t.Fatalf("the start holds %d records (%v) and the module composed=%v from source %q: the case would prove nothing", len(kept), err, ok, composed.Source)
+	}
+	if _, err := k.State.Reread(context.Background(), composed); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.State.RefusedModule(module); err != nil {
+		t.Fatalf("the module, read again in this process, is refused, so the workload check is not reached: %v", err)
+	}
+	for _, service := range []string{module, "ghost"} {
+		_, err := k.State.VerifyWorkload(context.Background(), k.ServiceCredential(t, module, service))
+		if err == nil || !strings.Contains(err.Error(), "no delivery is kept") {
+			t.Fatalf("service %q of a delivered module no kept record names: %v", service, err)
+		}
+	}
+	if _, err := k.State.VerifyWorkload(context.Background(), k.Credential(t, "records")); err != nil {
+		t.Fatalf("a module of the run's own composition, which lists no workloads: %v", err)
 	}
 }
