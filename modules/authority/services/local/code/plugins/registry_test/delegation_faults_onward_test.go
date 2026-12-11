@@ -6,6 +6,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // The delegation lines of cases that belong to other parts of the host
@@ -140,5 +141,74 @@ func init() {
 	} {
 		f.suite = "artifacts"
 		faults(delegate, f)
+	}
+
+	// The production profile: a key rotation under what a delegation issued,
+	// and the answer for a single-use capability.
+	//
+	// nthCheck counts the checks of each capability a delegation issued: the
+	// case checks the kept one after the promotion, after the other's
+	// revocation and after the withdrawal.
+	nthCheck := func(m memory, c *wireCall) int {
+		if c.method != "Check" || !ofDelegation(m, c) {
+			return 0
+		}
+		m["checked:"+presented(c)] += "."
+		return len(m["checked:"+presented(c)])
+	}
+	revokedOne := func(m memory, c *wireCall) bool { return m["revoked:"+m["delegated:"+presented(c)]] != "" }
+	const rotation = "a key rotation neither ends nor shields what a delegation issued"
+	for _, f := range []wireFault{
+		{name: "ends what a delegation issued when the key that signed it is promoted away", want: "signed by the previous key, still published, is refused",
+			make: strict(codes.Unauthenticated, func(m memory, c *wireCall) bool { return nthCheck(m, c) == 1 && !since(m, "RevokeDelegation") })},
+		{name: "signs a hop on a delegation's capability with the key its parent was signed by", want: "a hop on a delegation's capability the previous key signed is signed by",
+			make: tampers(func(m memory, c *wireCall) bool { return onParent(c) && ofDelegation(m, c) }, func(m memory, c *wireCall) {
+				setText(c.answer, "context.key_id", m["key:"+presented(c)])
+			})},
+		{name: "admits a revoked delegation's capability while the key that signed it verifies", want: "once the delegation is revoked while that key is still published",
+			make: lenient(func(m memory, c *wireCall) bool { return c.method == "Check" && ofDelegation(m, c) && revokedOne(m, c) })},
+		{name: "ends every delegation's capabilities when one is revoked during the overlap", want: "revoking one delegation during the overlap refused what another issued",
+			make: strict(codes.PermissionDenied, func(m memory, c *wireCall) bool {
+				// The kept capability's first check once the other is revoked.
+				return c.method == "Check" && ofDelegation(m, c) && !revokedOne(m, c) && since(m, "RevokeDelegation") && nthCheck(m, c) == 1
+			})},
+		{name: "admits what a delegation issued under a withdrawn key", want: "what a standing delegation issued under a key since withdrawn",
+			make: lenient(func(m memory, c *wireCall) bool { return !revokedOne(m, c) && nthCheck(m, c) == 3 })},
+	} {
+		f.suite = "production"
+		faults(rotation, f)
+	}
+	// once is a check of a capability the host never issued over the wire:
+	// the single-use one its fixture minted.
+	once := func(m memory, c *wireCall) bool {
+		return c.method == "Check" && strings.HasSuffix(textAt(c.request, "method"), "/Fresh") && m["token:"+presented(c)] == ""
+	}
+	setFreshness := func(seconds uint64) func(m memory, c *wireCall) {
+		return func(_ memory, c *wireCall) {
+			if fd := fieldOf(c.answer, "freshness_seconds"); fd != nil {
+				c.answer.Set(fd, protoreflect.ValueOfUint32(uint32(seconds)))
+			}
+		}
+	}
+	for _, f := range []wireFault{
+		{name: "answers a single-use capability the freshness its method declares", want: "Check of a single-use capability answers freshness 30",
+			make: tampers(once, setFreshness(30))},
+		{name: "answers no freshness for any capability", want: "the control: Check of an idempotent capability",
+			make: tampers(func(_ memory, c *wireCall) bool { return c.method == "Check" }, setFreshness(0))},
+		{name: "admits a single-use capability presented again", want: "a single-use capability presented again at the method that declares a freshness",
+			make: remembering(learnIssued, func(m memory, c *wireCall) (bool, error) {
+				if !once(m, c) {
+					return false, nil
+				}
+				err := c.forward()
+				if m["spent:"+presented(c)] != "" {
+					return true, nil
+				}
+				m["spent:"+presented(c)] = "spent"
+				return true, err
+			})},
+	} {
+		f.suite = "production"
+		faults("an admitted answer for a single-use capability is never reusable", f)
 	}
 }

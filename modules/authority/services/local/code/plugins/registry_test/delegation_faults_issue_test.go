@@ -67,6 +67,7 @@ func learnIssued(m memory, c *wireCall) {
 		return
 	}
 	m["token:"+textAt(c.answer, "token")] = "issued"
+	m["key:"+textAt(c.answer, "token")] = textAt(c.answer, "context.key_id")
 	m["addressed:"+textAt(c.answer, "token")] = textAt(c.answer, "context.audience")
 	if has(c.request, "person") {
 		m["own:"+textAt(c.answer, "context.audience")] = textAt(c.answer, "token")

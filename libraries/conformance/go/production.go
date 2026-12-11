@@ -181,8 +181,14 @@ func RunProduction(t *testing.T, f ProductionCase) {
 	}
 	p := &production{f: f, ctx: context.Background()}
 	p.connect(t)
-	p.c.deliverPageWithMethods(t, p.ctx, f.Host, productionModule, 1, []string{productionKind},
-		[]any{map[string]any{"method": "/conformance.Production/Read", "requires": []any{scopeAsk(productionKind, []string{"read"}, nil)}}}, f.Host.ViewerToken, "read")
+	// The page serves one method that declares no freshness and one that
+	// declares productionFreshness, and binds to itself: the binding a
+	// delegation to the page issues through, and the page hops on.
+	p.c.deliverPageBinding(t, p.ctx, f.Host, productionModule, 1, []string{productionKind},
+		[]any{map[string]any{"method": "/conformance.Production/Read", "requires": []any{scopeAsk(productionKind, []string{"read"}, nil)}},
+			map[string]any{"method": productionFresh, "requires": []any{scopeAsk(productionKind, []string{"read"}, nil)}, "freshness_seconds": uint32(productionFreshness)}},
+		[]solutionhost.AuthorityBinding{{ID: productionSelf, Audience: productionModule, Operations: map[string][]string{"invoke": {productionKind + ":read"}}}},
+		f.Host.ViewerToken, "read")
 	// Every case runs or fails. One that skips itself would leave a claim of
 	// the profile standing on fewer cases than it names, and a passing run
 	// does not print which ran: a skip is a failure here, by the case's name.
@@ -194,6 +200,8 @@ func RunProduction(t *testing.T, f ProductionCase) {
 		}
 	}()
 	t.Run("a key rotation overlaps: the next key is published before it signs, the previous one verifies while published, a withdrawn one verifies nothing", ran(p.rotation))
+	t.Run(caseDelegationRotation, ran(p.rotationDelegation))
+	t.Run(caseSingleUseNeverReused, ran(p.singleUseNeverReused))
 	t.Run("a restart keeps installations, the roles granted on them and the single-use capabilities already spent", ran(p.restart))
 	t.Run("a restart brings back nothing that was removed: a revoked role stays revoked and an uninstalled installation stays uninstalled", ran(p.restartRemoved))
 	t.Run("a restart keeps what was delivered and withdrawn: a withdrawal stays terminal, a service a generation dropped stays refused, and a withdrawal is admitted after it", ran(p.restartDeliveries))
@@ -966,6 +974,29 @@ func (p *production) replicas(t *testing.T) {
 	if !standing(b, revoked) || !standing(b, kept) {
 		t.Fatal("the second process does not read as standing the delegations made through the first")
 	}
+	// DEL-DUR-005. What a delegation issued through one process is admitted
+	// by the other, and refused by both once the delegation is revoked
+	// through either: reading the delegation back as revoked is not enough,
+	// a process that decides Check from what it knew passes that.
+	if p.f.Host.DeliveryCredential == nil {
+		t.Fatal("required production fixture missing: Host.DeliveryCredential, the delivery workload credential of a delivered module")
+	}
+	issued := func(through process, id string) string {
+		t.Helper()
+		out, err := through.c.call(p.ctx, authorityService, "Issue", map[string]any{"delegation": map[string]any{"delegation_id": id},
+			"actor": map[string]any{"credential": p.f.Host.DeliveryCredential(productionModule)}, "audience": productionModule, "operation_binding_id": productionSelf})
+		if err != nil {
+			t.Fatalf("an issue from a delegation made through the first process, asked of %s: %v", through.name, err)
+		}
+		return str(out, "token")
+	}
+	fromRevoked, fromKept := issued(a, revoked), issued(b, kept)
+	if err := check(b, fromRevoked, productionModule); err != nil {
+		t.Fatalf("the second process refuses what a delegation issued through the first: %v", err)
+	}
+	if err := check(a, fromKept, productionModule); err != nil {
+		t.Fatalf("the first process refuses what a delegation issued through the second: %v", err)
+	}
 	first.must(t, signIn(a, viewer), authorityService, "RevokeDelegation", map[string]any{"delegation_id": revoked})
 	if standing(b, revoked) {
 		t.Fatal("a delegation revoked through the first process stands at the second")
@@ -973,9 +1004,22 @@ func (p *production) replicas(t *testing.T) {
 	if !standing(b, kept) {
 		t.Fatal("revoking one delegation through the first process ended another at the second")
 	}
+	for _, at := range []process{b, a} {
+		if code := grpcCode(check(at, fromRevoked, productionModule)); code != codes.PermissionDenied {
+			t.Fatalf("what a delegation revoked through the first process issued is answered %s by %s", code, at.name)
+		}
+		if err := check(at, fromKept, productionModule); err != nil {
+			t.Fatalf("revoking one delegation through the first process refused what another issued, at %s: %v", at.name, err)
+		}
+	}
 	second.must(t, signIn(b, viewer), authorityService, "RevokeDelegation", map[string]any{"delegation_id": kept})
 	if standing(a, kept) {
 		t.Fatal("a delegation revoked through the second process stands at the first")
+	}
+	for _, at := range []process{a, b} {
+		if code := grpcCode(check(at, fromKept, productionModule)); code != codes.PermissionDenied {
+			t.Fatalf("what a delegation revoked through the second process issued is answered %s by %s", code, at.name)
+		}
 	}
 
 	// A single-use capability spent at either is spent at both.
@@ -1346,7 +1390,13 @@ func RunSecondProcessCase(t *testing.T, f ProductionCase) {
 	}
 	p := &production{f: f, ctx: context.Background()}
 	p.connect(t)
-	p.c.deliverPageWithMethods(t, p.ctx, f.Host, productionModule, 1, []string{productionKind},
-		[]any{map[string]any{"method": "/conformance.Production/Read", "requires": []any{scopeAsk(productionKind, []string{"read"}, nil)}}}, f.Host.ViewerToken, "read")
+	// The page serves one method that declares no freshness and one that
+	// declares productionFreshness, and binds to itself: the binding a
+	// delegation to the page issues through, and the page hops on.
+	p.c.deliverPageBinding(t, p.ctx, f.Host, productionModule, 1, []string{productionKind},
+		[]any{map[string]any{"method": "/conformance.Production/Read", "requires": []any{scopeAsk(productionKind, []string{"read"}, nil)}},
+			map[string]any{"method": productionFresh, "requires": []any{scopeAsk(productionKind, []string{"read"}, nil)}, "freshness_seconds": uint32(productionFreshness)}},
+		[]solutionhost.AuthorityBinding{{ID: productionSelf, Audience: productionModule, Operations: map[string][]string{"invoke": {productionKind + ":read"}}}},
+		f.Host.ViewerToken, "read")
 	t.Run("a second process over the host's durable state is refused while the first serves, or is a replica that decides from what the first wrote", p.secondProcess)
 }
