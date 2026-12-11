@@ -94,7 +94,7 @@ func (s *Service) VerifyInstallationStep(ctx context.Context, token, audience st
 	if err != nil {
 		return nil, 0, err
 	}
-	inspector := workcontext.Inspector{Issuer: v.Issuer, Keys: v.Keys, Now: v.Now}
+	inspector := inspectorOf(v)
 	if _, err := inspector.Inspect(token, audience); err != nil {
 		return nil, 0, err
 	}

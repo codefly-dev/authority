@@ -6,7 +6,6 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
-	"github.com/codefly-dev/core/workcontext"
 )
 
 // A module this host does not serve.
@@ -127,7 +126,7 @@ func (s *Service) unservedAudience(ctx context.Context, token, audience string) 
 	if err != nil {
 		return err
 	}
-	inspector := workcontext.Inspector{Issuer: v.Issuer, Keys: v.Keys, VerificationKeys: v.VerificationKeys, Now: v.Now}
+	inspector := inspectorOf(v)
 	if _, err := inspector.Inspect(token, audience); err != nil {
 		return nil
 	}
