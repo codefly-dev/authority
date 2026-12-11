@@ -22,7 +22,8 @@ command you run.
 | `libraries/hop/go` | `FuzzVerifyStampedCall`, `TestEverySingleByteEditOfAStampedCallIsRefused` | A call from the shared stamp vectors is admitted as stamped and refused with any one header's value edited (the one exception, by design, is `x-codefly-hop-admitted` absent). |
 | same | `FuzzGrantsOf`, `FuzzCredentialAudience` | Decoding never panics; decoded grants encode to one canonical value that decodes to itself. |
 | same | `FuzzAdmissionAgainstTheReference`, `TestAdmissionMatchesTheReferenceOnGeneratedCalls` | `Admission.Required`, `Carried`, their owner-selected forms and `Whole` answer as "every declared permission is held by some grant" does. |
-| `libraries/hop/go/routing` | `FuzzRouteMatches`, `TestRouteMatchesAgreesWithTheTemplatesMeaningOnGeneratedRoutes`, `FuzzCanonicalPath`, `FuzzDecodeRouting` | The matcher agrees with a regular expression built from the template grammar; a non-canonical path never matches; a decoded snapshot is valid, round trips, and resolves a call only to an endpoint of the audience asked for that publishes a matching route. |
+| `libraries/hop/go/routing` | `FuzzRouteMatches`, `TestRouteMatchesAgreesWithTheTemplatesMeaningOnGeneratedRoutes`, `TestATemplateOutsideTheGrammarIsRefusedAndMatchesNothing`, `TestRouteMatchingIsLinearInItsInput`, `FuzzCanonicalPath`, `FuzzDecodeRouting` | `CheckTemplate` admits exactly the templates of the grammar, as a regular expression written from the grammar says; on those, the matcher agrees with a second regular expression built from the template; a template outside the grammar matches nothing; a non-canonical path never matches; matching is linear (the timing guard); a decoded snapshot is valid, publishes only routes inside the grammar, round trips, and resolves a call only to an endpoint of the audience asked for that publishes a matching route. |
+| `libraries/authority-client/testdata/templates.json` | written by `routing.TestTheSharedTemplateVectorsAreThisMatchersVerdicts`, replayed by `enforce`, the Python client and the TypeScript client; `routing.TestBothProfilesReadARouteTemplateTheSameWay` | The four copies of the route grammar and matcher (the hop's, the in-process enforcer's, Python's, TypeScript's) reach one verdict on 340 templates and 915 paths; the two Go copies also on 50000 generated pairs, with the same refusal text. |
 | `libraries/authority-core/go/solutionhostfuzz` (tests of `libraries/solutionhost/go`) | `FuzzParseManifest`, `FuzzVerifiedPayload`, `FuzzParseFrontend`, `FuzzVerifyDelivered`, `TestEverySingleByteEditOfASignedDocumentIsRefused` | No input panics. A manifest that parses has one canonical encoding, a fixed point. A verified payload is its document's canonical bytes and is one document kind. A carrier that verifies carries a payload the pinned key signed; an edit of the document, the payload, the signature, the payload type or the key id is refused. |
 | same (tests of `solutionhost/go/workloadidentity/native`) | `FuzzAttest`, `TestEverySingleByteEditOfANativeCredentialIsRefused` | Only the credential the launcher issued attests, in the one spelling it was issued in, for its audience. |
 | `libraries/authority-core/go/scope` | `FuzzScopeLaws`, `TestScopeLawsOnGeneratedScopes` | The laws listed in `scope/laws_test.go`: `Intersect` is commutative, associative, idempotent, the greatest lower bound and monotone; `Attenuates` is a preorder and holds exactly when the meet is the narrower side; `Normalize` keeps the meaning and is a sorted normal form; `Constrain` and `Project` never widen; along a generated chain every hop is within every ancestor's limits; the issuer's `Attenuates` and the verifier's `ScopesAttenuate` agree. |
@@ -72,8 +73,6 @@ the property and is removed with the same test.
 
 | Test | Defect |
 |---|---|
-| `routing.TestKnownDefectRouteMatchingIsExponentialInASegmentsVariables` | Matching one path segment against a template segment naming n variables takes time exponential in n. The path is the caller's; the template is the publisher's. |
-| `routing.TestKnownDefectAVariableBeforeASpanningVariableIsIgnored` | `/a/{x}-{rest=**}` matches `/a/zzz`: everything before the first `{` of a last segment holding `{name=**}` is dropped. |
 | `scope.TestKnownDeviationIntersectIsNotANormalForm` | `Intersect`'s result is right in meaning and is not a normal form, so "`Attenuates(a, b)` iff `Intersect(a, b)` is `Normalize(a)`" and "`Intersect(a, a)` is `Normalize(a)`" hold in meaning, not row for row. |
 | `scope.TestKnownDeviationOwnedReownsAnotherOwnersRow` | `Owned` writes its owner onto a row another owner holds. No caller passes one. |
 
@@ -136,6 +135,52 @@ by `stamp.CheckRegistration` and by the local authority's
 (`issuer.TestAnAdmissionKeyOfSmallOrderIsNeverRegistered`, end to end), and
 `stamp.Check` and `stamp.SignedBy` admit nothing under one
 (`stamp.TestASmallOrderAdmissionKeyVerifiesNothing`).
+
+## The route grammar
+
+A route template is the subset of google.api.http's path template the routes
+of this platform use, and nothing else is read:
+
+```
+template = "/" | segment { segment } [ verb ]
+segment  = "/" literal | "/" "{" name "}"
+last     = "/" "{" name "=**}"        in place of the last segment
+verb     = ":" literal                after a last segment that is a variable
+name     = ident { "." ident }
+```
+
+A variable is a whole segment and spans one or more characters of one path
+segment; `{name=**}`, only last, spans the rest of the path. A literal is one
+or more characters other than `/`, `{`, `}`, `%` and `\`, and is not a dot
+segment: a template is shaped like the canonical paths it is matched against.
+A route is `<VERB> <template>` with the verb in upper-case ASCII letters.
+
+Refused: two variables in one segment (`{a}{b}`, `{a}-{b}`), a literal before
+a variable (`f-{path=**}`, `v{id}`), a literal after a variable other than the
+last segment's verb (`{id}.json`), `{name=**}` anywhere but last, any other
+pattern in braces (`{name=*}`), an unbalanced brace, an empty or dot segment,
+a trailing separator. No route this repository declares or tests against
+needed any of them (its own routes use whole-segment variables; the gauge and
+documents fixtures add `{id}:verb` and `{name=**}:verb`), and each was a
+defect: the old matcher tried every way to split a segment among its
+variables (exponential in their number: twelve against forty characters did
+not return), and dropped everything before the first `{` of a last segment
+holding `{name=**}`, so `/a/{x}-{rest=**}` matched `/a/zzz`.
+
+With one variable to a segment and a fixed suffix as its only companion,
+matching is one pass: O(len(template) + len(path)), a template being at most
+1024 bytes.
+
+A template outside the grammar is refused where it is loaded, and matches
+nothing if it is matched anyway:
+
+| Where | What refuses |
+|---|---|
+| the build gate (`tools/packagegate`, `make policy-gate`) | a published route outside the grammar is listed with the methods the hop refuses |
+| the delivery path | `delivered.Module` (the authority's document) and `decide.ValidateModule` (any module applied) refuse the delivery by name |
+| the hop | `routing.Routing.Validate` refuses the snapshot; `hop.NewVerifier` refuses a `Declarations` table |
+| the in-process enforcer | `enforce.New` refuses `Serving` |
+| the Python and TypeScript clients | `Verifier` refuses its `declarations` |
 
 ## One spelling
 

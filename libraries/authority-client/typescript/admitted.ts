@@ -392,33 +392,126 @@ function canonicalPath(path: string): boolean {
   return path === "/" || path.split("/").slice(1).every(segment => segment !== "" && segment !== "." && segment !== "..");
 }
 
-/** Go's routing.RouteMatches, the hop's own template matcher: a final
- * {name=**} spans at least one character; ordinary variables span one segment. */
-function routeMatches(template: string, path: string): boolean {
-  if (!canonicalPath(path)) return false;
-  let want = template.split("/"), got = path.split("/");
-  const last = want[want.length - 1];
-  if (last.includes("=**}")) {
-    if (got.length < want.length) return false;
-    const open = last.indexOf("{");
-    if (open < 0) return false;
-    const prefix = last.slice(0, open), suffix = last.slice(last.indexOf("=**}") + 4);
-    const rest = got.slice(want.length - 1).join("/");
-    if (!rest.startsWith(prefix) || !rest.endsWith(suffix) || rest.length <= prefix.length + suffix.length) return false;
-    got = got.slice(0, want.length - 1);
-    want = want.slice(0, want.length - 1);
-  }
-  return want.length === got.length && want.every((segment, i) => segmentMatches(segment, got[i]));
+/** Go's routing.MaxTemplateLength, in bytes. */
+export const MAX_TEMPLATE_LENGTH = 1024;
+const IDENTIFIER_PATH = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+
+interface Template {
+  /** Each segment: its literal text, or a variable. */
+  readonly segments: readonly { readonly literal: string; readonly variable: boolean }[];
+  /** Whether the last segment is {name=**}. */
+  readonly spanning: boolean;
+  /** The ":literal" after a last segment that is a variable, with its colon. */
+  readonly verb: string;
 }
 
-function segmentMatches(template: string, segment: string): boolean {
-  const open = template.indexOf("{");
-  if (open < 0) return template === segment;
-  const end = template.slice(open).indexOf("}");
-  if (end < 0 || !segment.startsWith(template.slice(0, open))) return false;
-  const rest = segment.slice(open), tail = template.slice(open + end + 1);
-  for (let i = 1; i <= rest.length; i++) {
-    if (segmentMatches(tail, rest.slice(i))) return true;
+function checkLiteral(literal: string): string | undefined {
+  if (literal === "") return "an empty segment: a template has no repeated or trailing separator";
+  if (literal === "." || literal === "..") return "a dot segment matches no canonical path";
+  if (literal.includes("%") || literal.includes("\\")) return `literal ${JSON.stringify(literal)} holds an escape or a backslash, which no canonical path does`;
+  return undefined;
+}
+
+/** Go's routing.parseTemplate: the template, or the reason it is outside the
+ * grammar. The grammar, strictly:
+ *
+ *     template = "/" | segment { segment } [ verb ]
+ *     segment  = "/" literal | "/" "{" name "}"
+ *     last     = "/" "{" name "=**}"       (in place of the last segment)
+ *     verb     = ":" literal               (after a last segment that is a variable)
+ *
+ * A variable is a whole segment. Two variables in one segment, a literal
+ * before a variable, a literal after one other than the last segment's verb,
+ * {name=**} anywhere but last, any other pattern in braces, an empty or dot
+ * segment and a trailing separator are refused: none is a shape a route needs,
+ * and matching is then one pass with no backtracking. */
+function parseTemplate(text: string): Template | string {
+  if (Buffer.byteLength(text, "utf8") > MAX_TEMPLATE_LENGTH) return `a route template is at most ${MAX_TEMPLATE_LENGTH} bytes`;
+  if (!text.startsWith("/")) return 'a route template begins with "/"';
+  if (text === "/") return { segments: [{ literal: "", variable: false }], spanning: false, verb: "" };
+  const segments: { literal: string; variable: boolean }[] = [];
+  let spanning = false, verb = "";
+  const parts = text.slice(1).split("/");
+  for (let n = 0; n < parts.length; n++) {
+    const part = parts[n], last = n === parts.length - 1, quoted = JSON.stringify(part);
+    if (!part.includes("{") && !part.includes("}")) {
+      const reason = checkLiteral(part);
+      if (reason) return reason;
+      segments.push({ literal: part, variable: false });
+      continue;
+    }
+    const closing = part.indexOf("}");
+    if (part[0] !== "{" || closing < 0) return `segment ${quoted}: a variable is a whole segment`;
+    let name = part.slice(1, closing);
+    const tail = part.slice(closing + 1);
+    if (name.endsWith("=**")) {
+      if (!last) return `segment ${quoted}: {name=**} is the last segment of a template or no part of it`;
+      name = name.slice(0, -3);
+      spanning = true;
+    }
+    if (!IDENTIFIER_PATH.test(name)) return `segment ${quoted}: a variable is {name} or, last, {name=**}; no other pattern is read`;
+    if (tail !== "") {
+      if (!last || tail[0] !== ":") return `segment ${quoted}: nothing follows a variable in its segment but the ":verb" that ends a template`;
+      if (tail.includes("{") || tail.includes("}")) return `segment ${quoted}: a segment holds one variable`;
+      const reason = checkLiteral(tail.slice(1));
+      if (reason) return reason;
+      verb = tail;
+    }
+    segments.push({ literal: "", variable: true });
   }
-  return false;
+  return { segments, spanning, verb };
+}
+
+/** Go's routing.CheckTemplate: undefined for a route template inside the
+ * grammar, otherwise what puts it outside. A template it refuses matches
+ * nothing. */
+export function checkTemplate(template: string): string | undefined {
+  const parsed = parseTemplate(template);
+  return typeof parsed === "string" ? parsed : undefined;
+}
+
+/** Go's routing.CheckRoute: checkTemplate for a declared HTTP route
+ * "<VERB> <template>". A full procedure holds no space, is no route, and
+ * answers undefined. */
+export function checkRoute(method: string): string | undefined {
+  const space = method.indexOf(" ");
+  if (space < 0) return undefined;
+  const verb = method.slice(0, space);
+  if (!/^[A-Z]+$/.test(verb)) return `route ${JSON.stringify(method)} does not open with an HTTP verb in upper-case letters`;
+  const reason = checkTemplate(method.slice(space + 1));
+  return reason === undefined ? undefined : `route ${JSON.stringify(method)}: ${reason}`;
+}
+
+/** Hold a module's declaration table to the route grammar as it is loaded, or
+ * throw naming the route: one outside the grammar matches no request, so the
+ * method it was written for would read as undeclared on every call. */
+export function checkDeclarations(declared: Readonly<Record<string, Method>> | undefined): void {
+  for (const route of Object.keys(declared ?? {}).sort()) {
+    const reason = checkRoute(route);
+    if (reason !== undefined) throw new Error(`hop: the module's declarations name a route that is refused: ${reason}`);
+  }
+}
+
+/** Go's routing.RouteMatches, the hop's own template matcher: whether the
+ * canonical path is an instance of the template. A variable spans one or more
+ * characters of one segment; a final {name=**} one or more of the rest of the
+ * path. A template outside the grammar matches nothing. One pass: linear in
+ * the template and the path. */
+export function routeMatches(template: string, path: string): boolean {
+  if (!canonicalPath(path)) return false;
+  const parsed = parseTemplate(template);
+  if (typeof parsed === "string") return false;
+  const { segments, spanning, verb } = parsed;
+  let got = path.slice(1).split("/");
+  if (spanning) {
+    if (got.length < segments.length) return false;
+    got = [...got.slice(0, segments.length - 1), got.slice(segments.length - 1).join("/")];
+  } else if (got.length !== segments.length) {
+    return false;
+  }
+  return segments.every((segment, n) => {
+    if (!segment.variable) return got[n] === segment.literal;
+    if (n === segments.length - 1) return got[n].length > verb.length && got[n].endsWith(verb);
+    return got[n] !== "";
+  });
 }

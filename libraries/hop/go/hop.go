@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -46,6 +47,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-client/go/workcontext"
 	"github.com/codefly-dev/authority/libraries/delivery/go/ed25519strict"
 	"github.com/codefly-dev/authority/libraries/hop/go/policy"
+	"github.com/codefly-dev/authority/libraries/hop/go/routing"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/resources"
 	core "github.com/codefly-dev/core/workcontext"
@@ -417,6 +419,14 @@ func newVerifier(ctx context.Context, keys KeySource, audience string, replay co
 	for _, opt := range opts {
 		if opt != nil {
 			opt(v)
+		}
+	}
+	// The module's declaration table is held to the route grammar as it is
+	// loaded: a route outside it matches no request, so the method it was
+	// written for would be read as undeclared on every call.
+	for _, route := range slices.Sorted(maps.Keys(v.declared)) {
+		if err := routing.CheckRoute(route); err != nil {
+			return nil, fmt.Errorf("hop: the module's declarations (Declarations) name a route that is refused: %w", err)
 		}
 	}
 	v.mu.Lock()

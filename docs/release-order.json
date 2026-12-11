@@ -27,7 +27,7 @@
       "directory": "libraries/authority-client/go",
       "released": "v0.5.0",
       "next": "v0.6.0",
-      "carries": "stricter: Ed25519 keys and signatures through ed25519strict in the Work Context reader and the stamp; two proto comments, regenerated"
+      "carries": "stricter: Ed25519 keys and signatures through ed25519strict in the Work Context reader and the stamp; a strict route grammar with a linear matcher; one spelling of base64 and hex; two proto comments, regenerated"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",

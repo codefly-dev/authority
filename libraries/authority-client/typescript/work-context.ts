@@ -1,8 +1,8 @@
 import { admissionKeys, checkCall, Expired, proof, Replayed, signedBy, SKEW, type ReplayStore } from "./hop-call.js";
 export { Expired, Replayed, LIFETIME, SKEW, PURPOSE } from "./hop-call.js";
 export type { ReplayStore } from "./hop-call.js";
-import { ADMITTED_KEY, admissionOf, declaration, encodeGrants, grantsHeld, type Admission, type Grant, type Method } from "./admitted.js";
-export { ADMITTED_KEY, ANY_ACTION, Admission, Selection, admissionOf, admitted, declaration, encodeGrants, grantsHeld, grantsOf } from "./admitted.js";
+import { ADMITTED_KEY, admissionOf, checkDeclarations, declaration, encodeGrants, grantsHeld, type Admission, type Grant, type Method } from "./admitted.js";
+export { ADMITTED_KEY, ANY_ACTION, Admission, Selection, admissionOf, admitted, checkRoute, checkTemplate, declaration, encodeGrants, grantsHeld, grantsOf, routeMatches } from "./admitted.js";
 export type { Grant, Held, Method, Named, Permission } from "./admitted.js";
 /** Work Context identity readers and method-bound, single-use hop admission.
  * Verifier consumes signed call nonces in a required durable shared ReplayStore.
@@ -380,6 +380,8 @@ export class Verifier {
               private readonly now: () => number = Date.now, private readonly timeoutMs: number = KEY_TIMEOUT_MS,
               private readonly declarations?: Readonly<Record<string, Method>>) {
     if (!source || !audience) throw new Unauthenticated(Reason.Configuration);
+    // Held to the route grammar as it is loaded (checkDeclarations).
+    checkDeclarations(declarations);
     // A process-local store answers only for its own process: a captured
     // admission would replay once per replica, and a restart would forget every
     // reservation. Only the run named exactly "local" may use one.

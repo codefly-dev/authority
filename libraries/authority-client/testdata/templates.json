@@ -1,0 +1,5702 @@
+[
+ {
+  "template": "/items/{id}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/7",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/items/{id}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/7:publish",
+    "matches": true
+   },
+   {
+    "path": "/items/:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/files/{name=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/files/a/b/c:read",
+    "matches": true
+   },
+   {
+    "path": "/files/:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/files/{name=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/files/",
+    "matches": false
+   },
+   {
+    "path": "/files/a/../b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/first.Service/Call",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/first.Service/Call",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "",
+  "valid": false,
+  "paths": [
+   {
+    "path": "",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/{a}-{b}/x",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/v1/p-q/x",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/{a}{b}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/v1/p",
+    "matches": false
+   },
+   {
+    "path": "/v1/pq",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{id",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/items/7",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/}{",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/items/}{",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/{x=**}/b",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a/q/b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/pre{x=**}post",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a/prepost",
+    "matches": false
+   },
+   {
+    "path": "/a/pre/q/post",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/{x}-{rest=**}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a/zzz",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}{v}{v}{v}{v}{v}{v}{v}{v}{v}{v}{v}x",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{id}.json",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/items/7.json",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{id=*}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/items/7",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/items/7",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{id}/",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/items/7/",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items//{id}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/items//7",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/../{id}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/items/../7",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/%41",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/items/%41",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y",
+    "matches": true
+   },
+   {
+    "path": "/xy",
+    "matches": false
+   },
+   {
+    "path": "/zx.y",
+    "matches": false
+   },
+   {
+    "path": "//x.y",
+    "matches": false
+   },
+   {
+    "path": "/x./y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/v1/é",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a\\b/v1/é",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/vz1/é",
+    "matches": false
+   },
+   {
+    "path": "/q/r/v1/é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/q/r",
+    "matches": false
+   },
+   {
+    "path": "//q/r",
+    "matches": false
+   },
+   {
+    "path": "/7:publish",
+    "matches": true
+   },
+   {
+    "path": "/7:pubzlish",
+    "matches": true
+   },
+   {
+    "path": "/%2f",
+    "matches": false
+   },
+   {
+    "path": "/%2zf",
+    "matches": false
+   },
+   {
+    "path": "/7",
+    "matches": true
+   },
+   {
+    "path": "/z7",
+    "matches": true
+   },
+   {
+    "path": "/p",
+    "matches": true
+   },
+   {
+    "path": "/",
+    "matches": false
+   },
+   {
+    "path": "/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/az\\b",
+    "matches": false
+   },
+   {
+    "path": "/p-q",
+    "matches": true
+   },
+   {
+    "path": "/p-",
+    "matches": true
+   },
+   {
+    "path": "/x.y",
+    "matches": true
+   },
+   {
+    "path": "/x/.y",
+    "matches": false
+   },
+   {
+    "path": "/..",
+    "matches": false
+   },
+   {
+    "path": "/.z.",
+    "matches": true
+   },
+   {
+    "path": "//7",
+    "matches": false
+   },
+   {
+    "path": "/ab",
+    "matches": true
+   },
+   {
+    "path": "/.y",
+    "matches": true
+   },
+   {
+    "path": "/é",
+    "matches": true
+   },
+   {
+    "path": "/a:b",
+    "matches": true
+   },
+   {
+    "path": "/az:b",
+    "matches": true
+   },
+   {
+    "path": "/-q",
+    "matches": true
+   },
+   {
+    "path": "/q/zr",
+    "matches": false
+   },
+   {
+    "path": "/x.zy",
+    "matches": true
+   },
+   {
+    "path": "/7:publi/sh",
+    "matches": false
+   },
+   {
+    "path": "/.",
+    "matches": false
+   },
+   {
+    "path": "/x./y",
+    "matches": false
+   },
+   {
+    "path": "/7:pu/blish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/p/",
+    "matches": false
+   },
+   {
+    "path": "//",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a b/{v_1.w}/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a b/../x.y",
+    "matches": false
+   },
+   {
+    "path": "/a b/./x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/7",
+    "matches": true
+   },
+   {
+    "path": "/za:b/7",
+    "matches": true
+   },
+   {
+    "path": "/p/7:publish",
+    "matches": true
+   },
+   {
+    "path": "/p7:publish",
+    "matches": false
+   },
+   {
+    "path": "/a:b/é",
+    "matches": true
+   },
+   {
+    "path": "/za:b/é",
+    "matches": true
+   },
+   {
+    "path": "//7",
+    "matches": false
+   },
+   {
+    "path": "//z7",
+    "matches": false
+   },
+   {
+    "path": "/../q/r",
+    "matches": false
+   },
+   {
+    "path": "/..q/r",
+    "matches": true
+   },
+   {
+    "path": "/a\\b/7:publish",
+    "matches": false
+   },
+   {
+    "path": "/a\\/7:publish",
+    "matches": false
+   },
+   {
+    "path": "/7:publish/p-q",
+    "matches": true
+   },
+   {
+    "path": "/7:publsh/p-q",
+    "matches": true
+   },
+   {
+    "path": "/q/r/a\\b",
+    "matches": false
+   },
+   {
+    "path": "//q/r/a\\b",
+    "matches": false
+   },
+   {
+    "path": "//..",
+    "matches": false
+   },
+   {
+    "path": "///..",
+    "matches": false
+   },
+   {
+    "path": "/a:b/7:publish",
+    "matches": true
+   },
+   {
+    "path": "/a:b/7:pub/lish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x.y/{é}/v1",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x.y/{é}/v1",
+    "matches": false
+   },
+   {
+    "path": "/x.y/{é}/v",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/x.y/x.y",
+    "matches": true
+   },
+   {
+    "path": "/x.y//x.y/x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y",
+    "matches": true
+   },
+   {
+    "path": "/x./y",
+    "matches": true
+   },
+   {
+    "path": "/",
+    "matches": false
+   },
+   {
+    "path": "/..",
+    "matches": false
+   },
+   {
+    "path": "/./.",
+    "matches": false
+   },
+   {
+    "path": "/a:b",
+    "matches": true
+   },
+   {
+    "path": "/a:",
+    "matches": true
+   },
+   {
+    "path": "/%2f",
+    "matches": false
+   },
+   {
+    "path": "/%/2f",
+    "matches": false
+   },
+   {
+    "path": "/z..",
+    "matches": true
+   },
+   {
+    "path": "/p-q",
+    "matches": true
+   },
+   {
+    "path": "//p-q",
+    "matches": false
+   },
+   {
+    "path": "/za:b",
+    "matches": true
+   },
+   {
+    "path": "/.z.",
+    "matches": true
+   },
+   {
+    "path": "/7:publish",
+    "matches": true
+   },
+   {
+    "path": "/7:publi/sh",
+    "matches": true
+   },
+   {
+    "path": "/x/.y",
+    "matches": true
+   },
+   {
+    "path": "/7",
+    "matches": true
+   },
+   {
+    "path": "/z7",
+    "matches": true
+   },
+   {
+    "path": "//7",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "//items/é",
+  "valid": false,
+  "paths": [
+   {
+    "path": "//items/é",
+    "matches": false
+   },
+   {
+    "path": "/z/items/é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v_1.w}/é",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/%2f/../é",
+    "matches": false
+   },
+   {
+    "path": "/éz/%2f/../é",
+    "matches": false
+   },
+   {
+    "path": "/%2f/p-q/p-q/é",
+    "matches": false
+   },
+   {
+    "path": "/%2f/p-qz/p-q/é",
+    "matches": false
+   },
+   {
+    "path": "/x.y/a:b/a\\b/é",
+    "matches": false
+   },
+   {
+    "path": "/x.y/a:b/a\\/b/é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a\\b/a\\b:publish",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/a\\b:p/ublish",
+    "matches": false
+   },
+   {
+    "path": "/é/p:publish",
+    "matches": true
+   },
+   {
+    "path": "/é/p:p/ublish",
+    "matches": false
+   },
+   {
+    "path": "/../é:publish",
+    "matches": false
+   },
+   {
+    "path": "/../é:zpublish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/%2f:a:b",
+    "matches": false
+   },
+   {
+    "path": "/é/%2:a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/q/r:read",
+    "matches": true
+   },
+   {
+    "path": "/q/r:red",
+    "matches": false
+   },
+   {
+    "path": "/p:read",
+    "matches": true
+   },
+   {
+    "path": "/pread",
+    "matches": false
+   },
+   {
+    "path": "/q/r:r/ead",
+    "matches": false
+   },
+   {
+    "path": "/7:publish:read",
+    "matches": true
+   },
+   {
+    "path": "/7:publishread",
+    "matches": false
+   },
+   {
+    "path": "/a\\b:read",
+    "matches": false
+   },
+   {
+    "path": "/a\\b:red",
+    "matches": false
+   },
+   {
+    "path": "/p-q:read",
+    "matches": true
+   },
+   {
+    "path": "/p-q:rezad",
+    "matches": false
+   },
+   {
+    "path": "/7:publish:re/ad",
+    "matches": false
+   },
+   {
+    "path": "/zp-q:read",
+    "matches": true
+   },
+   {
+    "path": "/zq/r:read",
+    "matches": true
+   },
+   {
+    "path": "/x.y:read",
+    "matches": true
+   },
+   {
+    "path": "/x.y:rzead",
+    "matches": false
+   },
+   {
+    "path": "/7:publish:ead",
+    "matches": false
+   },
+   {
+    "path": "/p/-q:read",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/{v/{v",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v/{v",
+    "matches": false
+   },
+   {
+    "path": "/{v{v",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a",
+    "matches": true
+   },
+   {
+    "path": "/",
+    "matches": false
+   },
+   {
+    "path": "/za",
+    "matches": false
+   },
+   {
+    "path": "//a",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v=*}/-/{é}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a:b/{v=*}/-/{é}",
+    "matches": false
+   },
+   {
+    "path": "/a:b/{v=*}/z-/{é}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é",
+    "matches": true
+   },
+   {
+    "path": "/zé",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v_1.w}/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/a:b/a:b/:publish",
+    "matches": false
+   },
+   {
+    "path": "/a:b/za:b/a:b/:publish",
+    "matches": false
+   },
+   {
+    "path": "/%2f/a\\b/a\\b/..:publish",
+    "matches": false
+   },
+   {
+    "path": "/%2f/a\\b/a\\b/..:pubish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/../v}/{1v}/{rest=**}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/../v}/{1v}/",
+    "matches": false
+   },
+   {
+    "path": "/..v}/{1v}/",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{v_1.w}/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/a\\b/7:publish",
+    "matches": false
+   },
+   {
+    "path": "/items/a\\b/7/:publish",
+    "matches": false
+   },
+   {
+    "path": "/items/%2f/7:publish",
+    "matches": false
+   },
+   {
+    "path": "/items/%2fz/7:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b",
+    "matches": true
+   },
+   {
+    "path": "/az:b",
+    "matches": false
+   },
+   {
+    "path": "/:b",
+    "matches": false
+   },
+   {
+    "path": "//a:b",
+    "matches": false
+   },
+   {
+    "path": "/a:",
+    "matches": false
+   },
+   {
+    "path": "/a:zb",
+    "matches": false
+   },
+   {
+    "path": "/a:/b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/items",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/items",
+    "matches": true
+   },
+   {
+    "path": "/a:b/itzems",
+    "matches": false
+   },
+   {
+    "path": "/7/items",
+    "matches": true
+   },
+   {
+    "path": "/7/iems",
+    "matches": false
+   },
+   {
+    "path": "/p/items",
+    "matches": true
+   },
+   {
+    "path": "/p/ite/ms",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x.y/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/:publish",
+    "matches": true
+   },
+   {
+    "path": "/x.y/:publizsh",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/%2f/p-q/%2f:x.y",
+    "matches": false
+   },
+   {
+    "path": "/%2f/-q/%2f:x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a/{v_1.w}/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p-q/a/é/..",
+    "matches": false
+   },
+   {
+    "path": "//p-q/a/é/..",
+    "matches": false
+   },
+   {
+    "path": "/p/a/7/p",
+    "matches": true
+   },
+   {
+    "path": "/p/az/7/p",
+    "matches": false
+   },
+   {
+    "path": "/a:b/a/x.y/p-q",
+    "matches": true
+   },
+   {
+    "path": "/a:b/a//x.y/p-q",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/./{v",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/./{v",
+    "matches": false
+   },
+   {
+    "path": "/.z/{v",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish",
+    "matches": false
+   },
+   {
+    "path": "/:publis/h",
+    "matches": false
+   },
+   {
+    "path": "/a\\b:publish",
+    "matches": false
+   },
+   {
+    "path": "/a\\b:p/ublish",
+    "matches": false
+   },
+   {
+    "path": "/p:publish",
+    "matches": true
+   },
+   {
+    "path": "/p:puzblish",
+    "matches": false
+   },
+   {
+    "path": "/7:publish",
+    "matches": true
+   },
+   {
+    "path": "/7:publzish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a:b/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/..",
+    "matches": false
+   },
+   {
+    "path": "/a:bz/..",
+    "matches": false
+   },
+   {
+    "path": "/a:b/x.y",
+    "matches": true
+   },
+   {
+    "path": "/:b/x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{rest=**}x/{v_1.w}/{v",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{rest=**}x/7:publish/{v",
+    "matches": false
+   },
+   {
+    "path": "/{rest=**}x/7:ublish/{v",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v_1.w}/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/p/p/a:b",
+    "matches": true
+   },
+   {
+    "path": "/.y/p/p/a:b",
+    "matches": true
+   },
+   {
+    "path": "/7/../x.y/..",
+    "matches": false
+   },
+   {
+    "path": "/7/././x.y/..",
+    "matches": false
+   },
+   {
+    "path": "/x.y/%2f//é",
+    "matches": false
+   },
+   {
+    "path": "/x.y/%2f/é",
+    "matches": false
+   },
+   {
+    "path": "/x.y/7/é/x.y",
+    "matches": true
+   },
+   {
+    "path": "/x.y/7/zé/x.y",
+    "matches": true
+   },
+   {
+    "path": "/a:b/a\\b/../%2f",
+    "matches": false
+   },
+   {
+    "path": "/a:b/a\\b/z../%2f",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/a:b:read",
+    "matches": true
+   },
+   {
+    "path": "/x./a:b:read",
+    "matches": true
+   },
+   {
+    "path": "/q/r/7:read",
+    "matches": true
+   },
+   {
+    "path": "/q/rz/7:read",
+    "matches": true
+   },
+   {
+    "path": "//p:read",
+    "matches": false
+   },
+   {
+    "path": "//zp:read",
+    "matches": false
+   },
+   {
+    "path": "/a:b/a:b:read",
+    "matches": true
+   },
+   {
+    "path": "/a:b//a:b:read",
+    "matches": false
+   },
+   {
+    "path": "/x.y/%2f:read",
+    "matches": false
+   },
+   {
+    "path": "/x.y/%2f:re/ad",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}{w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v}{w}",
+    "matches": false
+   },
+   {
+    "path": "/{v}w}",
+    "matches": false
+   },
+   {
+    "path": "/{vz}{w}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{v_1.w}/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/q/r/a:b:a:b",
+    "matches": false
+   },
+   {
+    "path": "/items/q//r/a:b:a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a b",
+    "matches": true
+   },
+   {
+    "path": "/a zb",
+    "matches": false
+   },
+   {
+    "path": "/ab",
+    "matches": false
+   },
+   {
+    "path": "/a/ b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a:b/{v",
+    "matches": false
+   },
+   {
+    "path": "/a:b/{zv",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/x.y",
+    "matches": true
+   },
+   {
+    "path": "/-/x./y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/v1/{v_1.w}/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/v1/p/x.y:a:b",
+    "matches": true
+   },
+   {
+    "path": "/items/v1/p/x.y:za:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/%41//x{rest=**}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/%41//x{rest=**}",
+    "matches": false
+   },
+   {
+    "path": "/%41//x{res/t=**}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v_1.w}/a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/../%2f/a:b/a:b",
+    "matches": false
+   },
+   {
+    "path": "/../%2f/:b/a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a:b/v1/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/v1/x.y:x.y",
+    "matches": true
+   },
+   {
+    "path": "/a:b/v1/xy:x.y",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "//p/..:read",
+    "matches": false
+   },
+   {
+    "path": "///p/..:read",
+    "matches": false
+   },
+   {
+    "path": "/x.y/a\\b/x.y:read",
+    "matches": false
+   },
+   {
+    "path": "/x.y/a\\b//x.y:read",
+    "matches": false
+   },
+   {
+    "path": "/../%2f/7:read",
+    "matches": false
+   },
+   {
+    "path": "/../%2/f/7:read",
+    "matches": false
+   },
+   {
+    "path": "/7//p-q:read",
+    "matches": false
+   },
+   {
+    "path": "/7//p-q:ead",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/p/..:read",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/p/./.:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/é",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a\\b/é",
+    "matches": false
+   },
+   {
+    "path": "/a\\b//é",
+    "matches": false
+   },
+   {
+    "path": "/q/r/é",
+    "matches": false
+   },
+   {
+    "path": "/q/rz/é",
+    "matches": false
+   },
+   {
+    "path": "/a:b/é",
+    "matches": true
+   },
+   {
+    "path": "/a/:b/é",
+    "matches": false
+   },
+   {
+    "path": "/7:publish/é",
+    "matches": true
+   },
+   {
+    "path": "/p/é",
+    "matches": true
+   },
+   {
+    "path": "/p//é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v/{v}{w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v/{v}{w}",
+    "matches": false
+   },
+   {
+    "path": "/{v/{v{w}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/x.y/7:publish:a:b",
+    "matches": true
+   },
+   {
+    "path": "/p/x.y/7:pblish:a:b",
+    "matches": true
+   },
+   {
+    "path": "/a\\b/x.y/:a:b",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/x.y:a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/{v_1.w}/{v_1.w}/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/7/../q/r:x.y",
+    "matches": false
+   },
+   {
+    "path": "/é/7/../q//r:x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a\\b/x{v}/a\\b",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a\\b/x{v}/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/x{vz}/a\\b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{v_1.w}/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/7/-",
+    "matches": true
+   },
+   {
+    "path": "/itezms/7/-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/{v_1.w}/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/../a b",
+    "matches": false
+   },
+   {
+    "path": "/:pubish/../a b",
+    "matches": false
+   },
+   {
+    "path": "/:publish/q/r/a b",
+    "matches": false
+   },
+   {
+    "path": "/:publis/q/r/a b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{}/{}/{v_1.w}/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{}/{}/q/r/",
+    "matches": false
+   },
+   {
+    "path": "/{}/}/q/r/",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/items/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/items/%2f:read",
+    "matches": false
+   },
+   {
+    "path": "/p/items//%2f:read",
+    "matches": false
+   },
+   {
+    "path": "/p//items/%2f:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/./{v_1.w}/a/x{rest=**}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/./é/a/x{rest=**}",
+    "matches": false
+   },
+   {
+    "path": "/./é/az/x{rest=**}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p-q/a:b:x.y",
+    "matches": true
+   },
+   {
+    "path": "/pq/a:b:x.y",
+    "matches": true
+   },
+   {
+    "path": "/q/r/q/r:x.y",
+    "matches": false
+   },
+   {
+    "path": "/q/r/q/rz:x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/-",
+    "matches": true
+   },
+   {
+    "path": "/p/z-",
+    "matches": false
+   },
+   {
+    "path": "/é/-",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/./{v_1.w}/a\\b/{v.}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/./%2f/a\\b/{v.}",
+    "matches": false
+   },
+   {
+    "path": "/./%2/a\\b/{v.}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/%2f",
+    "matches": false
+   },
+   {
+    "path": "/a:b//%2f",
+    "matches": false
+   },
+   {
+    "path": "/a:b/7:publish",
+    "matches": true
+   },
+   {
+    "path": "/a:b/7:pblish",
+    "matches": true
+   },
+   {
+    "path": "/7:publish/p",
+    "matches": true
+   },
+   {
+    "path": "/7:publish/zp",
+    "matches": true
+   },
+   {
+    "path": "/q/r/p",
+    "matches": true
+   },
+   {
+    "path": "/qr/p",
+    "matches": true
+   },
+   {
+    "path": "/../a\\b",
+    "matches": false
+   },
+   {
+    "path": "/./a\\b",
+    "matches": false
+   },
+   {
+    "path": "/../7",
+    "matches": false
+   },
+   {
+    "path": "/..7",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/:publish",
+    "matches": true
+   },
+   {
+    "path": "/v1//:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish",
+    "matches": true
+   },
+   {
+    "path": "/:publih",
+    "matches": false
+   },
+   {
+    "path": "/:puzblish",
+    "matches": false
+   },
+   {
+    "path": "/:pubzlish",
+    "matches": false
+   },
+   {
+    "path": "/:pulish",
+    "matches": false
+   },
+   {
+    "path": "//:publish",
+    "matches": false
+   },
+   {
+    "path": "/:pub/lish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/-/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/q/r/-/%2f",
+    "matches": false
+   },
+   {
+    "path": "/q//r/-/%2f",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/q/r/p:read",
+    "matches": true
+   },
+   {
+    "path": "/-/q/r//p:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a//",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a//",
+    "matches": false
+   },
+   {
+    "path": "/za//",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/7:publish/a",
+    "matches": true
+   },
+   {
+    "path": "/7:pblish/a",
+    "matches": true
+   },
+   {
+    "path": "/7:pulish/a",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/items/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/x.y",
+    "matches": true
+   },
+   {
+    "path": "//items/x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x{rest=**}/x{v}/{é}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x{rest=**}/x{v}/{é}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a\\b/x.y",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/xz.y",
+    "matches": false
+   },
+   {
+    "path": "/é/x.y",
+    "matches": true
+   },
+   {
+    "path": "/é//x.y",
+    "matches": false
+   },
+   {
+    "path": "/p-q/x.y",
+    "matches": true
+   },
+   {
+    "path": "/p-/q/x.y",
+    "matches": false
+   },
+   {
+    "path": "/p/x.y",
+    "matches": true
+   },
+   {
+    "path": "//p/x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/x.y",
+    "matches": true
+   },
+   {
+    "path": "/-/x.",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/%2f/p/a:b",
+    "matches": false
+   },
+   {
+    "path": "/%2f/p/ab",
+    "matches": false
+   },
+   {
+    "path": "/é/q/r/p-q",
+    "matches": false
+   },
+   {
+    "path": "/é//r/p-q",
+    "matches": false
+   },
+   {
+    "path": "/7/q/r/7",
+    "matches": false
+   },
+   {
+    "path": "/7/q//r/7",
+    "matches": false
+   },
+   {
+    "path": "/%2f/é/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/%2f/é/\\b",
+    "matches": false
+   },
+   {
+    "path": "/p/a:b/..",
+    "matches": false
+   },
+   {
+    "path": "/p/a:b//..",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y:a:b",
+    "matches": true
+   },
+   {
+    "path": "//x.y:a:b",
+    "matches": false
+   },
+   {
+    "path": "/:a:b",
+    "matches": false
+   },
+   {
+    "path": "/:a:",
+    "matches": false
+   },
+   {
+    "path": "/é:a:b",
+    "matches": true
+   },
+   {
+    "path": "//é:a:b",
+    "matches": false
+   },
+   {
+    "path": "/7:a:b",
+    "matches": true
+   },
+   {
+    "path": "/7:za:b",
+    "matches": false
+   },
+   {
+    "path": "/xy:a:b",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/{rest=**}x/x{v}/%41",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{rest=**}x/x{v}/%41",
+    "matches": false
+   },
+   {
+    "path": "/{rest=**}x/x{v}/%4z1",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/v1",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/v1",
+    "matches": true
+   },
+   {
+    "path": "/zv1/v1",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/{v_1.w}/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/7:publish/p-q",
+    "matches": true
+   },
+   {
+    "path": "/v17:publish/p-q",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v.}/../a\\b/v1",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v.}/../a\\b/v1",
+    "matches": false
+   },
+   {
+    "path": "/{v.}/..//a\\b/v1",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/items/v1",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a/items/v1",
+    "matches": true
+   },
+   {
+    "path": "/az/items/v1",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/{v_1.w}/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a/../a b",
+    "matches": false
+   },
+   {
+    "path": "/a/../a/ b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a:b/{v_1.w}/a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/p-q/a:b",
+    "matches": true
+   },
+   {
+    "path": "/za:b/p-q/a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/{v",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/-/{v",
+    "matches": false
+   },
+   {
+    "path": "/-//{v",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{v_1.w}/é/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/é/é/%2f:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{é}/{v}-{w}/.",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{é}/{v}-{w}/.",
+    "matches": false
+   },
+   {
+    "path": "/{é}//{v}-{w}/.",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/:publish/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/:publish/x.y",
+    "matches": true
+   },
+   {
+    "path": "/x.y/:publish/x.zy",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a:b/{v_1.w}/{v_1.w}/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/q/r/%2f/a b",
+    "matches": false
+   },
+   {
+    "path": "/a:b/q/r/%2f/ab",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/:publish/{v_1.w}/items",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/7/:publish/7:publish/items",
+    "matches": true
+   },
+   {
+    "path": "/7/:publish/7publish/items",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/é/v}/{v}:",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/é/v}/{v}:",
+    "matches": false
+   },
+   {
+    "path": "/é/v}/z{v}:",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{}/{v_1.w}/{v_1.w}/a:b",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{}/x.y/7:publish/a:b",
+    "matches": false
+   },
+   {
+    "path": "/{}/x.y/7:publish//a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a b/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/a b/p/a:b:read",
+    "matches": true
+   },
+   {
+    "path": "/a:b/a b/pz/a:b:read",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/../x{v}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a\\b/../x{v}",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/../x{vz}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/v1/{v_1.w}/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/v1/é/x.y",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/é/a:b/{v_1.w}/items",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/a:b//items",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a b/é",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a b/é",
+    "matches": true
+   },
+   {
+    "path": "/az b/é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{}/{v_1.w}/{rest=**}x",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{}//{rest=**}x",
+    "matches": false
+   },
+   {
+    "path": "/{}//{re/st=**}x",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a:b/v1/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/v1/a b",
+    "matches": true
+   },
+   {
+    "path": "/a:/v1/a b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/a b/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/7/a b/x.y:publish",
+    "matches": true
+   },
+   {
+    "path": "/x.y/7/a b/x.y:publ/ish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{1v}/{v_1.w}/x{rest=**}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{1v}/a\\b/x{rest=**}",
+    "matches": false
+   },
+   {
+    "path": "/{1v}/a\\b/x{rest=z**}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/x.y",
+    "matches": true
+   },
+   {
+    "path": "/v1/x./y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a:b/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/a:b/-",
+    "matches": true
+   },
+   {
+    "path": "/ab/a:b/-",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/é/v1/{é}/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/é/v1/{é}/a\\b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/7/:publish",
+    "matches": true
+   },
+   {
+    "path": "/a:b//:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/a:b:a:b",
+    "matches": true
+   },
+   {
+    "path": "/-/a:b:za:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v_1.w}/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "//7:publish/q/r/:publish",
+    "matches": false
+   },
+   {
+    "path": "//7:pzublish/q/r/:publish",
+    "matches": false
+   },
+   {
+    "path": "/../a:b/%2f/:publish",
+    "matches": false
+   },
+   {
+    "path": "/../a:b/%2f/:zpublish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/%41/{v_1.w}/.",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/%41/7:publish/.",
+    "matches": false
+   },
+   {
+    "path": "/%41/7:puzblish/.",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/v1",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/q/r/é/v1",
+    "matches": false
+   },
+   {
+    "path": "/q/r/é/vz1",
+    "matches": false
+   },
+   {
+    "path": "/%2f/é/v1",
+    "matches": false
+   },
+   {
+    "path": "/x.y/p/v1",
+    "matches": true
+   },
+   {
+    "path": "/x.y/p/v/1",
+    "matches": false
+   },
+   {
+    "path": "/7/7/v1",
+    "matches": true
+   },
+   {
+    "path": "/7/7/vz1",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a\\b",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/\\b",
+    "matches": false
+   },
+   {
+    "path": "/a\\",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "//a/%2f:publish",
+    "matches": false
+   },
+   {
+    "path": "//a/%2/f:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-",
+    "matches": true
+   },
+   {
+    "path": "/",
+    "matches": false
+   },
+   {
+    "path": "//-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/../7:publish/a:b/7:read",
+    "matches": false
+   },
+   {
+    "path": "/../7:ublish/a:b/7:read",
+    "matches": false
+   },
+   {
+    "path": "/%2f/x.y/a:b/q/r:read",
+    "matches": false
+   },
+   {
+    "path": "/%2f/x.y/a:b/q/r:r/ead",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{v}:",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/items/{v}:",
+    "matches": false
+   },
+   {
+    "path": "/itemsz/{v}:",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/é",
+    "matches": true
+   },
+   {
+    "path": "/:pubzlish/é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/%41/-",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/%41/-",
+    "matches": false
+   },
+   {
+    "path": "/%41//-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/é/{v_1.w}/a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/é/../a:b",
+    "matches": false
+   },
+   {
+    "path": "/-/é/..z/a:b",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/x{v}/{v_1.w}/{v=*}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x{v}/p-q/{v=*}",
+    "matches": false
+   },
+   {
+    "path": "/x{v/p-q/{v=*}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "//é/{}/{v.}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "//é/{}/{v.}",
+    "matches": false
+   },
+   {
+    "path": "///é/{}/{v.}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/v1",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p-q/v1",
+    "matches": true
+   },
+   {
+    "path": "/p-q/vz1",
+    "matches": false
+   },
+   {
+    "path": "/a:b/v1",
+    "matches": true
+   },
+   {
+    "path": "/a:b/zv1",
+    "matches": false
+   },
+   {
+    "path": "/7/v1",
+    "matches": true
+   },
+   {
+    "path": "/7/vz1",
+    "matches": false
+   },
+   {
+    "path": "/7:publish/v1",
+    "matches": true
+   },
+   {
+    "path": "/7:publish//v1",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x.y/a b/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/a b/7:publish:x.y",
+    "matches": true
+   },
+   {
+    "path": "/x.y/a zb/7:publish:x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/x.y/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p-q/x.y/-",
+    "matches": true
+   },
+   {
+    "path": "/p-q/xz.y/-",
+    "matches": false
+   },
+   {
+    "path": "/p/x.y/-",
+    "matches": true
+   },
+   {
+    "path": "/pz/x.y/-",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/x{rest=**}/{v_1.w}/..",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x{rest=**}/x.y/..",
+    "matches": false
+   },
+   {
+    "path": "/x{rest=**}/.y/..",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/v1",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/v1",
+    "matches": true
+   },
+   {
+    "path": "/:pu/blish/v1",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v.}/{v_1.w}/:publish/{v}{w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v.}/a\\b/:publish/{v}{w}",
+    "matches": false
+   },
+   {
+    "path": "/{v.}/a\\bz/:publish/{v}{w}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/é/p:read",
+    "matches": true
+   },
+   {
+    "path": "/v1/é/p:red",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{rest=**}x/{}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x.y/{rest=**}x/{}",
+    "matches": false
+   },
+   {
+    "path": "/x.y/{r/est=**}x/{}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/x.y/{v_1.w}/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/x.y/é/..:a:b",
+    "matches": true
+   },
+   {
+    "path": "/p/x.y/é/..::b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v=*}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/p/é/{v=*}",
+    "matches": false
+   },
+   {
+    "path": "/zp/é/{v=*}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/{v_1.w}/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/7:publish/..",
+    "matches": false
+   },
+   {
+    "path": "/:publish/7/:publish/..",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/a b",
+    "matches": true
+   },
+   {
+    "path": "//x.y/a b",
+    "matches": false
+   },
+   {
+    "path": "/%2f/a b",
+    "matches": false
+   },
+   {
+    "path": "/%2f/a ",
+    "matches": false
+   },
+   {
+    "path": "/p-q/a b",
+    "matches": true
+   },
+   {
+    "path": "/p-q/a ",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a b/{1v}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/é/a b/{1v}",
+    "matches": false
+   },
+   {
+    "path": "/é/a /{1v}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/:publish/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/7:publish/7:publish/:publish/",
+    "matches": false
+   },
+   {
+    "path": "/7:publiszh/7:publish/:publish/",
+    "matches": false
+   },
+   {
+    "path": "/q/r/p-q/:publish/q/r",
+    "matches": false
+   },
+   {
+    "path": "/q/r/p-q/:publish/q//r",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}-{w}/v}/..",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v}-{w}/v}/..",
+    "matches": false
+   },
+   {
+    "path": "/{v}-{/w}/v}/..",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/x.y/a/a",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/q/r/x.y/a/a",
+    "matches": false
+   },
+   {
+    "path": "/q/rx.y/a/a",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/v1/{v_1.w}/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/v1/a:b/x.y",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v=*}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/p/{v=*}",
+    "matches": false
+   },
+   {
+    "path": "/p/z{v=*}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/x.y/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/7/x.y/..",
+    "matches": false
+   },
+   {
+    "path": "/7/x.y/.",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/%2f:x.y",
+    "matches": false
+   },
+   {
+    "path": "/%2f:/x.y",
+    "matches": false
+   },
+   {
+    "path": "/p-q:x.y",
+    "matches": true
+   },
+   {
+    "path": "/p-qx.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x{rest=**}/é/{v_1.w}/{1v}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x{rest=**}/é//{1v}",
+    "matches": false
+   },
+   {
+    "path": "/x{rest=**}/zé//{1v}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/:publish/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/:publish/:read",
+    "matches": false
+   },
+   {
+    "path": "/publish/:publish/:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a b/{v_1.w}/-/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a b/../-/a:b",
+    "matches": false
+   },
+   {
+    "path": "/a b/..//-/a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}x/x{v}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v}x/x{v}",
+    "matches": false
+   },
+   {
+    "path": "/{v/}x/x{v}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/é/{v_1.w}/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/é/7:publish/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/p/é/7:pu/blish/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/é/../",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/{v_1.w}/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/a\\b/:publish",
+    "matches": false
+   },
+   {
+    "path": "/é//a\\b/:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v}-{w}/..",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/p-q/{v}-{w}/..",
+    "matches": false
+   },
+   {
+    "path": "/p-q/{v}-{w/}/..",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x.y/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/-",
+    "matches": true
+   },
+   {
+    "path": "//x.y/-",
+    "matches": false
+   },
+   {
+    "path": "/.y/-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v.}/{v}:x.y",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v.}/..:x.y",
+    "matches": false
+   },
+   {
+    "path": "/{v.}/..:xy",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/items/{v_1.w}/{rest=**}x",
+  "valid": false,
+  "paths": [
+   {
+    "path": "//items//{rest=**}x",
+    "matches": false
+   },
+   {
+    "path": "//items//{rest=*z*}x",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x{v}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x{v}",
+    "matches": false
+   },
+   {
+    "path": "/x{}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p-q/q/r:a:b",
+    "matches": false
+   },
+   {
+    "path": "/zp-q/q/r:a:b",
+    "matches": false
+   },
+   {
+    "path": "/a:b/p:a:b",
+    "matches": true
+   },
+   {
+    "path": "/a:b/zp:a:b",
+    "matches": true
+   },
+   {
+    "path": "/7:publish/7:a:b",
+    "matches": true
+   },
+   {
+    "path": "/7:publih/7:a:b",
+    "matches": true
+   },
+   {
+    "path": "/q/r/..:a:b",
+    "matches": false
+   },
+   {
+    "path": "/q/r/..a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/{v_1.w}/{v_1.w}/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/%2f/7/p-q:publish",
+    "matches": false
+   },
+   {
+    "path": "//-/%2f/7/p-q:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v.}/{é}/{v}-{w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v.}/{é}/{v}-{w}",
+    "matches": false
+   },
+   {
+    "path": "/{v.}/{é/}/{v}-{w}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a:b/:publish/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/:publish/%2f",
+    "matches": false
+   },
+   {
+    "path": "/a:b/:publish//%2f",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "//{v}x/-",
+  "valid": false,
+  "paths": [
+   {
+    "path": "//{v}x/-",
+    "matches": false
+   },
+   {
+    "path": "//z{v}x/-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/../a\\b/p-q",
+    "matches": false
+   },
+   {
+    "path": "//../a\\b/p-q",
+    "matches": false
+   },
+   {
+    "path": "/7/p-q/q/r",
+    "matches": true
+   },
+   {
+    "path": "//p-q/q/r",
+    "matches": false
+   },
+   {
+    "path": "/p/q/r/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/p//q/r/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/é/a\\b/a:b",
+    "matches": false
+   },
+   {
+    "path": "/é/az\\b/a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/x.y/{v_1.w}/items",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/x.y/7:publish/items",
+    "matches": true
+   },
+   {
+    "path": "/-/x.y/7publish/items",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/v1/{v}-{w}/{v}{w}/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/v1/{v}-{w}/{v}{w}/q/r",
+    "matches": false
+   },
+   {
+    "path": "/v1/{v}-{w}/{v}{zw}/q/r",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/./{v.}/v}/x{v}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/./{v.}/v}/x{v}",
+    "matches": false
+   },
+   {
+    "path": "/./{v.}/v}/x{/v}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/{v_1.w}/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/%2f/7:publish:a:b",
+    "matches": false
+   },
+   {
+    "path": "/-/%2f/7:pu/blish:a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a\\b/a:b",
+    "matches": false
+   },
+   {
+    "path": "/za\\b/a:b",
+    "matches": false
+   },
+   {
+    "path": "/7/a:b",
+    "matches": true
+   },
+   {
+    "path": "/7//a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{v_1.w}/:publish/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/p-q/:publish/x.y",
+    "matches": true
+   },
+   {
+    "path": "/items/p-q/:puzblish/x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}//",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x.y//",
+    "matches": false
+   },
+   {
+    "path": "/x.yz//",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/é/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "//é/7:publish/%2f:read",
+    "matches": false
+   },
+   {
+    "path": "//é//7:publish/%2f:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/{v_1.w}/{v_1.w}/é",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish//x.y/é",
+    "matches": false
+   },
+   {
+    "path": "/:pblish//x.y/é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{é}/",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{é}/",
+    "matches": false
+   },
+   {
+    "path": "/{é/",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/v1/é/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/v1/é/q/r",
+    "matches": false
+   },
+   {
+    "path": "/itms/v1/é/q/r",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/7:publish/-",
+    "matches": true
+   },
+   {
+    "path": "/p7:publish/-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{é}/{v=*}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "//{é}/{v=*}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/v1/a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/v1/a:b",
+    "matches": true
+   },
+   {
+    "path": "/a:b/v1//a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{rest=**}x/v}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{rest=**}x/v}",
+    "matches": false
+   },
+   {
+    "path": "/{rest/=**}x/v}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p-q//7:publish:publish",
+    "matches": false
+   },
+   {
+    "path": "/pz-q//7:publish:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{1v}/{v_1.w}/%41",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x.y/{1v}/7/%41",
+    "matches": false
+   },
+   {
+    "path": "/x.y/{1v}/7/z%41",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/7",
+    "matches": true
+   },
+   {
+    "path": "/-//7",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v=*}/{v}:/{é}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a\\b/{v=*}/{v}:/{é}",
+    "matches": false
+   },
+   {
+    "path": "/a/\\b/{v=*}/{v}:/{é}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/é/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a/é/x.y",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/q/r/x.y/a b",
+    "matches": false
+   },
+   {
+    "path": "/q/r//x.y/a b",
+    "matches": false
+   },
+   {
+    "path": "/7/é/a b",
+    "matches": true
+   },
+   {
+    "path": "/7/é//a b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a b/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a b/a\\b:publish",
+    "matches": false
+   },
+   {
+    "path": "/za b/a\\b:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/:publish/{v_1.w}/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/../:publish/p-q/:publish",
+    "matches": false
+   },
+   {
+    "path": "/../:publish/p-q/:pubzlish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a\\b/x.y/a b",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a\\b/x.y/a b",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/x.y//a b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/é",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/a",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/q/r/%2f/a",
+    "matches": false
+   },
+   {
+    "path": "/zq/r/%2f/a",
+    "matches": false
+   },
+   {
+    "path": "/7/p-q/a",
+    "matches": true
+   },
+   {
+    "path": "/7/p-zq/a",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/v1/{v_1.w}/-/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/a:b/-/:publish",
+    "matches": true
+   },
+   {
+    "path": "/v1/a:b/-/:pblish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{rest=**}x",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{rest=**}x",
+    "matches": false
+   },
+   {
+    "path": "/{re/st=**}x",
+    "matches": false
+   },
+   {
+    "path": "/{rest=**z}x",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/a/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/7:publish/p-q/a/x.y:x.y",
+    "matches": true
+   },
+   {
+    "path": "/7:publi/sh/p-q/a/x.y:x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x{rest=**}/{v/{v_1.w}/{v}:",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x{rest=**}/{v/q/r/{v}:",
+    "matches": false
+   },
+   {
+    "path": "/x{rest=**}/{v/q/r/{vz}:",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/v1/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/v1/",
+    "matches": false
+   },
+   {
+    "path": "/v1/v/1/",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a/a b",
+    "matches": true
+   },
+   {
+    "path": "/a/ab",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/{v}:/{é}/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/items/{v}:/{é}/q/r",
+    "matches": false
+   },
+   {
+    "path": "/itemzs/{v}:/{é}/q/r",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/-/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/-/:read",
+    "matches": false
+   },
+   {
+    "path": "/:publish/-/z:read",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/%41",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/%41",
+    "matches": false
+   },
+   {
+    "path": "/z%41",
+    "matches": false
+   },
+   {
+    "path": "/41",
+    "matches": false
+   },
+   {
+    "path": "/%z41",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/a b/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/q/r/../a b/a b",
+    "matches": false
+   },
+   {
+    "path": "/q/r/./a b/a b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x{rest=**}/{v}x/{v=*}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x{rest=**}/{v}x/{v=*}",
+    "matches": false
+   },
+   {
+    "path": "/x{rest=*z*}/{v}x/{v=*}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/a/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a\\b/%2f/a/7:publish",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/%/2f/a/7:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a b/{v_1.w}/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a b/a\\b/7:publish/a\\b:read",
+    "matches": false
+   },
+   {
+    "path": "/a b/a\\b/7:publish/\\b:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/../{v_1.w}/{v}:a:b",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/v1/../p-q/%2f:a:b",
+    "matches": false
+   },
+   {
+    "path": "/v1/../p-qz/%2f:a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/items/{v_1.w}/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a\\b/items/q/r/..",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/itemsq/r/..",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/x.y/{v_1.w}/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/x.y/a\\b/a\\b:a:b",
+    "matches": false
+   },
+   {
+    "path": "/é/x.y/a\\b/a\\ba:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}:/{v_1.w}/{v.}/items",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v}://{v.}/items",
+    "matches": false
+   },
+   {
+    "path": "/{v}://{/v.}/items",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/{v_1.w}/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/a:b/-",
+    "matches": true
+   },
+   {
+    "path": "/1/a:b/-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{rest=**}x/{v_1.w}/-",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{rest=**}x/../-",
+    "matches": false
+   },
+   {
+    "path": "/{rest=**}x/././-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/é/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/é/a:b",
+    "matches": true
+   },
+   {
+    "path": "/zé/é/a:b",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/{v}x/v}/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v}x/v}/q/r",
+    "matches": false
+   },
+   {
+    "path": "/{v}x//v}/q/r",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "//{v.}/:publish/{v}:publish",
+  "valid": false,
+  "paths": [
+   {
+    "path": "//{v.}/:publish/é:publish",
+    "matches": false
+   },
+   {
+    "path": "//{v.}/:pu/blish/é:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/:publish/v1",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/:publish/v1",
+    "matches": true
+   },
+   {
+    "path": "/items/:publish//v1",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/v1/:publish/é",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/v1/:publish/é",
+    "matches": true
+   },
+   {
+    "path": "/:b/v1/:publish/é",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/%41/{v}:/x{rest=**}/v}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/%41/{v}:/x{rest=**}/v}",
+    "matches": false
+   },
+   {
+    "path": "/%41/{v}:/x{rest=*}/v}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/{v_1.w}/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/a:b/7:publish",
+    "matches": true
+   },
+   {
+    "path": "/é/a:b7:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/é/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/é/p-q:x.y",
+    "matches": true
+   },
+   {
+    "path": "/é/é/p/-q:x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v/{v_1.w}/{rest=**}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v/é/q/r",
+    "matches": false
+   },
+   {
+    "path": "/{v/é/qz/r",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x.y/{v_1.w}/{v_1.w}/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y//p/a:b",
+    "matches": false
+   },
+   {
+    "path": "/x.y///p/a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/v1/{v_1.w}/a",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/v1/%2f/a",
+    "matches": false
+   },
+   {
+    "path": "/é/v/1/%2f/a",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a:b/-/{v_1.w}/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/-/x.y/a\\b:x.y",
+    "matches": false
+   },
+   {
+    "path": "/:b/-/x.y/a\\b:x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/x{v}/{rest.path=**}:read",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a\\b/p-q/x{v}/p:read",
+    "matches": false
+   },
+   {
+    "path": "/za\\b/p-q/x{v}/p:read",
+    "matches": false
+   },
+   {
+    "path": "/p-q/q/r/x{v}/p-q:read",
+    "matches": false
+   },
+   {
+    "path": "/p-q/q/r/x{v}/zp-q:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/{v_1.w}/a/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/q/r/a/p",
+    "matches": false
+   },
+   {
+    "path": "/:pubzlish/q/r/a/p",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v}/{v_1.w}/x.y/v1",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/v}/q/r/x.y/v1",
+    "matches": false
+   },
+   {
+    "path": "/v}/q/r/xy/v1",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a:b/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/7:publish/a:b/a:b",
+    "matches": true
+   },
+   {
+    "path": "/7:publish/a:b/ab",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/{}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{}",
+    "matches": false
+   },
+   {
+    "path": "/{/}",
+    "matches": false
+   },
+   {
+    "path": "/z{}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/-/a:b/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a\\b/-/a:b/-",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/-/ab/-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x{v}/{v}:a:b",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x{v}/..:a:b",
+    "matches": false
+   },
+   {
+    "path": "//x{v}/..:a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/v1/a/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/v1/a/-",
+    "matches": true
+   },
+   {
+    "path": "/a:b/v/a/-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v/a:b/{v_1.w}/é",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v/a:b/p-q/é",
+    "matches": false
+   },
+   {
+    "path": "/{v/a:/b/p-q/é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/x.y/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/x.y/../a:b:read",
+    "matches": false
+   },
+   {
+    "path": "/x.y/x.y/../a:b:rad",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items",
+    "matches": true
+   },
+   {
+    "path": "/itemzs",
+    "matches": false
+   },
+   {
+    "path": "/item",
+    "matches": false
+   },
+   {
+    "path": "/zitems",
+    "matches": false
+   },
+   {
+    "path": "/itzems",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}:/a:b/{v_1.w}/{v=*}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v}:/a:b/a:b/{v=*}",
+    "matches": false
+   },
+   {
+    "path": "/{v}:/a:b/a:b/{v=z*}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{1v}/{v_1.w}/a",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{1v}/p-q/a",
+    "matches": false
+   },
+   {
+    "path": "//{1v}/p-q/a",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/a/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/q/r/a/x.y",
+    "matches": false
+   },
+   {
+    "path": "/p/q/r/a//x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/{v_1.w}/-/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a/../-/q/r",
+    "matches": false
+   },
+   {
+    "path": "/a../-/q/r",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/{v_1.w}/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/7:publish/a\\b:x.y",
+    "matches": false
+   },
+   {
+    "path": "/:publish/7z:publish/a\\b:x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/a b",
+    "matches": true
+   },
+   {
+    "path": "/:publish/a ",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/a:b:a:b",
+    "matches": true
+   },
+   {
+    "path": "/:publi/sh/a:b:a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a\\b/:publish",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/:publzish",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/:zpublish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/a/{v_1.w}/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/a/7:publish/p:x.y",
+    "matches": true
+   },
+   {
+    "path": "/:publis/h/a/7:publish/p:x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}x/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v}x/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/{v}x/ab",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a//é:read",
+    "matches": false
+   },
+   {
+    "path": "/a/z/é:read",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/items/{é}/items",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a:b/items/{é}/items",
+    "matches": false
+   },
+   {
+    "path": "/a:b/items/{é}items",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/x.y/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/x.y/p",
+    "matches": true
+   },
+   {
+    "path": "/px.y/p",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v.}/v1/{rest=**}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v.}/v1/q/r",
+    "matches": false
+   },
+   {
+    "path": "/{/v.}/v1/q/r",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/{v_1.w}/{v_1.w}/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/q/r/7:publish/p",
+    "matches": true
+   },
+   {
+    "path": "/v1/q/r/7:publishz/p",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/items/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/7/7:read",
+    "matches": true
+   },
+   {
+    "path": "/ites/7/7:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{}/-/{v}:x.y",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/é/{}/-/..:x.y",
+    "matches": false
+   },
+   {
+    "path": "/é/{}/-/..:x.zy",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/x.y/items",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/x.y/items",
+    "matches": true
+   },
+   {
+    "path": "/items/x.y/item/s",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/{v.}/{v}{w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a/{v.}/{v}{w}",
+    "matches": false
+   },
+   {
+    "path": "/a/{v.}/{v}{zw}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a:b/x.y/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/a:b/x.y/a:b",
+    "matches": true
+   },
+   {
+    "path": "/x.y/a:b/x.y//a:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/{v/%41/{v}x",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/v1/{v/%41/{v}x",
+    "matches": false
+   },
+   {
+    "path": "/v1/{zv/%41/{v}x",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/v1/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/v1/7",
+    "matches": true
+   },
+   {
+    "path": "//a:b/v1/7",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/:publish",
+    "matches": false
+   },
+   {
+    "path": "/:publish/publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/..",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/..",
+    "matches": false
+   },
+   {
+    "path": "/.",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a:b/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/:publish",
+    "matches": true
+   },
+   {
+    "path": "/a:b/:pulish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v_1.w}/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/é/p-q/p-q",
+    "matches": true
+   },
+   {
+    "path": "/zp/é/p-q/p-q",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/a b/{v}-{w}/{v_1.w}/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a b/{v}-{w}/é/é",
+    "matches": false
+   },
+   {
+    "path": "/a b/{v}-{w}/éé",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/items",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a\\b/7/items",
+    "matches": false
+   },
+   {
+    "path": "/a\\b/7/iztems",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x.y/{v}:",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x.y/{v}:",
+    "matches": false
+   },
+   {
+    "path": "/x.y/{v/}:",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/items/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/items/-",
+    "matches": true
+   },
+   {
+    "path": "/é/itezms/-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{1v}/{rest=**}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{1v}/p-q",
+    "matches": false
+   },
+   {
+    "path": "/{z1v}/p-q",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x.y/a:b/./{1v}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x.y/a:b/./{1v}",
+    "matches": false
+   },
+   {
+    "path": "/.y/a:b/./{1v}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/items/x.y/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/items/x.y/q/r",
+    "matches": false
+   },
+   {
+    "path": "/items/zx.y/q/r",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}x/{v}-{w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v}x/{v}-{w}",
+    "matches": false
+   },
+   {
+    "path": "/{v}x/{v}-w}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/{v_1.w}/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/a\\b/q/r/%2f:read",
+    "matches": false
+   },
+   {
+    "path": "/v1/a\\b//r/%2f:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/é/items",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/7:publish/é/items",
+    "matches": true
+   },
+   {
+    "path": "/x.y/7:/publish/é/items",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a\\b",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/%2f/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/%2f/az\\b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/%41/{1v}/v1",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/%41/{1v}/v1",
+    "matches": false
+   },
+   {
+    "path": "/%41/{1v}/v/1",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/a",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a/a",
+    "matches": true
+   },
+   {
+    "path": "/a/",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/a/a/-",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/a/a/-",
+    "matches": true
+   },
+   {
+    "path": "//v1/a/a/-",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x{v}/items",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x{v}/items",
+    "matches": false
+   },
+   {
+    "path": "/x{v}/ite/ms",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/{v_1.w}/{v_1.w}/é",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/a\\b/p-q/é",
+    "matches": false
+   },
+   {
+    "path": "//-/a\\b/p-q/é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a b/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/a b/:read",
+    "matches": false
+   },
+   {
+    "path": "/x.y/ab/:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/{v_1.w}/a",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/é/a",
+    "matches": true
+   },
+   {
+    "path": "/z-/é/a",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/-/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/-/a\\b:x.y",
+    "matches": false
+   },
+   {
+    "path": "/a:b/-/a\\b:/x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v}:",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/%2f/q/r/{v}:",
+    "matches": false
+   },
+   {
+    "path": "/%2f/q/r/{/v}:",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/-/{v_1.w}/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/q/r/-/p-q/q/r",
+    "matches": false
+   },
+   {
+    "path": "//r/-/p-q/q/r",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/items/a:b/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/q/r/items/a:b/é",
+    "matches": false
+   },
+   {
+    "path": "/q/r/ite/ms/a:b/é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/v1a\\b",
+    "matches": false
+   },
+   {
+    "path": "/v1/a:b",
+    "matches": true
+   },
+   {
+    "path": "/v1/a/:b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "//{v}x/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "//{v}x/x.y",
+    "matches": false
+   },
+   {
+    "path": "/z/{v}x/x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/{v_1.w}/a b/{v}:a:b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/p-q/a b/7:a:b",
+    "matches": true
+   },
+   {
+    "path": "/:publish/pq/a b/7:a:b",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/x.y/é/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/é/:publish",
+    "matches": false
+   },
+   {
+    "path": "/x.y/é/:publih",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/{v_1.w}/items",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/q/r//items",
+    "matches": false
+   },
+   {
+    "path": "/p//r//items",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a:b/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/:read",
+    "matches": false
+   },
+   {
+    "path": "//a:b/:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/%41/{v_1.w}/{v_1.w}/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/%41/a:b/7:publish/p",
+    "matches": false
+   },
+   {
+    "path": "/%1/a:b/7:publish/p",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v.}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v.}",
+    "matches": false
+   },
+   {
+    "path": "/{.}",
+    "matches": false
+   },
+   {
+    "path": "/{v.",
+    "matches": false
+   },
+   {
+    "path": "/{zv.}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a b/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "//a b/p-q",
+    "matches": false
+   },
+   {
+    "path": "//az b/p-q",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/a/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/a/a:b:read",
+    "matches": true
+   },
+   {
+    "path": "/p/a/a:b:rzead",
+    "matches": false
+   },
+   {
+    "path": "/é/a/:read",
+    "matches": false
+   },
+   {
+    "path": "/éa/:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a b/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a b/é/%2f:read",
+    "matches": false
+   },
+   {
+    "path": "/a b/é/%2f:rezad",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/{v_1.w}/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/a\\b/a\\b:x.y",
+    "matches": false
+   },
+   {
+    "path": "/v1/a\\b/a\\/b:x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/.",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/.",
+    "matches": false
+   },
+   {
+    "path": "//.",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/7:publish:read",
+    "matches": true
+   },
+   {
+    "path": "/é/7:publish:rea/d",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/x{v}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/../x{v}",
+    "matches": false
+   },
+   {
+    "path": "/../x{v",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v_1.w}/items/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/x.y/items/",
+    "matches": false
+   },
+   {
+    "path": "/é/x.y/zitems/",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{rest=**}x/a b/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/7:publish/{rest=**}x/a b/p-q",
+    "matches": false
+   },
+   {
+    "path": "/7:publish/rest=**}x/a b/p-q",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/../%41/{}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/q/r/../%41/{}",
+    "matches": false
+   },
+   {
+    "path": "/q/r/../z%41/{}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/../{v_1.w}/{é}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/..//{é}",
+    "matches": false
+   },
+   {
+    "path": "/..//{é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/items/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/items/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/p/iztems/a\\b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v",
+    "matches": false
+   },
+   {
+    "path": "/{",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/:publish/{v_1.w}/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/:publish/../p",
+    "matches": false
+   },
+   {
+    "path": "/:p/ublish/:publish/../p",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/{v_1.w}/{v_1.w}/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a/7:publish/../p-q",
+    "matches": false
+   },
+   {
+    "path": "/a/7:publih/../p-q",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/a",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/a",
+    "matches": true
+   },
+   {
+    "path": "/v1/za",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x{v}//{rest.path=**}:read",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x{v}//%2f:read",
+    "matches": false
+   },
+   {
+    "path": "/x{v}//%2f:zread",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/-/x.y/{v}:x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a/-/x.y/..:x.y",
+    "matches": true
+   },
+   {
+    "path": "/a/-/x./..:x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/items/{v_1.w}/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p-q/items/p/q/r",
+    "matches": false
+   },
+   {
+    "path": "/p-q/items/p//q/r",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/{v}{w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/é/{v}{w}",
+    "matches": false
+   },
+   {
+    "path": "/éz/{v}{w}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{v}:",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/a:b/{v}:",
+    "matches": false
+   },
+   {
+    "path": "/a:b{v}:",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/:publish/:publish/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a/:publish/:publish/:publish",
+    "matches": true
+   },
+   {
+    "path": "/a/:publish/:publi/sh/:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/-/{v_1.w}/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p-q/-/p-q/p",
+    "matches": true
+   },
+   {
+    "path": "/pz-q/-/p-q/p",
+    "matches": true
+   }
+  ]
+ },
+ {
+  "template": "/é/x.y/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/x.y/p",
+    "matches": true
+   },
+   {
+    "path": "/é/x.yp",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/v1/{v_1.w}/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/p/v1/%2f/x.y",
+    "matches": false
+   },
+   {
+    "path": "/p/v1%2f/x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{é}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{é}",
+    "matches": false
+   },
+   {
+    "path": "/z{é}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/-/{v_1.w}/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/-/a\\b/a b",
+    "matches": false
+   },
+   {
+    "path": "/-/a\\ba b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}{w}/v}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v}{w}/v}",
+    "matches": false
+   },
+   {
+    "path": "/{v}{w/v}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/a:b/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/a:b/p-q:publish",
+    "matches": true
+   },
+   {
+    "path": "/v1/a:b/p-q:p/ublish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/.",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/q/r/.",
+    "matches": false
+   },
+   {
+    "path": "/q/r//.",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/:publish/a b/a",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/:publish/a b/a",
+    "matches": true
+   },
+   {
+    "path": "/:zpublish/a b/a",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{}/{v}:/{v_1.w}/{rest=**}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{}/{v}://7:publish",
+    "matches": false
+   },
+   {
+    "path": "/{}/{/v}://7:publish",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v_1.w}/{1v}/x{v}/x{rest=**}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x.y/{1v}/x{v}/x{rest=**}",
+    "matches": false
+   },
+   {
+    "path": "/x.y/{1v}/x{v}/x{/rest=**}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x{rest=**}/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x{rest=**}/é",
+    "matches": false
+   },
+   {
+    "path": "/x{re/st=**}/é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v=*}/é/a b/",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v=*}/é/a b/",
+    "matches": false
+   },
+   {
+    "path": "/{v=*}é/a b/",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{v}x/{rest=**}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{v}x/p-q",
+    "matches": false
+   },
+   {
+    "path": "/{v}x/p-/q",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/a b/{v_1.w}/{v_1.w}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/a b/x.y/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/v1/a b/x.y/a\\zb",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x.y/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/x.y",
+    "matches": true
+   },
+   {
+    "path": "/x.y/x.",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a b/é/{v_1.w}/a b",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a b/é/7:publish/a b",
+    "matches": true
+   },
+   {
+    "path": "/a b//é/7:publish/a b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/./{v/{v.}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/./{v/{v.}",
+    "matches": false
+   },
+   {
+    "path": "/.//{v/{v.}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a/{v_1.w}/x.y/x.y",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a/p/x.y/x.y",
+    "matches": true
+   },
+   {
+    "path": "/a/p/x.y//x.y",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/{}/{v_1.w}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/{}/é",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/é/{v_1.w}/{rest.path=**}:read",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/é/7:publish/a\\b:read",
+    "matches": false
+   },
+   {
+    "path": "/é/z7:publish/a\\b:read",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x.y/{v_1.w}//{é}",
+  "valid": false,
+  "paths": [
+   {
+    "path": "/x.y/%2f//{é}",
+    "matches": false
+   },
+   {
+    "path": "/x.y/%2f/{é}",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/v1/{rest=**}",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/v1/a\\b",
+    "matches": false
+   },
+   {
+    "path": "/vz1/a\\b",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/a:b/{v_1.w}/:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/a:b/7/:publish",
+    "matches": true
+   },
+   {
+    "path": "/a:b/7/:publizsh",
+    "matches": false
+   }
+  ]
+ },
+ {
+  "template": "/x.y/{v}:publish",
+  "valid": true,
+  "paths": [
+   {
+    "path": "/x.y/7:publish",
+    "matches": true
+   },
+   {
+    "path": "/x.y/7:pubzlish",
+    "matches": false
+   }
+  ]
+ }
+]

@@ -154,3 +154,41 @@ for (const value of ['', 'W10=', 'bm90IGpzb24', 'WzFd', 'W1siayIsImEiLCIiXV0', '
     assert.throws(() => grantsOf(value), /malformed/);
   });
 }
+
+// The route grammar as shared vectors, written by the hop's Go matcher
+// (libraries/hop/go/routing): templates, whether each is one, and paths with
+// whether each is an instance. This matcher reaches the same verdict on every
+// row, as the in-process enforcer's and the Python client's do.
+test('TypeScript reaches the shared verdict on every route template', async () => {
+  const { checkRoute, checkTemplate, routeMatches } = await import('@codefly-dev/authority-client/work-context');
+  const templates = JSON.parse(readFileSync(new URL('../../testdata/templates.json', import.meta.url), 'utf8'));
+  assert.ok(templates.length > 100);
+  for (const vector of templates) {
+    assert.equal(checkTemplate(vector.template) === undefined, vector.valid, vector.template);
+    assert.equal(checkRoute('GET ' + vector.template) === undefined, vector.valid, vector.template);
+    for (const row of vector.paths) {
+      assert.equal(routeMatches(vector.template, row.path), row.matches, `${vector.template} against ${row.path}`);
+    }
+  }
+});
+
+test('a declaration table naming a route outside the grammar is refused when loaded', () => {
+  const reads = { requires: [{ kind: 'records.records', action: 'read' }] };
+  const source = { keys: async () => { throw new Error('not serving'); } };
+  new Verifier(source, 'records', undefined, undefined, undefined, { '/records.v1.Records/Get': reads, 'GET /v1/records/{id}': reads, 'POST /v1/records/{id}:publish': reads, 'GET /v1/files/{path=**}': reads });
+  for (const route of ['GET /v1/records/{a}{b}', 'GET /v1/records/{a}-{b}', 'GET /v1/files/f-{path=**}', 'GET /a/{x}-{rest=**}', 'GET /v1/records/{id}/', 'get /v1/records/{id}']) {
+    assert.throws(() => new Verifier(source, 'records', undefined, undefined, undefined, { [route]: reads }), /name a route that is refused/, route);
+  }
+});
+
+test('route matching is linear in its input', async () => {
+  // The matcher this one replaced tried every way to split a segment among
+  // its variables: twelve of them against forty characters did not return.
+  const { routeMatches } = await import('@codefly-dev/authority-client/work-context');
+  const started = performance.now();
+  for (const variables of [6, 12, 300]) assert.equal(routeMatches('/' + '{v}'.repeat(variables) + 'x', '/' + 'a'.repeat(40)), false);
+  assert.equal(routeMatches('/a/{x}-{rest=**}', '/a/zzz'), false);
+  const template = '/{v}'.repeat(200) + '/{rest=**}:end', path = '/a'.repeat(200) + '/:end:en'.repeat(10000) + ':enx';
+  for (let n = 0; n < 20; n++) assert.equal(routeMatches(template, path), false);
+  assert.ok(performance.now() - started < 2000);
+});

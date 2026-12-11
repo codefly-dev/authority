@@ -432,36 +432,132 @@ def _canonical_path(path: str) -> bool:
     return path == "/" or all(segment not in ("", ".", "..") for segment in path.split("/")[1:])
 
 
+# Go's routing.MaxTemplateLength, in bytes.
+MAX_TEMPLATE_LENGTH = 1024
+_IDENTIFIER_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+def _parse_template(text: str):
+    """Go's routing.parseTemplate: the template's segments, or the reason it
+    is outside the grammar. The grammar, strictly:
+
+        template = "/" | segment { segment } [ verb ]
+        segment  = "/" literal | "/" "{" name "}"
+        last     = "/" "{" name "=**}"       (in place of the last segment)
+        verb     = ":" literal               (after a last segment that is a variable)
+
+    A variable is a whole segment. Two variables in one segment, a literal
+    before a variable, a literal after one other than the last segment's
+    verb, {name=**} anywhere but last, any other pattern in braces, an empty
+    or dot segment and a trailing separator are refused: none is a shape a
+    route needs, and matching is then one pass with no backtracking."""
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_TEMPLATE_LENGTH:
+        return None, f"a route template is at most {MAX_TEMPLATE_LENGTH} bytes"
+    if not text.startswith("/"):
+        return None, 'a route template begins with "/"'
+    if text == "/":
+        return ([("", False)], False, ""), None
+    segments, spanning, verb = [], False, ""
+    parts = text[1:].split("/")
+    for n, part in enumerate(parts):
+        last = n == len(parts) - 1
+        if "{" not in part and "}" not in part:
+            reason = _check_literal(part)
+            if reason:
+                return None, reason
+            segments.append((part, False))
+            continue
+        closing = part.find("}")
+        if part[0] != "{" or closing < 0:
+            return None, f"segment {part!r}: a variable is a whole segment"
+        name, tail = part[1:closing], part[closing + 1:]
+        if name.endswith("=**"):
+            if not last:
+                return None, f"segment {part!r}: {{name=**}} is the last segment of a template or no part of it"
+            name, spanning = name[:-3], True
+        if not _IDENTIFIER_PATH.fullmatch(name):
+            return None, f"segment {part!r}: a variable is {{name}} or, last, {{name=**}}; no other pattern is read"
+        if tail:
+            if not last or tail[0] != ":":
+                return None, f"segment {part!r}: nothing follows a variable in its segment but the \":verb\" that ends a template"
+            if "{" in tail or "}" in tail:
+                return None, f"segment {part!r}: a segment holds one variable"
+            reason = _check_literal(tail[1:])
+            if reason:
+                return None, reason
+            verb = tail
+        segments.append(("", True))
+    return (segments, spanning, verb), None
+
+
+def _check_literal(literal: str) -> str | None:
+    if literal == "":
+        return "an empty segment: a template has no repeated or trailing separator"
+    if literal in (".", ".."):
+        return "a dot segment matches no canonical path"
+    if "%" in literal or "\\" in literal:
+        return f"literal {literal!r} holds an escape or a backslash, which no canonical path does"
+    return None
+
+
+def check_template(template: str) -> str | None:
+    """Go's routing.CheckTemplate: None for a route template inside the
+    grammar, otherwise what puts it outside. A template it refuses matches
+    nothing."""
+    return _parse_template(template)[1]
+
+
+def check_route(method: str) -> str | None:
+    """Go's routing.CheckRoute: ``check_template`` for a declared HTTP route
+    "<VERB> <template>". A full procedure holds no space, is no route, and
+    answers None."""
+    verb, spaced, template = method.partition(" ")
+    if not spaced:
+        return None
+    if not re.fullmatch(r"[A-Z]+", verb):
+        return f"route {method!r} does not open with an HTTP verb in upper-case letters"
+    reason = check_template(template)
+    return f"route {method!r}: {reason}" if reason else None
+
+
+def check_declarations(declared: Mapping[str, Method] | None) -> None:
+    """Hold a module's declaration table to the route grammar as it is loaded,
+    or ``ValueError`` naming the route: one outside the grammar matches no
+    request, so the method it was written for would read as undeclared on
+    every call."""
+    for route in sorted(declared or {}):
+        reason = check_route(route)
+        if reason:
+            raise ValueError(f"hop: the module's declarations name a route that is refused: {reason}")
+
+
 def _route_matches(template: str, path: str) -> bool:
-    """Go's routing.RouteMatches, the hop's own template matcher: a final
-    {name=**} spans at least one character; ordinary variables span one
-    segment."""
+    """Go's routing.RouteMatches, the hop's own template matcher: whether the
+    canonical path is an instance of the template. A variable spans one or
+    more characters of one segment; a final {name=**} one or more of the rest
+    of the path. A template outside the grammar matches nothing. One pass:
+    linear in the template and the path."""
     if not _canonical_path(path):
         return False
-    want, got = template.split("/"), path.split("/")
-    last = want[-1]
-    if "=**}" in last:
-        if len(got) < len(want):
-            return False
-        opened = last.find("{")
-        if opened < 0:
-            return False
-        prefix, suffix = last[:opened], last[last.index("=**}") + 4:]
-        rest = "/".join(got[len(want) - 1:])
-        if not rest.startswith(prefix) or not rest.endswith(suffix) or len(rest) <= len(prefix) + len(suffix):
-            return False
-        want, got = want[:-1], got[:len(want) - 1]
-    if len(want) != len(got):
+    parsed, reason = _parse_template(template)
+    if reason:
         return False
-    return all(_segment_matches(segment, got[i]) for i, segment in enumerate(want))
-
-
-def _segment_matches(template: str, segment: str) -> bool:
-    opened = template.find("{")
-    if opened < 0:
-        return template == segment
-    end = template[opened:].find("}")
-    if end < 0 or not segment.startswith(template[:opened]):
+    segments, spanning, verb = parsed
+    got = path[1:].split("/")
+    if spanning:
+        if len(got) < len(segments):
+            return False
+        got = got[:len(segments) - 1] + ["/".join(got[len(segments) - 1:])]
+    elif len(got) != len(segments):
         return False
-    rest, tail = segment[opened:], template[opened + end + 1:]
-    return any(_segment_matches(tail, rest[i:]) for i in range(1, len(rest) + 1))
+    for n, (literal, variable) in enumerate(segments):
+        segment = got[n]
+        if not variable:
+            if segment != literal:
+                return False
+        elif n == len(segments) - 1:
+            if len(segment) <= len(verb) or not segment.endswith(verb):
+                return False
+        elif segment == "":
+            return False
+    return True

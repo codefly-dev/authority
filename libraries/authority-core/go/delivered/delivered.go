@@ -20,6 +20,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/scope"
 	delivery "github.com/codefly-dev/authority/libraries/delivery/go"
+	"github.com/codefly-dev/authority/libraries/hop/go/routing"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 )
@@ -212,6 +213,11 @@ func methods(in []Method) (map[string]domain.MethodPolicy, error) {
 	for _, method := range in {
 		if _, twice := out[method.Method]; twice || method.Method == "" {
 			return nil, domain.Malformed("the authority's document lists method %q twice or unnamed", method.Method)
+		}
+		// An HTTP route is a template inside the grammar, or the delivery
+		// is refused: a route outside it matches no request.
+		if err := routing.CheckRoute(method.Method); err != nil {
+			return nil, domain.Malformed("the authority's document declares a route that is refused: %v", err)
 		}
 		out[method.Method] = domain.MethodPolicy{Requires: method.Requires, AnyCheckedCaller: method.AnyCheckedCaller, FreshnessSeconds: method.FreshnessSeconds}
 	}

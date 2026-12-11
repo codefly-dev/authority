@@ -14,6 +14,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-client/go/workcontext"
 	hop "github.com/codefly-dev/authority/libraries/hop/go"
 	"github.com/codefly-dev/authority/libraries/hop/go/hoptest"
+	"github.com/codefly-dev/authority/libraries/hop/go/policy"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -160,5 +161,27 @@ func TestTheAudienceIsTheModuleTheCompositionStarted(t *testing.T) {
 	t.Setenv("CODEFLY__MODULE", "")
 	if _, err := hop.Audience(); err == nil {
 		t.Fatal("a process the composition names no module for has no audience")
+	}
+}
+
+// A module's declaration table is held to the route grammar as it is loaded:
+// a route outside it matches no request, so the verifier is not built.
+func TestAVerifierDeclaringARouteOutsideTheGrammarIsNotBuilt(t *testing.T) {
+	a := hoptest.New(t)
+	reads := policy.Method{Requires: []policy.Permission{policy.Of("documents", "read")}}
+	build := func(route string) error {
+		_, err := hop.NewVerifier(context.Background(), a.PublishHop(proof), "documents", hoptest.Replay(),
+			hop.Declarations(map[string]policy.Method{"/documents.v1.Documents/Get": reads, route: reads}))
+		return err
+	}
+	for _, route := range []string{"GET /v1/documents/{id}", "POST /v1/documents/{id}:publish", "GET /v1/files/{path=**}"} {
+		if err := build(route); err != nil {
+			t.Errorf("%q is refused: %v", route, err)
+		}
+	}
+	for _, route := range []string{"GET /v1/documents/{a}{b}", "GET /v1/files/f-{path=**}", "GET /a/{x}-{rest=**}", "GET /v1/documents/{id}/"} {
+		if err := build(route); err == nil || !strings.Contains(err.Error(), "name a route that is refused") {
+			t.Errorf("a verifier declaring %q was built: %v", route, err)
+		}
 	}
 }
