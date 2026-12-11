@@ -35,9 +35,11 @@ func (s *Service) Check(ctx context.Context, token, audience string) (*workconte
 // answers that capability beside the refusal: what a decision told to the
 // host names as proven.
 func (s *Service) check(ctx context.Context, token, audience string) (*workcontext.Verified, uint64, error) {
-	// A module this host does not serve is answered nothing, whatever is
-	// presented at it (unserved.go).
-	if err := s.store.Read(ctx, func(tx Tx) error { return s.unservedModule(tx, audience) }); err != nil {
+	// A module this host does not serve is answered nothing, whatever
+	// authentic capability is presented at it, and before any of it is
+	// spent; a token that proves nothing learns nothing of the module
+	// (unserved.go, unservedAudience).
+	if err := s.unservedAudience(ctx, token, audience); err != nil {
 		return nil, 0, err
 	}
 	verified, err := s.verifyPresented(ctx, token, audience)

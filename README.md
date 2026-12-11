@@ -1101,8 +1101,8 @@ What the file records now, written from it and never by hand:
 | 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.5.0` | `libraries/authority-client/go/v0.6.0`: stricter: Ed25519 keys and signatures through ed25519strict in the Work Context reader and the stamp; a strict route grammar with a linear matcher; one spelling of base64 and hex; two proto comments, regenerated |
 | 5 | `libraries/hop/go` | `libraries/hop/go/v0.5.0` | `libraries/hop/go/v0.6.0`: stricter: route templates outside the strict grammar are refused, matching is linear; admission keys are checked; a module that answers before the hop relayed the request is still the one the caller is told |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.5.0` | `libraries/authority-core/go/v0.6.0`: new API: the access journal hook and what it is handed (Config.Journal, EndInstallationGrants, GrantIDsDigest, Event.Ended), the unserved-module rule (Config.Unserved, SourceModules); storetest lists expired grants by subject |
-| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.2.0` | `libraries/conformance/go/v0.3.0`: new required cases (per-person revocation, team membership, an unserved module); a refusal is held to its code and to a reason only where the contract states one; the production second-process case admits replicas |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.5.0` | `libraries/authority-core/go/v0.6.0`: new API: the access journal hook (Config.Journal, EndInstallationGrants, Event.Ended, JoinNames), the unserved rule (Config.Unserved, ServedModule), also refusing setup credentials and Install; storetest; strict keys, routes and scope.Owned |
+| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.2.0` | `libraries/conformance/go/v0.3.0`: new required cases (per-person revocation, team membership, an unserved module) and hooks (AccessCase.ListInProcess, a real StopFirst); a reason is held only where the contract states one; the second-process case admits replicas |
 
 Tags to push after the merge, in this order, each only once every one above it exists:
 
@@ -1112,6 +1112,8 @@ Tags to push after the merge, in this order, each only once every one above it e
 4. `libraries/hop/go/v0.6.0`
 5. `libraries/authority-core/go/v0.6.0`
 6. `libraries/conformance/go/v0.3.0`
+
+Then the record, at once and before any other pull request merges: in `docs/release-order.json` each of these becomes `released` (with `next` equal to it, its `carries` removed and its `tree` recorded), and this account is written again from it (`go run ./cmd/releaseorder -write` in `tools/packagegate`). From the first tag pushed until that pull request lands, the package gate fails every pull request, on purpose: a version recorded as to come is a tag already (`TestTheVersionsTheReleaseOrderNamesAreHeldToTheRepositorysTags`). So the tags are pushed when nothing else is waiting to merge, and the record is the next thing merged; a pull request open meanwhile is rebased on it.
 <!-- release-order:end -->
 
 Once a tag is pushed, `released` is set to it in the file (and `carries`
@@ -1324,6 +1326,12 @@ organization, the actor and a subject, and in its detail:
 | a module forgetting a reference | `access.forgotten` | the resource's id | `module`, `kind`, `resource_id`, `version`, `every_version`, `grants` (how many), `grant_ids` and `subjects` (`kind:id`), one entry a grant, in one order |
 | an uninstall | `access.forgotten` | the installation's id | `reason` (`installation.uninstalled`), `subject_kind`, `subject_id`, `grants`, `grant_ids` and `references` (`kind/id` or `kind/id@version`), one entry a grant, in one order |
 
+Each list is joined by commas, with a `%` inside a name written `%25` and
+a `,` written `%2C` (`access.JoinNames`; `access.SplitNames` reads it
+back): a resource id or a subject's id may hold a comma, and joined bare
+the two lists of one record stopped lining up. A name with neither
+character is written as it always was.
+
 A record names every grant its change ended, or none. Where the change
 ended at most `access.JournaledGrantsLimit` (256) grants, each is named.
 Where it ended more, a forget's record and an uninstall's alike name no
@@ -1341,7 +1349,10 @@ lost to the limit. The local authority does not store that list: its
 journal lives in an image rewritten at every commit, keeps each change in
 at most 704 bytes of JSON (`state.AccessChangeMaxBytes`), and a change
 larger than that as its kind, organization, actor and subject, its size
-and the SHA-256 of the whole record. Nothing is
+and the SHA-256 of the whole record, with, for a change that ended grants,
+how many (`grants`) and `grant_ids_sha256`, and no grant named. That is
+reached at about a dozen grants, far below the 256 the core's record names:
+a bound of the local journal, not of the contract. Nothing is
 journaled for a change that changed nothing. Until 2026-12-10 `granted_by`
 was in no record, and a module's forget recorded a count alone.
 

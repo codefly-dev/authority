@@ -159,7 +159,8 @@ func GrantIDsDigest(ids []string) string {
 // JournaledGrantsLimit, each is named by id ("grant_ids") beside what beside
 // names of it under its own key (the reference a grant was on, for an
 // uninstall; whom it was made to, for a module forgetting a reference), the
-// two lists in one order, the store's. Where there are more, no grant is
+// two lists in one order, the store's. Each list is written by JoinNames, so
+// a name that holds a comma stays one entry. Where there are more, no grant is
 // named: the record carries "grant_ids_sha256" (GrantIDsDigest) in place of
 // both lists.
 func namedEnded(detail map[string]string, ended []domain.AccessGrant, beside func(domain.AccessGrant) (key, value string)) {
@@ -178,11 +179,44 @@ func namedEnded(detail map[string]string, ended []domain.AccessGrant, beside fun
 		ids[i] = g.ID
 		key, others[i] = beside(g)
 	}
-	detail["grant_ids"] = strings.Join(ids, ",")
+	detail["grant_ids"] = JoinNames(ids)
 	if key != "" {
-		detail[key] = strings.Join(others, ",")
+		detail[key] = JoinNames(others)
 	}
 }
+
+// JoinNames is how a journal record's detail carries a list of names (the
+// grant ids a change ended, the references they were on, whom they were
+// made to): joined by commas, with each "%" in a name written "%25" and each
+// "," written "%2C". A resource id and a subject's id may hold a comma
+// (decide.ValidResourceID refuses neither), and joined bare a list of two
+// such names read as three, so the lists of one record no longer lined up
+// entry for entry. A name with neither character is written as it is, so a
+// record of ordinary ids reads as it always did. SplitNames reads it back.
+func JoinNames(names []string) string {
+	escaped := make([]string, len(names))
+	for i, name := range names {
+		escaped[i] = namesEscaper.Replace(name)
+	}
+	return strings.Join(escaped, ",")
+}
+
+// SplitNames is the names JoinNames joined, in their order: none for "".
+func SplitNames(joined string) []string {
+	if joined == "" {
+		return nil
+	}
+	names := strings.Split(joined, ",")
+	for i, name := range names {
+		names[i] = namesUnescaper.Replace(name)
+	}
+	return names
+}
+
+var (
+	namesEscaper   = strings.NewReplacer("%", "%25", ",", "%2C")
+	namesUnescaper = strings.NewReplacer("%25", "%", "%2C", ",")
+)
 
 // Journal wraps a host's authority journal (authority.Config.Journal) so an
 // uninstall forgets the installation's access grants in the transaction that

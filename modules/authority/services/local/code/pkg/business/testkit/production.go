@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,6 +36,19 @@ type Outliving struct {
 	// every boot, as the kit's own is: it seeds the store the first process
 	// finds empty and nothing after that.
 	Extra []byte
+	// Shipped, when set, makes every boot the start the shipped service
+	// makes (work.go) and nothing more: the fixture, then the composition
+	// document, through LoadFixture and ApplyComposition. No module is
+	// applied through ApplyManifest, as the kit's own boot applies its
+	// modules again at every start and the service never does: what is
+	// composed is what the documents state (stand-ins) and what deliveries
+	// compose. A test of what a plain restart serves boots this way, or it
+	// tests a start no host makes.
+	Shipped bool
+	// Composition, when set, is the composition document a shipped boot
+	// reads in place of the kit's own: what a run whose composition changed
+	// since the store was seeded starts with.
+	Composition []byte
 	// Enforcement, when set, is the enforcement profile this run's
 	// composition states for each module named, stated at every boot before
 	// anything is loaded: configuration, which a restart reads again.
@@ -138,7 +153,11 @@ func (o *Outliving) BootBeside(t *testing.T) (*Kit, error) {
 		for module, profile := range o.Enforcement {
 			st.StateEnforcement(module, profile)
 		}
-		if err := composed(k, whole); err != nil {
+		if o.Shipped {
+			if err := o.shipped(ctx, st); err != nil {
+				return err
+			}
+		} else if err := composed(k, whole); err != nil {
 			return err
 		}
 		if o.Extra != nil {
@@ -150,6 +169,54 @@ func (o *Outliving) BootBeside(t *testing.T) (*Kit, error) {
 		return nil, err
 	}
 	return k, nil
+}
+
+// shipped is the load of the shipped service's start (work.go): the fixture,
+// then the composition document, and nothing else.
+func (o *Outliving) shipped(ctx context.Context, st *state.State) error {
+	data, err := os.ReadFile(FixturePath())
+	if err != nil {
+		return err
+	}
+	if err := st.LoadFixture(ctx, data); err != nil {
+		return err
+	}
+	document := o.Composition
+	if document == nil {
+		if document, err = os.ReadFile(CompositionPath()); err != nil {
+			return err
+		}
+	}
+	_, err = st.ApplyComposition(ctx, document)
+	return err
+}
+
+// CheckAt is what the host answers a capability presented at module: a real
+// one, a person's, minted with the host's own signing key for that audience
+// and checked through the host's Check. It is how a test reads whether the
+// host serves a module, from the refusal's reason: a token that proves
+// nothing is told nothing of a module the host does not serve, so a made-up
+// one reads nothing. A module that declares no roles refuses a person's own
+// capability for that, served or not; NotServed tells the two apart.
+func (o *Outliving) CheckAt(t *testing.T, k *Kit, module string) error {
+	t.Helper()
+	current := o.Ring.Current()
+	minter := &workcontext.Authority{Issuer: Audience, KeyID: current.ID, Signer: current.Signer,
+		Revisions: k.State.Service().Revisions(), Seals: k.State.Service().Seals(), MaxTTL: authority.DefaultMaxTTL, Now: o.Clock}
+	token, _, err := minter.Start(context.Background(), workcontext.StartInput{TenantID: "acme", OrganizationID: "acme",
+		OwnerPrincipalID: "maya", OwnerPrincipalKind: "human", TaskID: "check-at-" + module, SessionID: "check-at-" + module, Audience: module,
+		InstallationID: state.InstallationID("acme", module), TTL: 5 * time.Minute, ReplayPolicy: workcontext.ReplayIdempotent})
+	if err != nil {
+		t.Fatalf("minting a capability at %s to read whether the host serves it: %v", module, err)
+	}
+	_, err = k.Issuer.Check(context.Background(), token, module, "")
+	return err
+}
+
+// NotServed is whether err is the refusal of a module this host does not
+// serve (authority-core, unserved.go).
+func NotServed(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "it is not served")
 }
 
 // SingleUse mints a single-use capability for person at audience, sealed to

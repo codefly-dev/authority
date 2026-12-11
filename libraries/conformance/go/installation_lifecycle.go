@@ -32,11 +32,14 @@ func (c *client) installationIdentity(t *testing.T, ctx context.Context, f Fixtu
 			// An absent installation answers as another organization's does: a
 			// solution learns nothing of which organizations installed what.
 			{"an installation issue verifies the installation exists", "conformance-missing-installation", f.InstalledCredential, "", "installation", codes.PermissionDenied},
-			// Held alone, with nothing else wrong, where two solutions declare
-			// the same binding: the solution-principal suite ("an
-			// installation's capability is issued to its own solution's
-			// workload, and to no other solution's"). Here the other workload
-			// has no binding to the audience either.
+			// Here the other workload has no binding to the audience either,
+			// so a host that never asks whose workload this is refuses it
+			// all the same. Held alone, with nothing else wrong, where two
+			// solutions declare the same binding: in this suite by the
+			// installation-owned case ("an installation's capability is
+			// issued to its own solution's workload, and to no other
+			// solution's that declares the same binding"), and in the
+			// solution-principal suite.
 			{"an installation issue authenticates the installed solution", f.InstalledSolution, f.WorkloadCredential, "", "installed solution", codes.PermissionDenied},
 			{"an installation issue cannot name a different organization", f.InstalledSolution, f.InstalledCredential, "conformance-foreign-org", "organization", codes.PermissionDenied},
 		}

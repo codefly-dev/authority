@@ -350,6 +350,16 @@ func (s *Service) verifier(ctx context.Context, audience string) (*workcontext.V
 	return &workcontext.Verifier{Issuer: s.cfg.Issuer, Audience: audience, Keys: keys, VerificationKeys: typed, Revisions: s.src, Replay: s.cfg.Replay, Seals: s.src, Grants: grants, Now: s.cfg.Clock}, nil
 }
 
+// inspectorOf is the inspector that authenticates a token under the keys v
+// verifies with: every key source v holds, the legacy map and the typed
+// keys alike. It is the one place an inspector is made from a verifier. The
+// setup path made its own from the legacy map alone, so a host that
+// supplies typed keys (Config.VerificationKeys) verified no setup
+// credential.
+func inspectorOf(v *workcontext.Verifier) workcontext.Inspector {
+	return workcontext.Inspector{Issuer: v.Issuer, Keys: v.Keys, VerificationKeys: v.VerificationKeys, Now: v.Now}
+}
+
 // Verify checks a capability presented to the authority for the audience the
 // caller is. It is the one verification every presented capability passes,
 // whatever is then asked of it (a check, a resource listing, a hop, an

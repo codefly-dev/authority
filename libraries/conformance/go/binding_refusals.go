@@ -21,7 +21,13 @@ func (c *client) bindingRefusals(t *testing.T, ctx context.Context, f Fixture) {
 			// audience with the one named still refuses this hop, for that.
 			// Holding a host to the comparison alone needs a second audience
 			// where the viewer holds the same kind, which this fixture has
-			// none of; the shared core's own tests hold it.
+			// none of. The unserved-module case delivers one (unserved.go:
+			// two bindings of one page to two audiences serving one kind,
+			// the viewer holding it at both, and the crossed hop refused),
+			// and the core's TestAHopNamingABindingAtAnotherBindingsAudienceIsRefusedForThatAlone
+			// holds it for a host built on the core. (This comment once said
+			// the core's tests held it when none did: the comparison could
+			// be removed with everything green.)
 			{"a child naming the wrong binding audience is refused by name", f.Binding, f.Elsewhere, "read", "addressed", codes.PermissionDenied},
 			{"a child naming no binding is refused by name", "", f.BindingAudience, "read", "names the binding", codes.PermissionDenied},
 			{"a child widening its owner's current binding grants is refused by name", f.Binding, f.BindingAudience, "conformance-unheld", "widens", codes.PermissionDenied},

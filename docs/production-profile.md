@@ -268,6 +268,19 @@ Approvals were already kept, in the authority's store.
 
   - nothing is issued at it, checked or advised at it, and no resources are
     listed at it, and its workloads are not verified, so it makes no hop;
+  - nothing is set up at it: no setup credential is issued for an
+    installation of it or admitted at it, and a person's `Install` of it,
+    a first approval or an upgrade's, is refused. What the host does in its
+    own name is not (a delivery is how a module is served again), and
+    nothing that ends authority is;
+  - its workload is answered nothing on its credential alone: it reads no
+    delegation made to it, detaches no resource, files no audit event and
+    has nobody notified. A host's own services ask the core's one question
+    for that (`authority.Service.ServedModule`);
+  - the refusal is given only to a caller that proved something: a
+    capability authentic at the module, or an attested workload. A token
+    that proves nothing is answered `Unauthenticated`, as anywhere, and
+    learns nothing of the module;
   - what it obtained before, for any other audience, is refused there too,
     wherever a capability is presented: `Check`, advised or enforced,
     `ListResources`, the access service's questions, an attachment, a
@@ -300,7 +313,20 @@ Approvals were already kept, in the authority's store.
   without a trust directory
   (`TestTheDurableLocalAuthorityStartedWithoutDeliveryTrustRefusesTheModulesOfItsKeptDeliveries`,
   `TestTheDurableLocalAuthorityStartedWithTrustRefusesTheOneModuleWhoseKeptDeliveryItCannotReadAgain`);
-  and the core's own test of what an unserved module obtained.
+  and the core's own tests of what an unserved module obtained, is set up
+  with, asks on its credential alone and is told. A plain restart serves
+  the stand-ins its fixture and composition document state, read again from
+  the document that states them as the store holds them
+  (`TestAPlainRestartThroughTheShippedStartServesTheStandInsItsDocumentsState`):
+  a stand-in has no kept delivery, and one a start's documents state
+  differently, or no more, is refused under a reason that names the
+  document.
+
+  A delivery that fails leaves no module served that was not served before
+  it, and a withdrawal admitted and kept ends service at once, whether or
+  not the store has taken it yet
+  (`TestADeliveryWhoseLastCommitFailsLeavesNoModuleServedOnARecordTheNextStartRefuses`,
+  `TestAWithdrawalAdmittedAndNotYetTakenByTheCoreIsNotServedMeanwhile`).
 
   **Rotating a release key.** A kept delivery is read again at every start
   with the keys pinned then, so the order matters:
@@ -576,7 +602,12 @@ Stated so that a pass is not read as more than it is.
    the host stop the first (`Restart.StopFirst`): the second goes on
    deciding from the store, what stands and what was revoked alike. A host
    one process serves that answered a second connection to itself for a
-   replica has nothing left to answer.
+   replica has nothing left to answer. The stop is real, and read off the
+   first process's connection, which must answer `Unavailable` within five
+   seconds: a hook that stops nothing, or closes the fixture's own
+   connection, fails. And the second goes on deciding, not only answering
+   what was settled: a role granted and then revoked through it, with the
+   first gone, is refused on its next call.
 
    An addition is held to the same rule as a removal: a replica decides
    from what the store holds now. One that composed its modules when it

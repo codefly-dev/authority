@@ -233,6 +233,15 @@ func (s *State) Reread(ctx context.Context, m Manifest) (bool, error) {
 	}
 	// The core holds this process's reading of the generation it held.
 	s.readHere(m.Name)
+	// What this start refused for the in-process profile was found before
+	// anything was read again (Start). A reading that composes the module
+	// under another profile (a delivery that declares none, on a run whose
+	// composition states none for it) leaves it held under that profile no
+	// longer, and the core serves it: this host's own gate says the same,
+	// or RefusedModule and the core would disagree until the next start.
+	if err := s.refuseUnpermitted(ctx); err != nil {
+		return reread, err
+	}
 	return reread, nil
 }
 
@@ -265,13 +274,23 @@ func (s *State) ApplyDelivered(ctx context.Context, coordinate string, carrier *
 	if err != nil {
 		return nil, err
 	}
+	// A delivery this process verified may leave the module composed under
+	// another profile than the start found it under, whether it ends well
+	// or is cut: this host's own gate follows the core (Reread says why).
+	defer func() { _ = s.refuseUnpermitted(ctx) }()
 	s.mu.Lock()
+	held := s.unreadWhy(candidate.Alias)
+	_, served := s.Module(candidate.Alias)
+	served = served && held == ""
 	record, err := s.admitDeliveryLocked(coordinate, carrier, envelope, sidecar, candidate, m)
 	if err == nil {
 		err = s.deliveredAgainLocked(ctx, candidate, m)
 	}
 	if err == nil {
 		err = s.keepSignaturesLocked(ctx, record, carrier, envelope, sidecar, candidate, m)
+	}
+	if err != nil {
+		s.heldAgainLocked(candidate, carrier, served, held)
 	}
 	s.mu.Unlock()
 	if err != nil {
@@ -286,6 +305,35 @@ func (s *State) ApplyDelivered(ctx context.Context, coordinate string, carrier *
 		}
 	}
 	return slices.Clone(record.ids), nil
+}
+
+// heldAgainLocked is what a delivery that failed leaves of a module this
+// process did not serve before it: one held unread (held is why), or one
+// the core did not hold at all (served says it was composed and not held).
+// A replay composes or reads the module again in the core before the store
+// has kept what the next start would read it from: the admission marked
+// applied, or the signatures it was sent again under. Where the store then
+// refuses that commit, the record is as it was: signed, perhaps, by a key
+// this start does not pin. The delivery failed, so the module is not served
+// by this process alone on a record the next start refuses: it is held, as
+// it was or as every module of an earlier start is; sent again, it
+// converges. One failed delivery does leave its module read: a generation
+// the core took whose record, kept before it was applied, carries this very
+// carrier, which this process verified. Caller holds mu.
+func (s *State) heldAgainLocked(candidate *solutionhost.ModuleManifest, carrier *solutionhost.Delivered, served bool, held string) {
+	if served || s.isUnread(candidate.Alias) {
+		return
+	}
+	if _, composed := s.Module(candidate.Alias); !composed {
+		return
+	}
+	if record := s.deliveries[candidate.Binding]; record != nil && record.carrier == Admitted(carrier) {
+		return
+	}
+	if held == "" {
+		held = unreadDelivered
+	}
+	s.holdFor(candidate.Alias, held)
 }
 
 // deliveredAgainLocked is what a delivery this process verified and
@@ -398,7 +446,7 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 		// withdrawal.
 		if held.unapplied {
 			if candidate.Removed {
-				if err := s.withdrawLocked(candidate.Alias); err != nil {
+				if err := s.withdrawAdmittedLocked(candidate.Alias); err != nil {
 					return nil, err
 				}
 			} else {
@@ -454,10 +502,12 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 	// withdrawal after the generation the core holds, whatever this host
 	// kept or lost of its deliveries. One thing is not: a module this
 	// run's composition composed, which no delivery ever named. An unknown
-	// tombstone must not erase an unrelated transitional sketch.
+	// tombstone must not erase an unrelated transitional sketch, and a
+	// stand-in is one whether this start has read it again or not: unread,
+	// it is refused, never erasable.
 	if candidate.Removed && previous == nil {
 		if composed, exists := s.Module(candidate.Alias); exists {
-			if composed.Source == "" && !s.isUnread(candidate.Alias) {
+			if composed.StandIn || (composed.Source == "" && !s.isUnread(candidate.Alias)) {
 				return nil, fmt.Errorf("%w: withdrawal has no admitted binding for %s", ErrForbidden, candidate.Alias)
 			}
 			if candidate.Generation <= composed.Generation {
@@ -491,8 +541,9 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 	}
 	if candidate.Removed {
 		// A withdrawal is admitted for good: one the core did not finish is
-		// finished by its replay, or by the next start.
-		if err := s.withdrawLocked(candidate.Alias); err != nil {
+		// finished by its replay, or by the next start, and the module is
+		// not served meanwhile (withdrawAdmittedLocked).
+		if err := s.withdrawAdmittedLocked(candidate.Alias); err != nil {
 			return nil, err
 		}
 	} else {
@@ -577,6 +628,24 @@ func (s *State) finishFixtureInstalls(ctx context.Context, _ *solutionhost.Modul
 		}
 	}
 	return nil
+}
+
+// withdrawAdmittedLocked is withdrawLocked for a withdrawal that is
+// admitted and kept: terminal, whatever follows. Where the core does not
+// take it (the store refused that commit), the module is still composed,
+// and this process would go on serving it until the withdrawal's replay or
+// the next start finished it. It is held instead (unread.go), under a
+// reason that names the withdrawal, so nothing is issued or checked at a
+// module whose withdrawal the host has admitted. The replay, or a start,
+// ends that when it withdraws it. Caller holds mu.
+func (s *State) withdrawAdmittedLocked(alias string) error {
+	err := s.withdrawLocked(alias)
+	if err != nil {
+		if _, composed := s.Module(alias); composed {
+			s.holdFor(alias, unreadWithdrawn)
+		}
+	}
+	return err
 }
 
 // withdrawLocked removes a module through the core: its installations are

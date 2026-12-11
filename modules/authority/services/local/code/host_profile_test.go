@@ -361,8 +361,11 @@ func TestTheDurableLocalAuthorityStartedWithoutDeliveryTrustRefusesTheModulesOfI
 	if err := second.RefusedModule(module); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
 		t.Fatalf("a durable start with no delivery trust serves the module of a kept delivery it did not read again: %v", err)
 	}
-	if _, err := wiring.Issuer().Check(ctx, "any", module, ""); err == nil || !strings.Contains(err.Error(), "held from an earlier start") {
-		t.Fatalf("a check at that module: %v", err)
+	// A token that proves nothing is refused there and told nothing of the
+	// module; a capability the host signed for it is told why
+	// (registry_test, refusedOrAbsent, on the same state).
+	if _, err := wiring.Issuer().Check(ctx, "any", module, ""); err == nil || strings.Contains(err.Error(), "held from an earlier start") {
+		t.Fatalf("a check of a token that proves nothing at that module: %v; want it refused and told nothing of the module", err)
 	}
 	// Everything else is served.
 	for _, other := range []string{"wiki", "records"} {

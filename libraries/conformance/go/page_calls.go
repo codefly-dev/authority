@@ -6,6 +6,7 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -40,7 +41,7 @@ const (
 
 func (c *client) pageCalls(t *testing.T, ctx context.Context, f Fixture) {
 	c.run(t, f, "a page's call goes through its target's binding, the person present, named by the module edge alone", func(t *testing.T, c *client, f Fixture) {
-		if f.EdgeCredential == "" || f.WorkloadCredential == "" || f.SignManifest == nil || f.SignAuthority == nil || f.DeliveryCredential == nil || f.AdminToken == "" || f.UnentitledToken == "" || f.Elsewhere == "" {
+		if f.EdgeCredential == "" || f.WorkloadCredential == "" || f.SignManifest == nil || f.SignAuthority == nil || f.DeliveryCredential == nil || f.AdminToken == "" || f.UnentitledToken == "" || f.Elsewhere == "" || f.ViewerToken == "" || f.Audience == "" {
 			t.Fatal("required conformance fixture missing: the module edge's credential (EdgeCredential), a module's (WorkloadCredential), signed delivery, an administrator, a member holding no role (UnentitledToken) and a composed module the page declares no binding to (Elsewhere)")
 		}
 		deliverAudience := func(alias, kind string, ownerAware bool) {
@@ -127,6 +128,34 @@ func (c *client) pageCalls(t *testing.T, ctx context.Context, f Fixture) {
 		}
 		_, err = issue(f.EdgeCredential, f.Elsewhere)
 		refused(t, err, codes.PermissionDenied, "declares no binding to")
+		// That refusal is not isolated: at Elsewhere the holder holds
+		// nothing of their own, so a host that issued the person's own
+		// capability wherever the page declares no binding would refuse
+		// there too, for that. The viewer holds a role of their own at
+		// Audience, to which the page declares no binding, and the user
+		// role on the page: their own ask at Audience is issued, their
+		// page call at the ledger is issued, and their page call at
+		// Audience has nothing wrong with it but the missing binding.
+		viewer := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.ViewerToken})
+		c.must(t, as(ctx, admin), "host.installation.v1.InstallationService", "GrantRole", map[string]any{
+			"organization_id": f.Organization, "installation_id": id, "role": "user", "person_id": str(viewer, "person_id")})
+		viewerCall := func(audience, pageTarget string) error {
+			fields := map[string]any{"person": map[string]any{}, "audience": audience}
+			if pageTarget != "" {
+				fields["page_target"], fields["actor"] = pageTarget, map[string]any{"credential": f.EdgeCredential}
+			}
+			_, err := c.call(as(ctx, viewer), "host.authority.v1.AuthorityService", "Issue", fields)
+			return err
+		}
+		if err := viewerCall(f.Audience, ""); err != nil {
+			t.Fatalf("the viewer's own ask at %s, where they hold a role: %v: the page call below would prove nothing", f.Audience, err)
+		}
+		if err := viewerCall(pageCallLedger, pageCallModule); err != nil {
+			t.Fatalf("the viewer's page call at %s, through the page's binding: %v: the page call below would prove nothing", pageCallLedger, err)
+		}
+		if err := viewerCall(f.Audience, pageCallModule); status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("a page call at %s, to which %s declares no binding and where the person holds a role of their own, is answered %v; want PermissionDenied: being signed in on a page is no way in to a module, the page's binding is", f.Audience, pageCallModule, err)
+		}
 		for _, actor := range []string{"", f.WorkloadCredential} {
 			_, err := issue(actor, pageCallLedger)
 			refused(t, err, codes.PermissionDenied, "module edge")

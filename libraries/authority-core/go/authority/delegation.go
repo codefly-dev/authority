@@ -145,9 +145,18 @@ func (s *Service) RevokeDelegation(ctx context.Context, who Person, id string) (
 
 // Delegation reads one delegation for its module or its grantor; anyone else
 // learns nothing, not even that it exists. Exactly one of who and module is set.
+// A module this host does not serve reads none, its own included.
 func (s *Service) Delegation(ctx context.Context, id string, who *Person, module *Workload) (domain.Delegation, error) {
 	var d domain.Delegation
 	err := s.store.Read(ctx, func(tx Tx) error {
+		// A module asks on its workload credential alone: one this host
+		// does not serve is answered nothing on it, whatever it names
+		// (unserved.go).
+		if module != nil {
+			if err := s.unservedModule(tx, module.Module); err != nil {
+				return err
+			}
+		}
 		var err error
 		d, err = tx.Delegation(id)
 		switch {

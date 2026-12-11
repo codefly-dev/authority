@@ -231,6 +231,16 @@ func accessKitOn(t *testing.T, boot func(t *testing.T, clock func() time.Time, f
 		// test holds behind its store.
 		MinRevision: true,
 		Lag:         func(*testing.T) func() { return k.State.FreezeAccessReads() },
+		// The composition states which modules the in-process profile is
+		// for; the suite changes what it states for one of its solutions.
+		ListInProcess: func(_ context.Context, module string, listed bool) error {
+			profile := ""
+			if listed {
+				profile = domain.EnforcementInProcess
+			}
+			k.State.StateEnforcement(module, profile)
+			return nil
+		},
 		Advance: func(_ context.Context, d time.Duration) error {
 			advanced.Add(int64(d))
 			return nil
