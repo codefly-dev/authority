@@ -88,6 +88,12 @@ var hostCases = map[string]Profile{
 	caseDelegationClamped:               Installations,
 	caseDelegationEnds:                  Installations,
 	caseDelegationStanding:              Installations,
+	caseDelegationView:                  Installations,
+	caseDelegationCast:                  Installations,
+	caseDelegationNobodyElse:            Installations,
+	caseDelegationChainKept:             Installations,
+	caseDelegationRecorded:              Installations,
+	caseDelegationRaces:                 Installations,
 
 	// Kill switches. The two that also stop an installation's own work, or
 	// call the installation interface, are Installations.

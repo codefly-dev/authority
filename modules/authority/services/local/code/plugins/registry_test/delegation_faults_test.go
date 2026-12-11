@@ -60,8 +60,12 @@ type wireFault struct {
 	name string
 	// want is what the case says of it.
 	want string
-	// make builds the host's wrong behaviour, with state of its own.
+	// make builds the host's wrong behaviour, with state of its own; nil
+	// for a host that is wrong only in what its fixture's hooks answer.
 	make func() broken
+	// hooks, when given, makes the host wrong in what its fixture answers
+	// besides its interface: its recorded decisions.
+	hooks func(f *conformance.Fixture)
 }
 
 // faulty is a connection to the local authority with one fault.
@@ -208,7 +212,13 @@ func TestADelegationCaseUnderOneFault(t *testing.T) {
 	found := strings.HasPrefix(name, "none :: ")
 	for _, f := range delegationFaults {
 		if f.kase+" :: "+f.name == name {
-			host.answer, found = f.make(), true
+			found = true
+			if f.make != nil {
+				host.answer = f.make()
+			}
+			if f.hooks != nil {
+				f.hooks(&fixture)
+			}
 		}
 	}
 	if !found {

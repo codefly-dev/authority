@@ -48,6 +48,7 @@ func learnIssued(m memory, c *wireCall) {
 		id := textAt(c.answer, "delegation_id")
 		m["grantor:"+id], m["a session"], m["latest"] = c.bearer, c.bearer, id
 		m["module:"+id] = textAt(c.request, "module")
+		m["granted to "+textAt(c.request, "module")] += id + " "
 		if _, known := m["first grantor"]; !known {
 			m["first grantor"], m["first granted"] = c.bearer, id
 		}
@@ -59,6 +60,9 @@ func learnIssued(m memory, c *wireCall) {
 			m["a revoker"] = c.bearer
 		}
 	}
+	if c.method == "OpenRoleView" || c.method == "OpenTeamCast" {
+		m["narrowed:"+textAt(c.answer, "bearer")] = c.method
+	}
 	if c.method != "Issue" {
 		return
 	}
@@ -67,6 +71,9 @@ func learnIssued(m memory, c *wireCall) {
 	if has(c.request, "person") {
 		m["own:"+textAt(c.answer, "context.audience")] = textAt(c.answer, "token")
 		m["person:"+textAt(c.answer, "token")] = c.bearer
+		if m["narrowed:"+c.bearer] == "" {
+			m["a person"] = c.bearer
+		}
 	}
 	if has(c.request, "installation") {
 		m["installation:"+textAt(c.answer, "token")] = "its own work"

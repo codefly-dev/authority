@@ -17,4 +17,6 @@ func (c *client) delegationCases(t *testing.T, ctx context.Context, f Fixture) {
 	c.delegationDelegate(t, ctx, f)
 	c.delegationIsolation(t, ctx, f)
 	c.delegationLifetime(t, ctx, f)
+	c.delegationActing(t, ctx, f)
+	c.delegationProvenance(t, ctx, f)
 }

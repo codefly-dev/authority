@@ -28,6 +28,12 @@ type DecisionRecord struct {
 	Kind, Outcome, Code, Reason string
 	Audience, Method, Owner     string
 	Advisory                    bool
+	// Actor is the module that asked, Delegation the delegation an issue was
+	// asked from and Binding the operation binding it named, each empty
+	// where the decision has none. The delegation cases read them
+	// (delegation_provenance.go): a host's adapter fills them from its own
+	// decision record, as it fills the fields above.
+	Actor, Delegation, Binding string
 }
 
 // EnforcementCase is what a host states of how it holds enforcement

@@ -66,7 +66,8 @@ func (k *Kit) ConformanceDecisions() []conformance.DecisionRecord {
 	var out []conformance.DecisionRecord
 	for _, d := range k.Decisions() {
 		out = append(out, conformance.DecisionRecord{ID: d.ID, Kind: string(d.Kind), Outcome: string(d.Outcome), Code: d.Code, Reason: d.Reason,
-			Audience: d.Audience, Method: d.Method, Owner: d.Owner, Advisory: d.Advisory})
+			Audience: d.Audience, Method: d.Method, Owner: d.Owner, Advisory: d.Advisory,
+			Actor: d.Actor, Delegation: d.Delegation, Binding: d.Binding})
 	}
 	return out
 }

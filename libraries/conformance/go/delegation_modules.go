@@ -39,6 +39,12 @@ var delegationModules = map[string][]string{
 	"clamped":      {"page", "relay"},
 	"ends":         {"page", "onward", "relay"},
 	"standing":     {"page", "relay"},
+	"view":         {"page", "relay"},
+	"cast":         {"page", "relay"},
+	"nobody":       {"page", "relay"},
+	"kept":         {"first", "second", "third", "relay"},
+	"recorded":     {"page", "relay"},
+	"races":        {"page", "onward", "relay"},
 }
 
 // DelegationModules is the name of every module the delegation cases
