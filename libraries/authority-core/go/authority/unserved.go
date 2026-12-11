@@ -6,6 +6,7 @@ import (
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
+	"github.com/codefly-dev/core/workcontext"
 )
 
 // A module this host does not serve.
@@ -24,8 +25,32 @@ import (
 //   - nothing is issued at an unserved module, checked or advised at it,
 //     and no resources are listed at it (Issue, Check, CheckMethod,
 //     ListResources);
+//   - nothing is set up at it: no setup credential is issued for an
+//     installation of it or checked at it (IssueInstallationStep,
+//     VerifyInstallationStep, CheckMethod at the two setup methods), and a
+//     person's Install of it is refused, a first approval and an upgrade's
+//     alike: the step it runs would deliver setup to a module this host
+//     does not serve. What a host does in its own name is not refused
+//     (InstallAsHost, ReconcileOrganizations, ApplyModule, RereadModule,
+//     WithdrawModule): a host's start records installations of a module it
+//     has yet to read again, and delivering or withdrawing the module is
+//     how it stops being unserved. Nothing that ends authority is refused
+//     either: Uninstall, RevokeRole, Suspend, RevokeDelegation by its
+//     grantor;
 //   - an unserved module obtains nothing: no issue names it as the module
 //     acting, at any audience;
+//   - an unserved module's workload is answered nothing on its own
+//     credential alone, with no capability presented: it does not read a
+//     delegation made to it (Delegation), and it does not detach a
+//     resource (DetachResource). Detaching only ever ends authority, and
+//     it is refused all the same: the module is unserved because nothing
+//     vouches for its process, and that process deciding which
+//     installation stops owning what is exactly what is not vouched for.
+//     A resource deleted meanwhile is detached once the module is served
+//     again. A host's own services that admit a module on its workload
+//     credential alone (its audit trail, its notifications) ask
+//     ServedModule and refuse the same way: the question is exported so
+//     that they re-implement nothing;
 //   - what it obtained before is refused at every audience: a capability
 //     that came through it (SourceModules: its own, an installation's, a
 //     hop it made, a synthetic identity it minted) is refused wherever one
@@ -40,7 +65,12 @@ import (
 // because none obtained it. It is refused where its audience is the module,
 // and is otherwise its person's until it expires, at most Config.MaxTTL.
 //
-// Each refusal is PermissionDenied and names the module and why.
+// Each refusal is PermissionDenied and names the module and why. It is
+// given only to a caller that proved something: a capability this authority
+// signed, addressed to that audience, inside its window (authentic), or a
+// workload credential the host attested. A token that proves nothing is
+// answered as one is anywhere (Unauthenticated), and learns neither that the
+// module is composed nor that it is not served, nor why.
 
 // errUnserved marks a refusal for a module this host does not serve.
 var errUnserved = errors.New("module not served")
@@ -68,6 +98,40 @@ func (s *Service) unservedModule(tx Tx, named string) error {
 		}
 	}
 	return nil
+}
+
+// ServedModule is the rule's one question, for a host's own entry points:
+// nil when this host serves named, a composed module's name or principal
+// (and for a name that is no composed module's), and otherwise the refusal
+// every gate of the core gives, PermissionDenied naming the module and why.
+// A host service that admits a module's workload on its credential alone,
+// with no capability for the core to verify (an audit trail's Emit, a
+// notification), asks it once the credential is attested, so the host
+// states which modules it does not serve (Config.Unserved,
+// Config.PermitsInProcess) and decides nothing itself. It must not be asked
+// for the workload that delivers a module: a delivery is how a module is
+// served again.
+func (s *Service) ServedModule(ctx context.Context, named string) error {
+	return s.store.Read(ctx, func(tx Tx) error { return s.unservedModule(tx, named) })
+}
+
+// unservedAudience refuses a token presented at audience, a module this
+// host does not serve, before anything of the token is spent: but only a
+// token that is authentic there (this authority's signature, that audience,
+// its window). One that is not is left to the verification that follows,
+// which answers it as it answers any token that proves nothing, so a forged
+// or unreadable token learns nothing of the module. A single-use capability
+// is not spent on the refusal: inspection reads no replay store.
+func (s *Service) unservedAudience(ctx context.Context, token, audience string) error {
+	v, err := s.verifier(ctx, audience)
+	if err != nil {
+		return err
+	}
+	inspector := workcontext.Inspector{Issuer: v.Issuer, Keys: v.Keys, VerificationKeys: v.VerificationKeys, Now: v.Now}
+	if _, err := inspector.Inspect(token, audience); err != nil {
+		return nil
+	}
+	return s.ServedModule(ctx, audience)
 }
 
 // unservedCapability refuses a capability addressed to a module this host

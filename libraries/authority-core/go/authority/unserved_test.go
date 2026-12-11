@@ -1,13 +1,17 @@
 package authority_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
+	"github.com/codefly-dev/core/workcontext"
 )
 
 // unserving is the suspension cases' lines of authority on a host that can
@@ -211,5 +215,309 @@ func TestWhatAnUnservedModuleMintedIsRefusedUntilItIsServedAgain(t *testing.T) {
 	held = ""
 	if err := s.check(minted); err != nil {
 		t.Fatalf("with its minter served again: %v", err)
+	}
+}
+
+// holding is a harness whose host does not serve the module named held, for
+// a reason of its own.
+func holding(t *testing.T, h *harness) *string {
+	t.Helper()
+	held := ""
+	h.cfg.Unserved = func(module string) string {
+		if module == held {
+			return "is held by its operator"
+		}
+		return ""
+	}
+	svc, err := authority.New(h.store, h.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.svc = svc
+	return &held
+}
+
+// unservedRefusal is whether err is the refusal of module as one this host
+// does not serve: PermissionDenied, naming it and why.
+func unservedRefusal(err error, module string) bool {
+	code, ok := domain.CodeOf(err)
+	return ok && code == domain.Denied && strings.Contains(err.Error(), module+" is held by its operator")
+}
+
+// Nothing is set up at a module the host does not serve. The setup
+// credential never enters ordinary checking (CheckMethod sends the two setup
+// methods to VerifyInstallationStep, and IssueInstallationStep mints with a
+// seal source of its own), so the rule every other entry point gets from the
+// one verification is applied to it by name: no setup credential is issued
+// for an installation of the module, one issued before is not admitted at
+// it, and a person's Install neither starts nor activates one. Served again,
+// the same attempt, the same credential and the same approval work: nothing
+// was undone.
+func TestNothingIsSetUpAtAModuleTheHostDoesNotServe(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	held := holding(t, h)
+	approval := h.approval(globex, "b")
+	admin := h.admin(globex)
+	pending := func(context.Context, domain.Installation) error { return awaitingStep }
+	done := func(context.Context, domain.Installation) error { return nil }
+
+	// With b not served, a person's Install starts nothing.
+	*held = "b"
+	if inst, err := h.svc.Install(h.ctx, admin, globex, "b", "", admin.ID, approval, pending); !unservedRefusal(err, "b") {
+		t.Fatalf("Install of a module the host does not serve: %v (%s); want it refused, naming b and why", err, inst.Status)
+	}
+	if err := h.store.Read(h.ctx, func(tx authority.Tx) error {
+		all, err := tx.Installations(globex)
+		for _, inst := range all {
+			if inst.Target == "b" {
+				t.Errorf("the refused Install recorded an installation: %+v", inst)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Nobody but the one who may install learns of it.
+	if _, err := h.svc.Install(h.ctx, h.person("omar"), globex, "b", "", "omar", approval, pending); err == nil || unservedRefusal(err, "b") {
+		t.Fatalf("a member who may not install is told the module is not served: %v", err)
+	}
+
+	// Served, the installation is pending and its setup credential issued.
+	*held = ""
+	inst, err := h.svc.Install(h.ctx, admin, globex, "b", "", admin.ID, approval, pending)
+	if !errors.Is(err, awaitingStep) || inst.Status != domain.Pending {
+		t.Fatalf("Install while the host serves b: %v (%s)", err, inst.Status)
+	}
+	attempt := authority.InstallationStepAttempt{InstallationID: inst.ID, Organization: inst.Organization, Target: inst.Target, TargetID: approval.TargetID,
+		Revision: inst.Revision, Generation: approval.Generation, Consent: inst.Consent, Digest: approval.Digest}
+	issued, err := h.svc.IssueInstallationStep(h.ctx, attempt, 30*time.Second)
+	if err != nil {
+		t.Fatalf("a setup credential while the host serves b: %v", err)
+	}
+	admitted := func() error {
+		_, _, _, err := h.svc.CheckMethod(h.ctx, issued.Token, attempt.TargetID, authority.InstallationStepRPCMethod, false)
+		return err
+	}
+	if err := admitted(); err != nil {
+		t.Fatalf("the setup credential, checked at b while the host serves it: %v", err)
+	}
+
+	// Not served: none of the three.
+	*held = "b"
+	if _, err := h.svc.IssueInstallationStep(h.ctx, attempt, 30*time.Second); !unservedRefusal(err, "b") {
+		t.Errorf("a setup credential issued for an installation of a module the host does not serve: %v", err)
+	}
+	if err := admitted(); !unservedRefusal(err, "b") {
+		t.Errorf("a setup credential issued before, checked at a module the host does not serve: %v", err)
+	}
+	if _, _, err := h.svc.VerifyInstallationStep(h.ctx, issued.Token, attempt.TargetID); !unservedRefusal(err, "b") {
+		t.Errorf("VerifyInstallationStep at a module the host does not serve: %v", err)
+	}
+	if inst, err := h.svc.Install(h.ctx, admin, globex, "b", "", admin.ID, approval, done); !unservedRefusal(err, "b") {
+		t.Errorf("Install activated an installation of a module the host does not serve: %v (%s)", err, inst.Status)
+	}
+	// The host's own question answers as the gates do.
+	if err := h.svc.ServedModule(h.ctx, "b"); !unservedRefusal(err, "b") {
+		t.Errorf("ServedModule(b): %v", err)
+	}
+	if err := h.svc.ServedModule(h.ctx, "a"); err != nil {
+		t.Errorf("ServedModule of a module the host serves: %v", err)
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
+
+	// Served again: the same credential, the same attempt, the same approval.
+	*held = ""
+	if err := admitted(); err != nil {
+		t.Fatalf("the setup credential, with b served again: %v", err)
+	}
+	if _, err := h.svc.IssueInstallationStep(h.ctx, attempt, 30*time.Second); err != nil {
+		t.Fatalf("a setup credential, with b served again: %v", err)
+	}
+	if inst, err := h.svc.Install(h.ctx, admin, globex, "b", "", admin.ID, approval, done); err != nil || inst.Status != domain.Active {
+		t.Fatalf("Install, with b served again: %v (%s)", err, inst.Status)
+	}
+}
+
+// A module the host does not serve is answered nothing on its workload
+// credential alone, where no capability is presented for the one
+// verification to refuse: it reads no delegation made to it, and it detaches
+// no resource. Another module's workload is answered as before, and so is
+// the delegation's grantor. Served again, both work.
+func TestAnUnservedModulesWorkloadIsAnsweredNothingOnItsCredentialAlone(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	held := holding(t, h)
+	h.grant("b", "user", "maya")
+	d, err := h.svc.Delegate(h.ctx, h.person("maya"), "b", []*basev1.WorkScopeV1{owned(kind, h.principal(acme, "b"), []string{"read"})}, "a run", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(id string) {
+		t.Helper()
+		if _, err := attach(h, attachmentToken(t, h, []string{"a"}, sc(kind, "create")), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() error {
+		_, err := h.svc.Delegation(h.ctx, d.ID, nil, &authority.Workload{Module: "b"})
+		return err
+	}
+	detach := func(id string) error {
+		_, err := h.svc.DetachResource(h.ctx, authority.Workload{Module: "store"}, acme, kind, id)
+		return err
+	}
+	create("x")
+	create("y")
+	if err := read(); err != nil {
+		t.Fatalf("b reads the delegation made to it while the host serves it: %v", err)
+	}
+	if err := detach("x"); err != nil {
+		t.Fatalf("the store detaches while the host serves it: %v", err)
+	}
+
+	*held = "b"
+	if err := read(); !unservedRefusal(err, "b") {
+		t.Errorf("a module the host does not serve reads a delegation made to it: %v", err)
+	}
+	if _, err := h.svc.Delegation(h.ctx, "no-such-delegation", nil, &authority.Workload{Module: "b"}); !unservedRefusal(err, "b") {
+		t.Errorf("a module the host does not serve is told whether a delegation exists: %v", err)
+	}
+	maya := h.person("maya")
+	if _, err := h.svc.Delegation(h.ctx, d.ID, &maya, nil); err != nil {
+		t.Errorf("the grantor reads their delegation to a module the host does not serve: %v", err)
+	}
+	if err := detach("y"); err != nil {
+		t.Errorf("the store, which the host serves, detaches nothing because b is not served: %v", err)
+	}
+	create("z")
+	*held = "store"
+	if err := detach("z"); !unservedRefusal(err, "store") {
+		t.Errorf("a module the host does not serve detaches a resource: %v", err)
+	}
+	if err := h.store.Read(h.ctx, func(tx authority.Tx) error {
+		inst, err := tx.Installation(h.inst(acme, "a").ID)
+		if owned := inst.Owned[kind]; !slices.Contains(owned, "z") {
+			t.Errorf("the refused detachment released the resource: a's installation owns %v", owned)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := read(); err != nil {
+		t.Errorf("b, which the host serves, reads nothing because the store is not served: %v", err)
+	}
+
+	*held = ""
+	if err := detach("z"); err != nil {
+		t.Errorf("the store, served again, detaches: %v", err)
+	}
+	if err := read(); err != nil {
+		t.Errorf("b, served again, reads its delegation: %v", err)
+	}
+}
+
+// A token that proves nothing learns nothing of a module the host does not
+// serve: it is answered exactly as it is at a module the host serves, with
+// no word that the module is held or why. Only a capability this authority
+// signed, addressed to that audience and inside its window, is told. And the
+// refusal spends nothing of it.
+func TestATokenThatProvesNothingLearnsNothingOfAModuleTheHostDoesNotServe(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	held := holding(t, h)
+	h.grant("a", "user", "maya")
+	h.grant("b", "user", "maya")
+	atB := h.must(h.root("maya", "b"))
+	atA := h.must(h.root("maya", "a"))
+	// Signed by a key this authority never held.
+	other := newHarness(t)
+	other.grant("b", "user", "maya")
+	forged := other.must(other.root("maya", "b"))
+	expired := h.must(h.root("maya", "b"))
+
+	asks := map[string]func(token string) error{
+		"Check": func(token string) error { _, _, err := h.svc.Check(h.ctx, token, "b"); return err },
+		"CheckMethod, advised": func(token string) error {
+			_, _, refusal, err := h.svc.CheckMethod(h.ctx, token, "b", "", true)
+			return errors.Join(err, refusal)
+		},
+		"CheckMethod at the setup method": func(token string) error {
+			_, _, _, err := h.svc.CheckMethod(h.ctx, token, "b", authority.InstallationStepRPCMethod, false)
+			return err
+		},
+		"ListResources": func(token string) error { _, err := h.svc.ListResources(h.ctx, token, "b", kind, "read"); return err },
+		"Verify":        func(token string) error { _, err := h.svc.Verify(h.ctx, token, "b"); return err },
+	}
+	proveNothing := map[string]string{
+		"no token":                               "",
+		"not a token":                            "any",
+		"signed by a key the host never had":     forged.Token,
+		"this authority's, for another audience": atA.Token,
+	}
+	served := map[string]string{}
+	for ask, call := range asks {
+		for name, token := range proveNothing {
+			err := call(token)
+			if err == nil {
+				t.Fatalf("%s of %s was admitted", ask, name)
+			}
+			served[ask+"/"+name] = err.Error()
+		}
+	}
+	*held = "b"
+	for ask, call := range asks {
+		for name, token := range proveNothing {
+			err := call(token)
+			if err == nil || err.Error() != served[ask+"/"+name] || strings.Contains(err.Error(), "held by its operator") {
+				t.Errorf("%s of %s at a module the host does not serve:\n  %v\nat the module while it was served:\n  %s\nwant the same answer: a token that proves nothing learns nothing of the module", ask, name, err, served[ask+"/"+name])
+			}
+		}
+		if ask == "CheckMethod at the setup method" {
+			continue // an ordinary capability is no setup credential, served or not
+		}
+		if err := call(atB.Token); !unservedRefusal(err, "b") {
+			t.Errorf("%s of a capability this authority issued at b, which the host does not serve: %v; want it refused, naming b and why", ask, err)
+		}
+	}
+	// Past its window it proves nothing either.
+	h.now = h.now.Add(48 * time.Hour)
+	if _, _, err := h.svc.Check(h.ctx, expired.Token, "b"); err == nil || strings.Contains(err.Error(), "held by its operator") {
+		t.Errorf("an expired capability at a module the host does not serve: %v", err)
+	}
+}
+
+// The refusal of a module the host does not serve spends nothing of the
+// capability presented: a single-use one refused while its audience was
+// held is admitted, once, when the audience is served again. Decided after
+// the capability was verified whole, the refusal would have consumed it,
+// and the module's return would have found it spent.
+func TestTheRefusalOfAnUnservedAudienceDoesNotSpendASingleUseCapability(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	held := holding(t, h)
+	minter := workcontext.Authority{Issuer: h.cfg.Issuer, KeyID: h.cfg.KeyID, Signer: h.cfg.Signer, Seals: h.svc.Seals(), Revisions: h.svc.Revisions(), Now: h.cfg.Clock}
+	token, _, err := minter.Start(h.ctx, workcontext.StartInput{TenantID: acme, OrganizationID: acme, OwnerPrincipalID: "alex", OwnerPrincipalKind: "human",
+		TaskID: "single-use", SessionID: "session", Audience: "store", AuthorityScopes: []*basev1.WorkScopeV1{sc(kind, "read")},
+		InstallationID: h.inst(acme, "store").ID, TTL: time.Minute, ReplayPolicy: workcontext.ReplaySingleUse})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*held = "store"
+	for range 2 {
+		if _, _, err := h.svc.Check(h.ctx, token, "store"); !unservedRefusal(err, "store") {
+			t.Fatalf("a single-use capability at a module the host does not serve: %v", err)
+		}
+	}
+	// Verified as an attachment verifies one: the store declares no roles,
+	// so a Check of a person's own capability at it is refused for that.
+	*held = ""
+	if _, err := h.svc.Verify(h.ctx, token, "store"); err != nil {
+		t.Fatalf("the single-use capability, never admitted, with its audience served again: %v", err)
+	}
+	if _, err := h.svc.Verify(h.ctx, token, "store"); err == nil {
+		t.Fatal("control: the single-use capability was admitted twice")
 	}
 }
