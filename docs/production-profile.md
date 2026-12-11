@@ -607,7 +607,11 @@ Stated so that a pass is not read as more than it is.
    seconds: a hook that stops nothing, or closes the fixture's own
    connection, fails. And the second goes on deciding, not only answering
    what was settled: a role granted and then revoked through it, with the
-   first gone, is refused on its next call.
+   first gone, is refused on its next call. And what it changed then is in
+   the store: one more process, started over the store after the stop,
+   reads it. The case cannot tell a real replica from a fixture built to
+   pass (one process behind two listeners, a second that relays to the
+   first until the stop); the conformance README lists what it cannot.
 
    An addition is held to the same rule as a removal: a replica decides
    from what the store holds now. One that composed its modules when it

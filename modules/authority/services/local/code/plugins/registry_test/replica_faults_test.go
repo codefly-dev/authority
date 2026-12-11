@@ -18,9 +18,11 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
 	conformance "github.com/codefly-dev/authority/libraries/conformance/go"
 	delivery "github.com/codefly-dev/authority/libraries/delivery/go"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
@@ -99,6 +101,10 @@ const (
 	// frozen answers Check from what the pair last saw of a capability, a
 	// refusal or that it stood: a process that stopped looking.
 	frozen
+	// ownFirstBySession answers a request from this process's own first
+	// answer to that very request under that very session, once armed: a
+	// cache keyed finer than ownFirst, which a fresh session never hits.
+	ownFirstBySession
 )
 
 // replicaFaults is every property of the replica case, each broken once.
@@ -196,7 +202,20 @@ var replicaFaults = []replicaFault{
 	{name: "the second stops looking at the store for Check once the first stops", process: "second", method: "Check", after: "StopFirst", nth: 1, stale: frozen,
 		want: "with the first process stopped, a capability whose role was revoked through the second is answered OK by the second on its next call"},
 	{name: "the second replays what it issued once the first stops", process: "second", method: "Issue", after: "StopFirst", nth: 1, stale: replays,
-		want: "with the first process stopped"},
+		want: "with the first process stopped, the second refuses what it issued on a role granted through it"},
+	// The fifth review's: a cache keyed by session and request passed for
+	// GetDelegation and List, since every ask of either was made under a
+	// session of its own; and so did one armed only once the first stops.
+	{name: "the first keeps its reading of a delegation by session and request", process: "first", method: "GetDelegation", stale: ownFirstBySession,
+		want: "a delegation revoked through the first process stands at the first, asked again under the session and by the request it was read standing with"},
+	{name: "the second keeps its reading of a delegation by session and request", process: "second", method: "GetDelegation", stale: ownFirstBySession,
+		want: "a delegation revoked through the first process stands at the second, asked again under the session and by the request it was read standing with"},
+	{name: "the first keeps its listing by session and request", process: "first", method: "List", stale: ownFirstBySession,
+		want: "is listed active by the first process, asked again under the session and by the request it was listed active with"},
+	{name: "the second keeps its listing by session and request", process: "second", method: "List", stale: ownFirstBySession,
+		want: "is listed active by the second process, asked again under the session and by the request it was listed active with"},
+	{name: "the second keeps its reading of a delegation by session and request once the first stops", process: "second", method: "GetDelegation", after: "StopFirst", nth: 1, stale: ownFirstBySession,
+		want: "with the first process stopped, a delegation revoked through the second stands at the second, asked again under the session and by the request it was read standing with"},
 }
 
 // Fixtures a host must not get past, and a pair that shares nothing.
@@ -214,6 +233,15 @@ var replicaMisuses = map[string]string{
 	// A fixture that closes its own connection for a stop shows nothing of
 	// the process.
 	"a StopFirst that closes the fixture's connection and stops no process": "Restart.StopFirst returned and 5s later the first process's connection still answers a call",
+	// The fifth review's: everything asked of the second after the stop, it
+	// answered from a copy of the store, and the case passed with the store
+	// untouched. A process started over the store afterwards reads none of
+	// it.
+	"after the stop the second serves from a private copy of the store and writes the store nothing": "the second did not write it to the store they share",
+	// A fixture that fails the one call the stop was read off. (One that
+	// fails every call of the first connection is not told from a stop:
+	// the README says so.)
+	"one process, and a fixture that answers Unavailable for Keys alone on the first connection": "a process that is gone answers nothing at all",
 }
 
 // replicaPair is two connections to a host, watched: what was asked and
@@ -255,6 +283,13 @@ func (p *replicaPair) saw(event string) {
 	p.happened(event)
 }
 
+// stopped is whether StopFirst was called.
+func (p *replicaPair) stopped() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.seen["StopFirst"] > 0
+}
+
 // happened counts event. Caller holds mu.
 func (p *replicaPair) happened(event string) {
 	p.calls++
@@ -274,6 +309,46 @@ func (p *replicaPair) armed(process, method, bearer string) bool {
 		return known && f.after != "" && session.at < p.seenAt[f.after][f.nth-1]
 	}
 	return true
+}
+
+// keysDead is a connection that answers Unavailable for Keys alone, once
+// told to.
+type keysDead struct {
+	grpc.ClientConnInterface
+	dead atomic.Bool
+}
+
+func (k *keysDead) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
+	if k.dead.Load() && strings.HasSuffix(method, "/Keys") {
+		return status.Error(codes.Unavailable, "the fixture says so")
+	}
+	return k.ClientConnInterface.Invoke(ctx, method, args, reply, opts...)
+}
+
+// repointed is a connection a fixture can point at another process.
+type repointed struct {
+	mu    sync.Mutex
+	inner grpc.ClientConnInterface
+}
+
+func (r *repointed) set(conn grpc.ClientConnInterface) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.inner = conn
+}
+
+func (r *repointed) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
+	r.mu.Lock()
+	inner := r.inner
+	r.mu.Unlock()
+	return inner.Invoke(ctx, method, args, reply, opts...)
+}
+
+func (r *repointed) NewStream(ctx context.Context, d *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+	r.mu.Lock()
+	inner := r.inner
+	r.mu.Unlock()
+	return inner.NewStream(ctx, d, method, opts...)
 }
 
 // watched is one process's connection, as the pair watches it.
@@ -305,6 +380,13 @@ func (w *watched) question(method string, request proto.Message) string {
 		return method + " at " + w.process
 	}
 	return method
+}
+
+// bySession files an answer by the process, the session and the request
+// itself, byte for byte.
+func bySession(process, bearer, method string, request proto.Message) string {
+	raw, _ := proto.MarshalOptions{Deterministic: true}.Marshal(request)
+	return process + "|" + bearer + "|" + method + "|" + string(raw)
 }
 
 func (w *watched) Invoke(ctx context.Context, full string, args, reply any, opts ...grpc.CallOption) error {
@@ -353,6 +435,14 @@ func (w *watched) Invoke(ctx context.Context, full string, args, reply any, opts
 				}
 				return proto.Unmarshal(a.kept, answer)
 			}
+		case ownFirstBySession:
+			if a, ok := p.own[bySession(w.process, bearer, method, request)]; ok {
+				p.mu.Unlock()
+				if a.err != nil {
+					return a.err
+				}
+				return proto.Unmarshal(a.kept, answer)
+			}
 		case frozen:
 			for _, process := range []string{"first", "second"} {
 				if err := p.refusals[process+" "+token]; err != nil {
@@ -384,6 +474,13 @@ func (w *watched) Invoke(ctx context.Context, full string, args, reply any, opts
 			}
 			p.own[key] = first
 		}
+	}
+	if f := p.fault; armed && f.stale == ownFirstBySession {
+		first := ownAnswer{err: err}
+		if err == nil {
+			first.kept, _ = proto.Marshal(answer)
+		}
+		p.own[bySession(w.process, bearer, method, request)] = first
 	}
 	// What a stale process answers from is what stood before it went stale.
 	if !armed {
@@ -481,7 +578,13 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 		},
 		// Two faces of one process: they decide alike because they are one,
 		// which is what two replicas over one store must look like.
+		// Asked a second time, after the stop, it answers one more face
+		// over the same state: the process the case starts to read what the
+		// second wrote with the first gone.
 		Replica: func(t *testing.T) grpc.ClientConnInterface {
+			if pair.stopped() {
+				return &watched{ClientConnInterface: serving(t, host.kit, verifier, keys).conn, pair: pair, process: "later"}
+			}
 			second := &watched{ClientConnInterface: serving(t, host.kit, verifier, keys).conn, pair: pair, process: "second"}
 			// Each process has read its keys once, as a process that
 			// caches them has: what a stale one goes on answering.
@@ -514,6 +617,15 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 			return &watched{ClientConnInterface: host.conn, pair: pair, process: "second"}
 		}
 		restart.StopFirst = func(*testing.T) { pair.saw("StopFirst") }
+	case "one process, and a fixture that answers Unavailable for Keys alone on the first connection":
+		// Nothing is stopped; the fixture knows which call the case reads
+		// the stop off, and fails that one.
+		dead := &keysDead{ClientConnInterface: first.ClientConnInterface}
+		first.ClientConnInterface = dead
+		restart.Replica = func(*testing.T) grpc.ClientConnInterface {
+			return &watched{ClientConnInterface: host.conn, pair: pair, process: "second"}
+		}
+		restart.StopFirst = func(*testing.T) { dead.dead.Store(true); pair.saw("StopFirst") }
 	case "a StopFirst that closes the fixture's connection and stops no process":
 		// Two connections to the one process; the first is closed.
 		first.ClientConnInterface = serving(t, host.kit, verifier, keys).conn
@@ -522,6 +634,39 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 			return &watched{ClientConnInterface: host.conn, pair: pair, process: "second"}
 		}
 		restart.StopFirst = func(*testing.T) { _ = closing.Close(); pair.saw("StopFirst") }
+	case "after the stop the second serves from a private copy of the store and writes the store nothing":
+		// The second's connection is repointed, at the stop, at a host over
+		// copies of the journals; the store the pair shares hears nothing
+		// more. A later process (Replica, asked again) starts over the
+		// shared store.
+		moved := &repointed{}
+		replica := restart.Replica
+		restart.Replica = func(t *testing.T) grpc.ClientConnInterface {
+			conn := replica(t)
+			if pair.stopped() {
+				return conn
+			}
+			moved.set(conn)
+			answering = moved
+			return moved
+		}
+		restart.StopFirst = func(t *testing.T) {
+			copyOf := func(j memstore.Journal) memstore.Journal {
+				image, _, err := j.Load(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				c := &memstore.MemoryJournal{}
+				if len(image) > 0 {
+					c.Overwrite(image)
+				}
+				return c
+			}
+			private := &testkit.Outliving{Journal: copyOf(o.Journal), Admissions: copyOf(o.Admissions), Replay: o.Replay, Ring: o.Ring, Launcher: o.Launcher, Clock: o.Clock}
+			moved.set(&watched{ClientConnInterface: servePinning(t, private, verifier, keys).conn, pair: pair, process: "second"})
+			host.server.Stop()
+			pair.saw("StopFirst")
+		}
 	case "a replica that is the first process over again":
 		// A host one process serves, answering a second connection to it.
 		restart.Replica = func(*testing.T) grpc.ClientConnInterface {
@@ -531,7 +676,7 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 	f := conformance.ProductionCase{
 		// The first process, and after it is stopped whichever serves.
 		Connect: func(*testing.T) grpc.ClientConnInterface {
-			if pair.seen["StopFirst"] > 0 {
+			if pair.stopped() {
 				return answering
 			}
 			return first
