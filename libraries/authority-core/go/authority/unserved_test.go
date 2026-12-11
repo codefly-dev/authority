@@ -663,3 +663,57 @@ func TestWhetherAModuleIsServedFailsClosedWhenTheStoreDoesNotAnswer(t *testing.T
 		}
 	}
 }
+
+// An unserved module's issue on a delegation that stands is refused for the
+// module not being served, and the decision the host records says the same.
+// The issue re-reads the delegation as its module once the capability is
+// signed, and that read is one the rule refuses an unserved module; every
+// error of it but a suspension was rewritten "delegation ... is revoked or
+// expired" before the decision was recorded, so the caller and the host's
+// record were both told of a revocation that never happened (found by the
+// platform host). A delegation that is revoked is still answered as one.
+func TestAnUnservedModulesIssueOnAStandingDelegationIsRefusedForTheModuleAndRecordedSo(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	var made []authority.Decision
+	h.cfg.Decisions = func(_ context.Context, d authority.Decision) error { made = append(made, d); return nil }
+	held := holding(t, h)
+	h.grant("b", "user", "maya")
+	d, err := h.svc.Delegate(h.ctx, h.person("maya"), "b", []*basev1.WorkScopeV1{owned(kind, h.principal(acme, "b"), []string{"read"})}, "a run", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func() error {
+		_, err := h.svc.IssueForDelegation(h.ctx, d.ID, authority.Workload{Module: "b"}, authority.IssueRequest{Binding: "store"})
+		return err
+	}
+	last := func() authority.Decision {
+		t.Helper()
+		if len(made) == 0 {
+			t.Fatal("no decision was recorded")
+		}
+		return made[len(made)-1]
+	}
+	if err := issue(); err != nil {
+		t.Fatalf("b issues on the delegation while the host serves it: %v", err)
+	}
+	*held = "b"
+	err = issue()
+	if !unservedRefusal(err, "b") || strings.Contains(err.Error(), "revoked or expired") {
+		t.Fatalf("b, not served, issuing on a delegation that stands: %v; want it refused for b not being served", err)
+	}
+	if got := last(); got.Outcome == authority.Admitted || !strings.Contains(got.Reason, "b is held by its operator") || strings.Contains(got.Reason, "revoked") {
+		t.Fatalf("the decision recorded for it says %q (%v); want the module not being served", got.Reason, got.Outcome)
+	}
+	// Served again, with the delegation revoked: that, and nothing else.
+	*held = ""
+	if _, err := h.svc.RevokeDelegation(h.ctx, h.person("maya"), d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := issue(); err == nil || unservedRefusal(err, "b") || !strings.Contains(err.Error(), "revoked") {
+		t.Fatalf("b, served, issuing on a revoked delegation: %v; want it refused as revoked", err)
+	}
+	if got := last(); !strings.Contains(got.Reason, "revoked") || strings.Contains(got.Reason, "held by its operator") {
+		t.Fatalf("the decision recorded for a revoked delegation says %q", got.Reason)
+	}
+}

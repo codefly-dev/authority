@@ -295,7 +295,14 @@ func (s *Service) issueForDelegation(ctx context.Context, id string, actor Workl
 	if err != nil {
 		return Issued{}, err
 	}
-	if again, err := s.Delegation(ctx, id, nil, &actor); errors.Is(err, domain.ErrSuspended) {
+	// Read again as the module, once the capability is signed. Two refusals
+	// of that read are the caller's true answer and are passed on as they
+	// are, to the caller and to the decision recorded: a suspension, and
+	// the module not being served (unserved.go), which that read refuses
+	// too. Rewritten as "revoked or expired", an unserved module's issue on
+	// a delegation that stands told both of a revocation that never
+	// happened.
+	if again, err := s.Delegation(ctx, id, nil, &actor); errors.Is(err, domain.ErrSuspended) || errors.Is(err, errUnserved) {
 		return Issued{}, err
 	} else if err != nil || !again.Active(s.cfg.Clock()) {
 		return Issued{}, domain.Refuse("delegation %s is revoked or expired", id)
