@@ -1,20 +1,9 @@
-// Package solutionhostfuzz_test holds the generated-input tests of
-// libraries/solutionhost/go: the delivery documents a host reads from bytes it
-// did not write, and the native workload credential.
+// The generated-input tests of the delivery documents a host reads from bytes
+// it did not write. They use the exported API only. `go test` runs each
+// target on its seeds; a long run is
 //
-// They live in this module, not beside the code they test, for one reason:
-// solutionhost's tree is a RELEASED one (docs/release-order.json records its
-// digest at v0.1.0), and the release order reads any file added to it, a test
-// included, as a version of the library to come that every module building
-// it must then require. This module builds solutionhost from the checkout and
-// its own tree is already to come, so the tests cost nobody a release here.
-// Move them beside the code when solutionhost next names a version.
-//
-// The tests use solutionhost's exported API only. `go test` runs each target
-// on its seeds; a long run is
-//
-//	go test ./solutionhostfuzz -run '^$' -fuzz '^FuzzVerifyDelivered$' -fuzztime 10m
-package solutionhostfuzz_test
+//	go test . -run '^$' -fuzz '^FuzzVerifyDelivered$' -fuzztime 10m
+package solutionhost_test
 
 import (
 	"bytes"
@@ -30,16 +19,11 @@ import (
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
 )
 
-const (
-	testDomain = "obin"
-	testKeyID  = "release"
-)
-
-// validYAML is the manifest solutionhost's own tests start from (its
+// fuzzManifestYAML is the manifest the other tests here start from (validYAML,
 // helpers_test.go), as a renderer would write it, without the endpoints: an
 // endpoint names an address, and no address is written down outside the
 // fixtures the networking gate lists.
-const validYAML = `schema: codefly/module-manifest/v1
+const fuzzManifestYAML = `schema: codefly/module-manifest/v1
 binding: acme.local.wiki
 alias: wiki
 kind: module
@@ -79,10 +63,10 @@ const envelopeSeed = `{"host":{"coordinate":"obin/local/dev","domain":"obin"},"p
 // manifestSeeds are documents the manifest reader accepts or refuses for one
 // reason each (the reasons TestDecodingIsStrict names).
 var manifestSeeds = []string{
-	validYAML,
+	fuzzManifestYAML,
 	"schema: codefly/module-manifest/v1\n",
-	validYAML + "extra: 1\n",
-	validYAML + "---\nschema: codefly/module-manifest/v1\n",
+	fuzzManifestYAML + "extra: 1\n",
+	fuzzManifestYAML + "---\nschema: codefly/module-manifest/v1\n",
 	"a: &a [x, x]\nb: [*a, *a]\n",
 	"<<: {schema: codefly/module-manifest/v1}\n",
 	"schema: codefly/module-manifest/v1\ngeneration: 1.5\n",
@@ -127,7 +111,7 @@ func FuzzParseManifest(f *testing.F) {
 // A payload either reader for verified bytes accepts IS its document's
 // canonical encoding, byte for byte, and is one document kind, never both.
 func FuzzVerifiedPayload(f *testing.F) {
-	manifest, err := solutionhost.Parse([]byte(validYAML))
+	manifest, err := solutionhost.Parse([]byte(fuzzManifestYAML))
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -217,7 +201,7 @@ func newSignedWorld(t testing.TB) signedWorld {
 	w := signedWorld{}
 	w.verifier, err = solutionhost.NewVerifier(keys)
 	must(err)
-	manifest, err := solutionhost.Parse([]byte(validYAML))
+	manifest, err := solutionhost.Parse([]byte(fuzzManifestYAML))
 	must(err)
 	w.manifest, err = solutionhost.SignedPayload(manifest)
 	must(err)

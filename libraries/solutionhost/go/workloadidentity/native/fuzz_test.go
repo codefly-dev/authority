@@ -1,4 +1,4 @@
-package solutionhostfuzz_test
+package native
 
 import (
 	"context"
@@ -9,29 +9,30 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity"
-	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity/native"
 )
 
 // Generated-input tests of the native workload credential, a compact JWS a
 // host reads from whoever presents it. A long run is
 //
-//	go test ./solutionhostfuzz -run '^$' -fuzz '^FuzzAttest$' -fuzztime 10m
+//	go test ./workloadidentity/native -run '^$' -fuzz '^FuzzAttest$' -fuzztime 10m
 
 const (
 	nativeAudience = "accounts"
 	nativeID       = "0123456789abcdef0123456789abcdef"
-	// The credential's window: issued in 2023, expiring in 2100. The attester
-	// reads the wall clock and bounds no lifetime, so one credential written
-	// here is the same bytes, and valid, on every run and in every fuzz
-	// worker.
+	// The credential's window, as a launcher writes it: TokenLifetime from
+	// when it is issued. The attester's clock is set a second into it, so
+	// one credential written here is the same bytes, and valid, on every run
+	// and in every fuzz worker. (It was once valid from 2023 to 2100, read
+	// on the wall clock: the attester bounded no lifetime.)
 	nativeIssued  = 1700000000
-	nativeExpires = 4102444800
+	nativeExpires = nativeIssued + int64(TokenLifetime/time.Second)
 )
 
-func nativeSubject() native.Subject {
-	return native.Subject{
+func nativeSubject() Subject {
+	return Subject{
 		Workload:  workloadidentity.Workload{TrustDomain: "cluster.local", Module: "runtime", Service: "worker", Instance: "worker-1"},
 		Container: "worker",
 	}
@@ -39,10 +40,10 @@ func nativeSubject() native.Subject {
 
 // nativeRun is one launcher with a key derived from a constant, the attester
 // trusting its anchor, and the one credential it issued. The credential is
-// written here, in the shape native.Issuer.Issue writes, because Issue draws a
+// written here, in the shape Issuer.Issue writes, because Issue draws a
 // fresh key, id and clock on every call.
 type nativeRun struct {
-	attester *native.Attester
+	attester *Attester
 	issued   string
 	seeds    []string
 }
@@ -52,7 +53,7 @@ func newNativeRun(t testing.TB) nativeRun {
 	seed := sha256.Sum256([]byte("native fuzz launcher"))
 	key := ed25519.NewKeyFromSeed(seed[:])
 	const issuer = "codefly-native/fuzz"
-	attester, err := native.NewAttester(native.Anchor{
+	attester, err := NewAttester(Anchor{
 		Issuer:    issuer,
 		PublicKey: base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey)),
 		Subjects:  []workloadidentity.Workload{nativeSubject().Workload.Declared()},
@@ -60,11 +61,12 @@ func newNativeRun(t testing.TB) nativeRun {
 	if err != nil {
 		t.Fatal(err)
 	}
+	attester.now = func() time.Time { return time.Unix(nativeIssued+1, 0) }
 	sign := func(header map[string]string, change func(map[string]any)) string {
 		who := nativeSubject()
 		body := map[string]any{
 			"iss": issuer, "sub": "native:" + who.Workload.String(), "aud": []string{nativeAudience},
-			"iat": nativeIssued, "nbf": nativeIssued, "exp": nativeExpires, "jti": nativeID, native.NativeClaim: who,
+			"iat": nativeIssued, "nbf": nativeIssued, "exp": nativeExpires, "jti": nativeID, NativeClaim: who,
 		}
 		if change != nil {
 			change(body)
@@ -77,7 +79,7 @@ func newNativeRun(t testing.TB) nativeRun {
 		input := base64.RawURLEncoding.EncodeToString(rawHeader) + "." + base64.RawURLEncoding.EncodeToString(payload)
 		return input + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(input)))
 	}
-	header := map[string]string{"alg": "EdDSA", "typ": native.NativeTokenType}
+	header := map[string]string{"alg": "EdDSA", "typ": NativeTokenType}
 	run := nativeRun{attester: attester, issued: sign(header, nil)}
 	another := nativeSubject()
 	another.Workload.Module = "another"
@@ -86,16 +88,19 @@ func newNativeRun(t testing.TB) nativeRun {
 	// Signed by the launcher, each refused by one rule.
 	run.seeds = []string{
 		run.issued,
-		sign(map[string]string{"alg": "none", "typ": native.NativeTokenType}, nil),
+		sign(map[string]string{"alg": "none", "typ": NativeTokenType}, nil),
 		sign(map[string]string{"alg": "EdDSA", "typ": "JWT"}, nil),
 		sign(header, func(c map[string]any) { c["jti"] = "" }),
 		sign(header, func(c map[string]any) { c["exp"] = nativeIssued }),
 		sign(header, func(c map[string]any) { c["iat"] = nativeExpires - 1 }),
-		sign(header, func(c map[string]any) { delete(c, native.NativeClaim) }),
+		// The window the fixture once had, and one a second too long.
+		sign(header, func(c map[string]any) { c["exp"] = 4102444800 }),
+		sign(header, func(c map[string]any) { c["exp"] = nativeIssued + int64(MaxCredentialLifetime/time.Second) + 1 }),
+		sign(header, func(c map[string]any) { delete(c, NativeClaim) }),
 		sign(header, func(c map[string]any) { c["aud"] = []string{"delivery"} }),
 		sign(header, func(c map[string]any) { c["iss"] = "codefly-native/another" }),
-		sign(header, func(c map[string]any) { c[native.NativeClaim] = another }),
-		sign(header, func(c map[string]any) { c[native.NativeClaim] = unbound }),
+		sign(header, func(c map[string]any) { c[NativeClaim] = another }),
+		sign(header, func(c map[string]any) { c[NativeClaim] = unbound }),
 		"", "..", "e30.e30.", strings.Repeat("A.", 3),
 	}
 	return run
@@ -134,7 +139,7 @@ func FuzzAttest(f *testing.F) {
 	f.Add(run.issued, "delivery")
 	// The respellings FuzzAttest once found attesting (the attester read
 	// segments that were not canonical base64url), kept as seeds: each is
-	// refused now, and native.TestANativeCredentialHasOneSpelling says why.
+	// refused now, and TestANativeCredentialHasOneSpelling says why.
 	for _, respelled := range run.respellings() {
 		f.Add(respelled, nativeAudience)
 	}

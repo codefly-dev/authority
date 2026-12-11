@@ -359,3 +359,66 @@ func TestANativeCredentialHasOneSpelling(t *testing.T) {
 		}
 	}
 }
+
+// credentialWith signs body under the issuer's key, as Issue would: the
+// launcher's own signature over claims a launcher never writes.
+func credentialWith(t *testing.T, issuer *Issuer, edit func(*claims)) string {
+	t.Helper()
+	s := subject()
+	now := time.Now()
+	body := claims{Issuer: issuer.name, Subject: "native:" + s.Workload.String(), Audience: []string{"accounts"},
+		IssuedAt: now.Unix(), NotBefore: now.Unix(), Expires: now.Add(TokenLifetime).Unix(), ID: "credential-1", Native: &s}
+	edit(&body)
+	header, _ := json.Marshal(map[string]string{"alg": "EdDSA", "typ": NativeTokenType})
+	payload, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
+	return input + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(issuer.key, []byte(input)))
+}
+
+// The attester bounds how long a credential may live. Before
+// MaxCredentialLifetime, a credential the anchor's key signed as valid from
+// 2023 to 2100 attested: the 600 s lifetime was the issuer's habit and no
+// rule of the attester's, so a credential copied off a laptop was replayable
+// for as long as its launcher chose to write.
+func TestACredentialLivingLongerThanTheBoundIsRejected(t *testing.T) {
+	issuer, attester := issuerAndAttester(t)
+	now := time.Now()
+	attester.now = func() time.Time { return now }
+	max := int64(MaxCredentialLifetime / time.Second)
+	for name, tc := range map[string]struct {
+		edit func(*claims)
+		ok   bool
+	}{
+		"as the launcher issues": {func(*claims) {}, true},
+		"exactly the bound":      {func(c *claims) { c.Expires = c.IssuedAt + max }, true},
+		"issued a while ago, within the bound": {func(c *claims) {
+			c.IssuedAt, c.NotBefore = now.Unix()-max+60, now.Unix()-max+60
+			c.Expires = now.Unix() + 60
+		}, true},
+		"one second over the bound": {func(c *claims) { c.Expires = c.IssuedAt + max + 1 }, false},
+		"valid from 2023 to 2100": {func(c *claims) {
+			c.IssuedAt, c.NotBefore = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC).Unix(), time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+			c.Expires = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+		}, false},
+		"issued now, expiring in 2100":               {func(c *claims) { c.Expires = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).Unix() }, false},
+		"an expiry so far that a duration overflows": {func(c *claims) { c.Expires = 1 << 62 }, false},
+		"a not-before long before the issued-at":     {func(c *claims) { c.NotBefore = c.IssuedAt - max }, false},
+		"an issued-at long before the not-before":    {func(c *claims) { c.IssuedAt = now.Unix() - 10*max }, false},
+		"no issued-at":  {func(c *claims) { c.IssuedAt = 0 }, false},
+		"no not-before": {func(c *claims) { c.NotBefore = 0 }, false},
+	} {
+		_, err := attester.Attest(context.Background(), credentialWith(t, issuer, tc.edit), "accounts")
+		if tc.ok && err != nil {
+			t.Errorf("%s: rejected: %v", name, err)
+		}
+		if !tc.ok && !errors.Is(err, workloadidentity.ErrRejected) {
+			t.Errorf("%s: answered %v, want a rejection", name, err)
+		}
+	}
+	if MaxCredentialLifetime < TokenLifetime || MaxCredentialLifetime > 4*TokenLifetime {
+		t.Fatalf("MaxCredentialLifetime is %s against a launcher that issues %s: it is a small multiple of it", MaxCredentialLifetime, TokenLifetime)
+	}
+}

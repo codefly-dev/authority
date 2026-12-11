@@ -42,6 +42,15 @@ import (
 // replayable for no longer than one copied off a pod.
 const TokenLifetime = 600 * time.Second
 
+// MaxCredentialLifetime is the longest a credential an attester admits may
+// live, from the earlier of its issued-at and not-before to its expiry. A
+// launcher issues TokenLifetime; the bound is twice that, so a launcher one
+// version apart that issues somewhat longer is still read, and nothing
+// longer is: before it, a credential valid from 2023 to 2100 attested for
+// as long as the run's anchor was trusted, and the 600 s that bound how long
+// a copied credential can be replayed bound nothing.
+const MaxCredentialLifetime = 2 * TokenLifetime
+
 // RefreshInterval is how often an issuer rewrites a credential: at 80% of its
 // lifetime, as a kubelet rotates a projected token.
 const RefreshInterval = TokenLifetime * 4 / 5
@@ -442,15 +451,24 @@ func (a *Attester) Attest(_ context.Context, credential, audience string) (*work
 	}
 	now := a.now()
 	issued, expires := time.Unix(body.IssuedAt, 0), time.Unix(body.Expires, 0)
+	// The window opens at the earlier of issued-at and not-before: a
+	// credential cannot stretch its life by stating one of them late.
+	opens := min(body.IssuedAt, body.NotBefore)
 	switch {
 	case body.ID == "":
 		return nil, reject("carries no credential id")
+	case body.IssuedAt <= 0 || body.NotBefore <= 0 || body.Expires <= 0:
+		return nil, reject("states no issued-at, not-before or expiry")
 	case !expires.After(now):
 		return nil, reject("expired")
 	case issued.After(now.Add(clockSkew)) || time.Unix(body.NotBefore, 0).After(now.Add(clockSkew)):
 		return nil, reject("not yet valid")
 	case !expires.After(issued):
 		return nil, reject("expires before it is issued")
+	case body.Expires-opens > int64(MaxCredentialLifetime/time.Second):
+		// Compared as seconds, never as a duration: a far expiry would
+		// overflow one and read as short.
+		return nil, reject("lives %d s, longer than the %d s a native credential may", body.Expires-opens, int64(MaxCredentialLifetime/time.Second))
 	case body.Native == nil:
 		return nil, reject("names no subject")
 	}
