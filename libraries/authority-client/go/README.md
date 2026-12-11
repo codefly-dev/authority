@@ -39,6 +39,15 @@ restate Core's rules rather than call them, so the file is what holds them to
 Go: a rule a Core bump adds needs a vector here before it is held anywhere
 else.
 
+Every vector with `"accept": false` is one every reader is REQUIRED to
+refuse. A reader that accepts one today is named in that vector's
+`known_accepted`: a recorded defect, reported on every run by each runner and
+never a second verdict. The Ed25519 edge cases and the non-canonical protobuf
+encodings are written by `workcontext/edge_vectors_test.go`;
+[`docs/generated-input-testing.md`](../../../docs/generated-input-testing.md)
+has the table of who accepts what, and the fuzz targets and properties that
+run beside the vectors.
+
 From this directory, run `GOWORK=off go test -race ./...` and `go vet ./...`.
 The tests re-sign the bodies of `../testdata/claims.json` with a test key of
 their own (Core refuses its public fixture key outside its kit).
