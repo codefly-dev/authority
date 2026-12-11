@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // The delegation lines of cases that belong to other parts of the host
@@ -97,4 +99,46 @@ func init() {
 				return attaching(c) && ofDelegation(m, c) && since(m, "RevokeDelegation")
 			})},
 	)
+
+	// The artifact interface: the parent it is asked on is a capability a
+	// delegation issued.
+	artifact := func(method string) when {
+		return func(m memory, c *wireCall) bool { return c.method == method && ofDelegation(m, c) }
+	}
+	const delegate = "a delegate runs what its grantor approved and approves nothing"
+	for _, f := range []wireFault{
+		{name: "lets a delegate approve for its grantor", want: "Approve on a delegation's capability holding activate",
+			make: lenient(artifact("Approve"))},
+		{name: "refuses a delegate the run its grantor approved", want: "Authorize on a delegation's capability holding run, of the artifact its grantor approved",
+			make: strict(codes.PermissionDenied, func(m memory, c *wireCall) bool {
+				return artifact("Authorize")(m, c) && !since(m, "RevokeDelegation")
+			})},
+		{name: "records a consent when a delegate asks to run what nobody approved", want: "Authorize by the person, of an artifact only a delegate asked to",
+			make: remembering(learnIssued, func(m memory, c *wireCall) (bool, error) {
+				if !artifact("Authorize")(m, c) {
+					return false, nil
+				}
+				refused := c.forward()
+				if status.Code(refused) == codes.PermissionDenied {
+					// Refused to the caller, and approved all the same, as the
+					// person who was last issued a parent here would have.
+					approve := *c
+					approve.full = strings.TrimSuffix(c.full, "Authorize") + "Approve"
+					approve.request = proto.Clone(c.request.Interface()).ProtoReflect()
+					approve.answer = c.answer.New()
+					setText(approve.request, "parent_token", m["own:"+m["addressed:"+presented(c)]])
+					_ = approve.forward()
+				}
+				return true, refused
+			})},
+		{name: "lets a delegate approve again what its grantor approved", want: "Approve on a delegation's capability, of an artifact already approved",
+			make: lenient(func(m memory, c *wireCall) bool { return artifact("Approve")(m, c) && since(m, "Delegate", "Approve") })},
+		{name: "lets a delegate end its grantor's approval", want: "Revoke on a delegation's capability holding activate",
+			make: lenient(artifact("Revoke"))},
+		{name: "runs on a revoked delegation's capability", want: "Authorize on a revoked delegation's capability",
+			make: lenient(func(m memory, c *wireCall) bool { return artifact("Authorize")(m, c) && since(m, "RevokeDelegation") })},
+	} {
+		f.suite = "artifacts"
+		faults(delegate, f)
+	}
 }

@@ -59,7 +59,8 @@ type wireFault struct {
 	// kase opens the name of the case it must fail.
 	kase string
 	// suite is the entry point the case belongs to: empty for the host
-	// suite, "principal" for RunSolutionPrincipalTarget.
+	// suite, "principal" for RunSolutionPrincipalTarget, "artifacts" for
+	// RunArtifacts, "production" for the production profile.
 	suite string
 	// with opens the name of another case of that entry point the case
 	// cannot run without: the one that makes the change it is about.
@@ -243,6 +244,11 @@ func TestADelegationCaseUnderOneFault(t *testing.T) {
 			return host
 		}
 		runProduction(t, onPostgres(t, testkit.NewOutliving(t)))
+		return
+	}
+	if os.Getenv(delegationFaultEnvironment+"_SUITE") == "artifacts" {
+		artifactConnection = wrap
+		localArtifacts(t)
 		return
 	}
 	if os.Getenv(delegationFaultEnvironment+"_SUITE") == "principal" {
