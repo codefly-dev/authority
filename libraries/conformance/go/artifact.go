@@ -46,10 +46,20 @@ const artifactService = "host.artifact.v1.ArtifactService"
 // module. OtherAdmin is an administrator of another organization, where the
 // module is not installed: every installation it lists is one the module
 // cannot name.
+//
+// Delegate is another composed module, installed at the same organization,
+// declaring binding DelegateBinding addressed to Module whose invoke scopes
+// carry Policy's activate and run actions; DelegateCredential is its
+// workload credential. Admin delegates both actions to it, and it is issued
+// a parent at Module from that delegation: a module standing between the
+// person and the asking module, which runs what was approved and approves
+// nothing (DEL-OTH-002, DEL-OTH-003).
 type ArtifactCase struct {
 	Module, Credential, OtherCredential string
 	Policy                              string
 	Admin, Approver, Member, OtherAdmin string
+
+	Delegate, DelegateCredential, DelegateBinding string
 }
 
 // RunArtifacts proves a host decides artifact consent as every host does.
@@ -66,6 +76,9 @@ func RunArtifacts(t *testing.T, conn grpc.ClientConnInterface, descriptors []byt
 	}
 	if f.Module == "" || f.Credential == "" || f.OtherCredential == "" || f.Policy == "" || f.Admin == "" || f.Approver == "" || f.Member == "" || f.OtherAdmin == "" {
 		t.Fatal("required conformance fixture missing: artifact case")
+	}
+	if f.Delegate == "" || f.DelegateCredential == "" || f.DelegateBinding == "" {
+		t.Fatal("required conformance fixture missing: artifact case: a module that binds to Module and is delegated to (Delegate, DelegateCredential, DelegateBinding)")
 	}
 	ctx := context.Background()
 	sessions := map[string]protoreflect.Message{}
@@ -158,6 +171,68 @@ func RunArtifacts(t *testing.T, conn grpc.ClientConnInterface, descriptors []byt
 			t.Fatalf("the approver's approval = %v", mine)
 		}
 		same(t, c.must(t, ctx, artifactService, "Authorize", ask(both, f.Credential, installation, f.Policy, id)), mine)
+	})
+
+	// DEL-OTH-002, DEL-OTH-003. The administrator, who approves in person,
+	// delegates the policy's activate and run actions to a module that binds
+	// to this one. What that module is issued from the delegation holds both
+	// actions and has a module between the person and the asking module: it
+	// runs what the person approved, and neither approves nor revokes.
+	t.Run("a delegate runs what its grantor approved and approves nothing: consent needs the person, and a delegated run creates none", func(t *testing.T) {
+		admin := as(ctx, signIn(t, f.Admin))
+		d := c.must(t, admin, "host.authority.v1.AuthorityService", "Delegate", map[string]any{"module": f.Delegate, "purpose": "conformance: run what I approved",
+			"scopes": []any{scopeAsk(f.Policy, []string{"activate", "run"}, nil)}})
+		id := str(d, "delegation_id")
+		t.Cleanup(func() {
+			_, _ = c.call(admin, "host.authority.v1.AuthorityService", "RevokeDelegation", map[string]any{"delegation_id": id})
+		})
+		issued := c.must(t, ctx, "host.authority.v1.AuthorityService", "Issue", map[string]any{"delegation": map[string]any{"delegation_id": id},
+			"actor": map[string]any{"credential": f.DelegateCredential}, "operation_binding_id": f.DelegateBinding, "audience": f.Module})
+		// The controls: the delegated parent is good at the module and holds
+		// both actions, so no refusal below is of what it carries.
+		c.must(t, ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": str(issued, "token"), "audience": f.Module})
+		if got := effectiveActions(msg(issued, "context"), f.Policy); got != "activate,run" {
+			t.Fatalf("the delegated parent holds %q on %s, want activate,run", got, f.Policy)
+		}
+		delegated := str(issued, "token")
+		intent, other := identity("conformance-delegated-intent", revision), identity("conformance-delegated-unapproved", revision)
+		on := func(parentToken string, id map[string]any) map[string]any {
+			return ask(parentToken, f.Credential, installation, f.Policy, id)
+		}
+
+		_, err := call("Approve", on(delegated, intent))
+		denied(t, "Approve on a delegation's capability holding activate", err, codes.PermissionDenied)
+		_, err = call("Authorize", on(delegated, intent))
+		denied(t, "Authorize on a delegation's capability, of an artifact nobody approved", err, codes.PermissionDenied)
+		// Neither refused ask approved anything: the person, present, is
+		// still refused the run.
+		_, err = call("Authorize", on(both, intent))
+		denied(t, "Authorize by the person, of an artifact only a delegate asked to approve or run", err, codes.PermissionDenied)
+
+		// The person approves, the same ask on their own parent.
+		mine := c.must(t, ctx, artifactService, "Approve", on(both, intent))
+		got, err := call("Authorize", on(delegated, intent))
+		if err != nil {
+			t.Fatalf("Authorize on a delegation's capability holding run, of the artifact its grantor approved: %v", err)
+		}
+		same(t, got, mine)
+		// Approved, it is still not the delegate's to approve again, nor to end.
+		_, err = call("Approve", on(delegated, intent))
+		denied(t, "Approve on a delegation's capability, of an artifact already approved", err, codes.PermissionDenied)
+		_, err = call("Revoke", map[string]any{"parent_token": delegated, "actor_credential": f.Credential, "installation_id": installation, "policy": f.Policy,
+			"approval_id": strings.TrimPrefix(str(mine, "qualified_name"), "host/approved-artifacts/")})
+		denied(t, "Revoke on a delegation's capability holding activate", err, codes.PermissionDenied)
+		same(t, c.must(t, ctx, artifactService, "Authorize", on(both, intent)), mine)
+		// A delegated run of something else approves nothing either.
+		_, err = call("Authorize", on(delegated, other))
+		denied(t, "Authorize on a delegation's capability, of another artifact", err, codes.PermissionDenied)
+		_, err = call("Authorize", on(both, other))
+		denied(t, "Authorize by the person, of an artifact only a delegate asked to run", err, codes.PermissionDenied)
+
+		c.must(t, admin, "host.authority.v1.AuthorityService", "RevokeDelegation", map[string]any{"delegation_id": id})
+		_, err = call("Authorize", on(delegated, intent))
+		denied(t, "Authorize on a revoked delegation's capability", err, codes.PermissionDenied)
+		same(t, c.must(t, ctx, artifactService, "Authorize", on(both, intent)), mine)
 	})
 
 	member := parent(t, f.Member, nil)

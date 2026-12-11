@@ -166,6 +166,14 @@ type Fixture struct {
 	// checked: omitting a fixture option must not silently remove a contract case.
 	SlowChecks bool
 
+	// Gaps are the lines of the suite this host declares it does not hold
+	// yet, by the line's name, each with why (an issue, a decision awaited).
+	// Only a line a case runs through gap can be declared: it is then reported
+	// as a skipped subtest naming the reason instead of failing its case, and
+	// it fails once the host holds it, so no declaration outlives its gap.
+	// A host that holds every line declares none.
+	Gaps map[string]string
+
 	// Matrix is the permission matrix the fixture states: for each person, at
 	// each audience, each kind and action is allowed or refused. The suite asks
 	// for exactly that scope and expects the answer, so every role a fixture
@@ -265,6 +273,13 @@ func (c *client) deliverWithMethods(ctx context.Context, f Fixture, alias string
 // their own session declares roles and the suite grants one.
 func (c *client) deliverPageWithMethods(t *testing.T, ctx context.Context, f Fixture, alias string, generation uint64, kinds []string, methods []any, token string, userActions ...string) {
 	t.Helper()
+	c.deliverPageBinding(t, ctx, f, alias, generation, kinds, methods, nil, token, userActions...)
+}
+
+// deliverPageBinding is deliverPageWithMethods for a page that also declares
+// bindings.
+func (c *client) deliverPageBinding(t *testing.T, ctx context.Context, f Fixture, alias string, generation uint64, kinds []string, methods []any, bindings []solutionhost.AuthorityBinding, token string, userActions ...string) {
+	t.Helper()
 	var all, user []any
 	for _, k := range kinds {
 		all = append(all, scopeAsk(k, []string{"read", "write"}, nil))
@@ -273,7 +288,7 @@ func (c *client) deliverPageWithMethods(t *testing.T, ctx context.Context, f Fix
 	document := map[string]any{"methods": methods, "scope_ceilings": all, "installation_role": "none",
 		"roles": []any{map[string]any{"name": "admin", "scopes": all}, map[string]any{"name": "user", "scopes": user}}}
 	page := &solutionhost.Frontend{Title: "Conformance " + alias, ExposedModule: "./Page", HostContract: 1, Payload: f.PagePayload}
-	if _, err := c.deliverPage(ctx, f, page, alias, "module", generation, kinds, document, 0); err != nil {
+	if _, err := c.deliverPage(ctx, f, page, alias, "module", generation, kinds, document, 0, bindings...); err != nil {
 		t.Fatalf("deliver %s as a module page with roles and methods: %v", alias, err)
 	}
 	admin := c.must(t, ctx, "host.session.v1.SessionService", "SignIn", map[string]any{"fixture_token": f.AdminToken})
@@ -431,6 +446,7 @@ func run(t *testing.T, c *client, f Fixture) {
 	c.forwardedContext(t, ctx, f)
 	c.killSwitches(t, ctx, f)
 	c.delegationRevocation(t, ctx, f)
+	c.delegationCases(t, ctx, f)
 	c.unattended(t, ctx, f)
 	c.hostServices(t, ctx, f)
 	c.enforcement(t, ctx, f)

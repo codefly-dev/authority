@@ -121,6 +121,33 @@ func (c *client) reachConsent(t *testing.T, ctx context.Context, f Fixture) {
 			_, err = c.call(ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": str(at, "token"), "audience": reachStore, "method": method})
 			return err
 		}
+		// DEL-CEIL-010. The holder delegates to the solution what their role
+		// reaches at the store. delegatedCall is the solution, issued from
+		// that delegation through its binding, calling method at the store:
+		// held to the reach the installation's consent approved, as the
+		// holder's own call is.
+		delegation := str(c.must(t, as(ctx, holder), "host.authority.v1.AuthorityService", "Delegate", map[string]any{"module": reachSolution, "purpose": "conformance: the approved reach",
+			"scopes": []any{ownedBy(scopeAsk(reachItem, []string{"read", "write"}, nil), c.solutionOwner(t, ctx, f, reachSolution))}}), "delegation_id")
+		t.Cleanup(func() {
+			_, _ = c.call(as(ctx, holder), "host.authority.v1.AuthorityService", "RevokeDelegation", map[string]any{"delegation_id": delegation})
+		})
+		delegatedCall := func(t *testing.T, method string) error {
+			t.Helper()
+			issued, err := c.call(ctx, "host.authority.v1.AuthorityService", "Issue", map[string]any{"delegation": map[string]any{"delegation_id": delegation},
+				"actor": map[string]any{"credential": f.DeliveryCredential(reachSolution)}, "operation_binding_id": "store", "audience": reachStore})
+			if err != nil {
+				t.Fatalf("an issue from the holder's delegation to %s, through its binding to %s: %v", reachSolution, reachStore, err)
+			}
+			if got := effectiveActions(msg(issued, "context"), reachItem); got != "read,write" {
+				t.Fatalf("the delegation's capability carries %q on %s, want the delegated read,write", got, reachItem)
+			}
+			_, err = c.call(ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": str(issued, "token"), "audience": reachStore, "method": method})
+			return err
+		}
+		if err := delegatedCall(t, reachGet); err != nil {
+			t.Fatalf("the approved reach is refused to the holder's delegation: %v", err)
+		}
+		denied(t, "a method beyond the approved reach, called under the holder's delegation", delegatedCall(t, reachPurge), codes.PermissionDenied)
 		if f.ReviewOfferNotServed == "" {
 			if got := reached(t, admin); !slices.Equal(got, []string{reachGet}) {
 				t.Fatalf("the user reaches %v at the store, want [%s]", got, reachGet)
@@ -153,6 +180,12 @@ func (c *client) reachConsent(t *testing.T, ctx context.Context, f Fixture) {
 				t.Fatalf("the approved reach is refused while an upgrade is pending: %v", err)
 			}
 			refused(t, call(reachPurge), codes.PermissionDenied, "approved")
+			// The store serves more now, and the delegation names the write
+			// that Purge requires: the consent has not approved it.
+			if err := delegatedCall(t, reachGet); err != nil {
+				t.Fatalf("the approved reach is refused to the holder's delegation while an upgrade is pending: %v", err)
+			}
+			denied(t, "a method the audience relaxed since the consent, called under the holder's delegation before the upgrade is approved", delegatedCall(t, reachPurge), codes.PermissionDenied)
 			if err := agentCall(reachGet); err != nil {
 				t.Fatalf("the agent's approved reach is refused while an upgrade is pending: %v", err)
 			}
@@ -173,6 +206,9 @@ func (c *client) reachConsent(t *testing.T, ctx context.Context, f Fixture) {
 			}
 			if err := agentCall(reachPurge); err != nil {
 				t.Fatalf("the approved wider reach is refused to the agent: %v", err)
+			}
+			if err := delegatedCall(t, reachPurge); err != nil {
+				t.Fatalf("the approved wider reach is refused to the holder's delegation, which names the write it requires: %v", err)
 			}
 		})
 	})

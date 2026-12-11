@@ -1101,10 +1101,15 @@ What the file records now, written from it and never by hand:
 | 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.5.1` | nothing: its tree is the one the released version carries |
 | 5 | `libraries/hop/go` | `libraries/hop/go/v0.5.1` | nothing: its tree is the one the released version carries |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.6.0` | nothing: its tree is the one the released version carries |
-| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.3.0` | nothing: its tree is the one the released version carries |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.6.0` | `libraries/authority-core/go/v0.6.1`: revocation ends capabilities held through binding modules and unreadable delegations are concealed |
+| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.3.0` | `libraries/conformance/go/v0.4.0`: required delegation cases and artifact fixture fields |
 
-No tag is to come: every library's tree is the one its released version carries.
+Tags to push after the merge, in this order, each only once every one above it exists:
+
+1. `libraries/authority-core/go/v0.6.1`
+2. `libraries/conformance/go/v0.4.0`
+
+Then the record, at once and before any other pull request merges: in `docs/release-order.json` each of these becomes `released` (with `next` equal to it, its `carries` removed and its `tree` recorded), and this account is written again from it (`go run ./cmd/releaseorder -write` in `tools/packagegate`). From the first tag pushed until that pull request lands, the package gate fails every pull request, on purpose: a version recorded as to come is a tag already (`TestTheVersionsTheReleaseOrderNamesAreHeldToTheRepositorysTags`). So the tags are pushed when nothing else is waiting to merge, and the record is the next thing merged; a pull request open meanwhile is rebased on it.
 <!-- release-order:end -->
 
 Once a tag is pushed, `released` is set to it in the file (and `carries`

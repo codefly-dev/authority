@@ -56,6 +56,45 @@ var hostCases = map[string]Profile{
 
 	"revoking one delegation refuses its capabilities and their children on the next check, and no other capability in the organisation": Core,
 
+	// The delegation cases (delegation_*.go), each delivering its own pages
+	// and relays and granting roles on their installations.
+	caseDelegationProof:                 Installations,
+	caseDelegationBinding:               Installations,
+	caseDelegationOperation:             Installations,
+	caseDelegationAsk:                   Installations,
+	caseDelegationWindow:                Installations,
+	caseDelegationSession:               Installations,
+	caseDelegationOrganisation:          Installations,
+	caseDelegationHop:                   Installations,
+	caseDelegationCeiling:               Installations,
+	caseDelegationAddressed:             Installations,
+	caseDelegationRevokedEverywhere:     Installations,
+	caseDelegationRevocationNarrow:      Installations,
+	caseDelegationRevokers:              Installations,
+	caseDelegationCarry:                 Installations,
+	caseDelegationRoleRevoked:           Installations,
+	caseDelegationNeverGrows:            Installations,
+	caseDelegationRoleNarrowed:          Installations,
+	caseDelegationAnswered:              Installations,
+	caseDelegationSignedIn:              Installations,
+	caseDelegationRefusedGrants:         Installations,
+	caseDelegationGrantorSuspended:      Installations,
+	caseDelegationOrganisationSuspended: Installations,
+	caseDelegationDelegateUninstalled:   Installations,
+	caseDelegationDelegateRedelivered:   Installations,
+	caseDelegationDelegateSuspended:     Installations,
+	caseDelegationAudienceGone:          Installations,
+	caseDelegationHidden:                Installations,
+	caseDelegationClamped:               Installations,
+	caseDelegationEnds:                  Installations,
+	caseDelegationStanding:              Installations,
+	caseDelegationView:                  Installations,
+	caseDelegationCast:                  Installations,
+	caseDelegationNobodyElse:            Installations,
+	caseDelegationChainKept:             Installations,
+	caseDelegationRecorded:              Installations,
+	caseDelegationRaces:                 Installations,
+
 	// Kill switches. The two that also stop an installation's own work, or
 	// call the installation interface, are Installations.
 	"a suspended person is refused at Issue and at Check by a suspension's own reason; lifting restores; the history is kept":                    Core,
@@ -131,10 +170,14 @@ var hostCases = map[string]Profile{
 // the host suite's are: one that is not fails by name when it runs, and a
 // claimed one that never ran fails the claim.
 var principalCases = map[string]Profile{
-	"a member put back in a team is issued afresh, and nothing issued before they left is revived":                        Installations,
-	"a membership change racing issuance leaves no capability standing":                                                   Installations,
-	"a role held through a team is the team's role and no more, for its members and nobody else":                          Installations,
-	"a team reaches nobody outside its organisation, and a membership change in one organisation ends nothing in another": Installations,
+	// The delegation cases that need the host's own membership
+	// (delegation_membership.go).
+	"delegation: a grantor removed from the team they held the scopes through delegates nothing: their delegation issues nothing and what it issued is refused on the next check; put back, it issues afresh and nothing issued before is revived": Installations,
+	"delegation: a person removed from the organisation delegates nothing: their delegation issues nothing, what it issued is refused and hops no further, and an administrator ends it":                                                           Installations,
+	"a member put back in a team is issued afresh, and nothing issued before they left is revived":                                                                                                                                                 Installations,
+	"a membership change racing issuance leaves no capability standing":                                                                                                                                                                            Installations,
+	"a role held through a team is the team's role and no more, for its members and nobody else":                                                                                                                                                   Installations,
+	"a team reaches nobody outside its organisation, and a membership change in one organisation ends nothing in another":                                                                                                                          Installations,
 }
 
 // casesOf is the host suite's cases of one profile, sorted.

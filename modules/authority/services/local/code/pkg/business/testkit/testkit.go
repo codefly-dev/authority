@@ -66,7 +66,8 @@ func (k *Kit) ConformanceDecisions() []conformance.DecisionRecord {
 	var out []conformance.DecisionRecord
 	for _, d := range k.Decisions() {
 		out = append(out, conformance.DecisionRecord{ID: d.ID, Kind: string(d.Kind), Outcome: string(d.Outcome), Code: d.Code, Reason: d.Reason,
-			Audience: d.Audience, Method: d.Method, Owner: d.Owner, Advisory: d.Advisory})
+			Audience: d.Audience, Method: d.Method, Owner: d.Owner, Advisory: d.Advisory,
+			Actor: d.Actor, Delegation: d.Delegation, Binding: d.Binding})
 	}
 	return out
 }
@@ -501,32 +502,50 @@ func Matrix() []conformance.Expectation {
 	}
 }
 
+// testkitDir locates the checked-out test assets even when Go trims source paths.
+func testkitDir() string {
+	_, file, _, _ := runtime.Caller(0)
+	if filepath.IsAbs(file) {
+		return filepath.Dir(file)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return filepath.Join(dir, "pkg", "business", "testkit")
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			panic("local authority test assets require a checkout of the gateway module")
+		}
+		dir = parent
+	}
+}
+
 // FixturePath is the test kit's fixture (fixture.yaml beside this file): the
 // matrix the authority's tests run on. It is not the fixture a run is given;
 // ShippedFixturePath is.
 func FixturePath() string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "fixture.yaml")
+	return filepath.Join(testkitDir(), "fixture.yaml")
 }
 
 // ShippedFixturePath is the fixture a run is given (`--fixture local`): the
 // three people a walk needs, of Acme, and Zoë, who administers Globex.
 func ShippedFixturePath() string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "..", "..", "..", "fixtures", "local.yaml")
+	return filepath.Join(testkitDir(), "..", "..", "..", "fixtures", "local.yaml")
 }
 
 // CompositionPath is the test kit's fixture-composition document.
 func CompositionPath() string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "testdata", "composition.yaml")
+	return filepath.Join(testkitDir(), "testdata", "composition.yaml")
 }
 
 // DefaultCompositionPath is the empty fixture-composition document the
 // authority module ships for a composition that supplies none.
 func DefaultCompositionPath() string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "configurations", "local", "fixture-composition.yaml")
+	return filepath.Join(testkitDir(), "..", "..", "..", "..", "..", "..", "configurations", "local", "fixture-composition.yaml")
 }
 
 // Bare is a state and an issuer with nothing composed and no fixture loaded.
@@ -585,7 +604,11 @@ func newLauncher(t *testing.T) *native.Issuer {
 	// manifests from their own workloads.
 	// robin and assistant are declared for the artifact tests, which compose
 	// them themselves.
-	for _, module := range []string{"conformance-production-withdrawn", "conformance-production-narrowed", "conformance-production-late", "conformance-production-revoked", "conformance-production-uninstalled", "conformance-production-replica-revoked", "conformance-production-replica-uninstalled", "conformance-production-replica-late", "conformance-fresh-unserved", "conformance-fresh-unserved-target", "conformance-fresh-unserved-onward", "conformance-production", "model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault", "conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended", "conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
+	for _, module := range []string{"conformance-production-withdrawn", "conformance-production-narrowed", "conformance-production-late", "conformance-production-revoked", "conformance-production-uninstalled", "conformance-production-replica-revoked", "conformance-production-replica-uninstalled", "conformance-production-replica-late", "conformance-fresh-unserved", "conformance-fresh-unserved-target", "conformance-fresh-unserved-onward", "conformance-production", "model", "runtime", "records", "org-directory", "documents", "wiki", "proposals", "conformance-probe", "conformance-probe-relay", "conformance-unsigned", "conformance-uninstalled", "conformance-solution", "conformance-methods", "conformance-resource-method", "robin", "assistant", "evaluation", "principal-a", "principal-b", "principal-c", "principal-store", "principal-legacy-store", "conformance-owner-a", "conformance-owner-b", "conformance-store", "conformance-declared", "conformance-declared-store", "conformance-page-module", "conformance-page-calls", "conformance-page-ledger", "conformance-page-store", "conformance-page-attach", "conformance-headless-roles", "conformance-redelivered", "conformance-reach", "conformance-reach-store", "conformance-through", "conformance-through-relay", "conformance-through-other-relay", "conformance-through-vault", "conformance-through-vault-paged", "conformance-through-paged", "conformance-reread", "conformance-reread-vault", "conformance-dependency", "conformance-dependency-desk", "conformance-dependency-desk-bad", "conformance-dependency-vault", "conformance-consent-caller", "conformance-consent-book", "conformance-unattended", "conformance-fresh-declared", "conformance-fresh-approved", "conformance-fresh-revoked", "conformance-fresh-revoked-live", "conformance-fresh-down", "conformance-fresh-suspended", "conformance-fresh-delegated", "conformance-fresh-dep-vault", "conformance-fresh-listed", "conformance-profiles", "conformance-enforcement", "conformance-unlisted", "conformance-unprotected", "conformance-fresh-delegate", "conformance-fresh-dep", "conformance-fresh-dep-desk"} {
+		launcher.Declare(Workload(module))
+	}
+	// The delegation cases' modules, which the suite names itself.
+	for _, module := range conformance.DelegationModules() {
 		launcher.Declare(Workload(module))
 	}
 	launcher.Declare(HopWorkload())

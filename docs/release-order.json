@@ -47,15 +47,15 @@
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
       "released": "v0.6.0",
-      "next": "v0.6.0",
-      "tree": "sha256:58f295668393c6f646e063bef69bc053fd0561773ce10fc698f1dd6ca51c6cda"
+      "next": "v0.6.1",
+      "carries": "revocation ends capabilities held through binding modules and unreadable delegations are concealed"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
       "released": "v0.3.0",
-      "next": "v0.3.0",
-      "tree": "sha256:52196bd5f19c2e6925246666201538d2b1fa2e7380e7ffc0126fb74b1f7d6073"
+      "next": "v0.4.0",
+      "carries": "required delegation cases and artifact fixture fields"
     }
   ]
 }

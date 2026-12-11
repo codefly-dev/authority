@@ -19,6 +19,9 @@ import (
 // callback failure must neither forget an admitted generation nor report success.
 type appliedDelivery struct {
 	carrier Admitted
+	// Private reading of the carrier's immutable bytes, shared only by
+	// readers in this package. A new generation gets a new record.
+	manifest *solutionhost.ModuleManifest
 	// envelope is the signature the carrier arrived under, kept beside the
 	// attested bytes so the delivery can be verified again on demand.
 	envelope []byte
@@ -34,6 +37,15 @@ type appliedDelivery struct {
 	ids        []string
 	pending    []*pendingInstallation
 	completion chan struct{}
+}
+
+// readManifest returns the internal read-only view. Kept and held deliveries
+// expose only the carrier, whose Manifest method still returns a fresh copy.
+func (r *appliedDelivery) readManifest() (*solutionhost.ModuleManifest, error) {
+	if r.manifest != nil {
+		return r.manifest, nil
+	}
+	return r.carrier.Manifest()
 }
 
 // pendingInstallation is one fixture installation waiting on a delivery:
@@ -142,7 +154,7 @@ func (s *State) HeldDeliveries() []HeldDelivery {
 				continue
 			}
 		}
-		if manifest, err := record.carrier.Manifest(); err == nil && !manifest.Removed {
+		if manifest, err := record.readManifest(); err == nil && !manifest.Removed {
 			out = append(out, HeldDelivery{Carrier: record.carrier, Envelope: bytes.Clone(record.envelope), Authority: record.sidecar})
 		}
 	}
@@ -197,7 +209,7 @@ func (s *State) KeptDeliveries() ([]KeptDelivery, error) {
 		record := s.deliveries[binding]
 		k := KeptDelivery{Binding: binding, Unapplied: record.unapplied,
 			Latest: HeldDelivery{Carrier: record.carrier, Envelope: bytes.Clone(record.envelope), Authority: record.sidecar}}
-		manifest, err := record.carrier.Manifest()
+		manifest, err := record.readManifest()
 		if err != nil {
 			return nil, fmt.Errorf("state: the kept delivery of binding %s does not read: %w", binding, err)
 		}
@@ -208,7 +220,7 @@ func (s *State) KeptDeliveries() ([]KeptDelivery, error) {
 		if record.unapplied && record.replaced != nil {
 			replaced := record.replaced
 			k.Replaced = &HeldDelivery{Carrier: replaced.carrier, Envelope: bytes.Clone(replaced.envelope), Authority: replaced.sidecar}
-			before, err := replaced.carrier.Manifest()
+			before, err := replaced.readManifest()
 			if err != nil {
 				return nil, fmt.Errorf("state: the delivery kept for binding %s before the one still to apply does not read: %w", binding, err)
 			}
@@ -421,7 +433,7 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 	var previous *solutionhost.ModuleManifest
 	held := s.deliveries[candidate.Binding]
 	if held != nil {
-		previous, _ = held.carrier.Manifest()
+		previous, _ = held.readManifest()
 	}
 	decision, err := solutionhost.Admit(coordinate, previous, candidate)
 	if err != nil {
@@ -429,7 +441,7 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 	}
 	var applied []*solutionhost.ModuleManifest
 	for _, record := range s.deliveries {
-		manifest, err := record.carrier.Manifest()
+		manifest, err := record.readManifest()
 		if err != nil {
 			return nil, err
 		}
@@ -502,7 +514,7 @@ func (s *State) admitDeliveryLocked(coordinate string, carrier *solutionhost.Del
 		}
 		return held, nil
 	}
-	record := &appliedDelivery{carrier: carrier, envelope: bytes.Clone(envelope), completion: make(chan struct{}, 1)}
+	record := &appliedDelivery{carrier: carrier, manifest: candidate, envelope: bytes.Clone(envelope), completion: make(chan struct{}, 1)}
 	if sidecar != nil {
 		record.sidecar = &SignedDocument{Document: bytes.Clone(sidecar.Document), Envelope: bytes.Clone(sidecar.Envelope)}
 	}

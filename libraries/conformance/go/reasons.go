@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -128,6 +129,15 @@ func refusedNaming(t testing.TB, err error, code codes.Code, reason contractReas
 // compared with the refusal of the thing it must not be told from.
 func sameRefusal(t testing.TB, what string, a, b error, named ...string) {
 	t.Helper()
+	if err := told(what, a, b, named...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// told is sameRefusal's answer as an error, for a line a host may declare
+// it does not hold yet (gap): nil when the two refusals are one answer, and
+// how they are told apart when they are not.
+func told(what string, a, b error, named ...string) error {
 	said := func(err error) string {
 		text := status.Convert(err).Message()
 		for _, name := range named {
@@ -138,11 +148,12 @@ func sameRefusal(t testing.TB, what string, a, b error, named ...string) {
 		return text
 	}
 	if a == nil || b == nil {
-		t.Fatalf("%s: one of the two was not refused at all: %v, %v", what, a, b)
+		return fmt.Errorf("%s: one of the two was not refused at all: %v, %v", what, a, b)
 	}
 	if status.Code(a) != status.Code(b) || said(a) != said(b) {
-		t.Fatalf("%s: the two are told apart:\n  %s: %s\n  %s: %s", what, status.Code(a), said(a), status.Code(b), said(b))
+		return fmt.Errorf("%s: the two are told apart:\n  %s: %s\n  %s: %s", what, status.Code(a), said(a), status.Code(b), said(b))
 	}
+	return nil
 }
 
 // differentRefusal holds two refusals to not being one answer: where the
