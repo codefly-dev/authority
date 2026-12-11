@@ -5,8 +5,10 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/codefly-dev/authority/libraries/authority-client/go/enforce"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -50,6 +52,21 @@ func (c *client) installationResources(t *testing.T, ctx context.Context, fixtur
 		solutionhost.AuthorityBinding{ID: self, Audience: f.Store, Operations: map[string][]string{"invoke": both, "headless": both}}); err != nil {
 		t.Fatalf("deliver %s: %v", f.Store, err)
 	}
+	// A is held under the in-process enforcement profile, which the host
+	// lists for it: the last case stops the host serving it, the one way
+	// every host has to (EnforcementCase.ListInProcess), and holds an
+	// attachment and a transfer to what came through it.
+	if fixture.Enforcement == nil || fixture.Enforcement.ListInProcess == nil {
+		t.Fatal("required conformance fixture missing: Fixture.Enforcement.ListInProcess, by which the host lists a module for the in-process enforcement profile, or stops listing it: this case delivers InstallationResources.A under that profile")
+	}
+	serveA := func(yes bool) {
+		t.Helper()
+		if err := fixture.Enforcement.ListInProcess(ctx, f.A.Solution, yes); err != nil {
+			t.Fatalf("ListInProcess(%s, %v): %v", f.A.Solution, yes, err)
+		}
+	}
+	serveA(true)
+	t.Cleanup(func() { _ = fixture.Enforcement.ListInProcess(ctx, f.A.Solution, true) })
 	// Each admin acts only as its installation's resource-owner principal; a user reads only what its own installation owns.
 	for _, s := range []OwnedInstallation{f.A, f.B} {
 		own := scopeAsk(s.Solution+".note", []string{"read"}, nil)
@@ -61,6 +78,9 @@ func (c *client) installationResources(t *testing.T, ctx context.Context, fixtur
 				map[string]any{"name": "admin", "scopes": []any{own, create, read, admin, write}},
 				map[string]any{"name": "user", "scopes": []any{own}, "installation_owned_scopes": []any{read}},
 			},
+		}
+		if s == f.A {
+			doc["enforcement"] = enforce.InProcess
 		}
 		if _, err := c.deliver(ctx, fixture, s.Solution, "solution", f.Generation, []string{s.Solution + ".note"}, doc, 0,
 			solutionhost.AuthorityBinding{ID: binding, Audience: f.Store, Operations: map[string][]string{"invoke": append(both, f.Kind+":admin", f.Kind+":write")}}); err != nil {
@@ -339,6 +359,79 @@ func (c *client) installationResources(t *testing.T, ctx context.Context, fixtur
 		}
 		if got := str(out, "installation_id"); got != id {
 			t.Fatalf("a module page's create attached to %q, want its installation %s", got, id)
+		}
+	})
+	// An installation's own capability is issued to the installed solution's
+	// workload and to no other's, held here with nothing else wrong: A and B
+	// declare the same binding to Store with the same scopes, and each is
+	// issued its own installation's capability through it, so B's workload
+	// asking for A's installation differs from an ask that is issued in
+	// whose workload asks, and in nothing else. (The row "an installation
+	// issue authenticates the installed solution" asks with a workload that
+	// has no binding to the audience either, and passed with a host's check
+	// of the workload removed.)
+	t.Run("an installation's capability is issued to its own solution's workload, and to no other solution's that declares the same binding", func(t *testing.T) {
+		own := func(installation, credential string) error {
+			_, err := issue(map[string]any{"installation": map[string]any{"installation_id": installation}, "actor": map[string]any{"credential": credential},
+				"audience": f.Store, "operation_binding_id": binding})
+			return err
+		}
+		for _, s := range []OwnedInstallation{f.A, f.B} {
+			if err := own(s.Installation, s.Credential); err != nil {
+				t.Fatalf("%s's workload, asking for its own installation's capability at %s: %v: the crossed ask below would prove nothing", s.Solution, f.Store, err)
+			}
+		}
+		if err := own(f.A.Installation, f.B.Credential); status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("%s's workload, asking for the capability of %s's installation through the binding both declare, is answered %v; want PermissionDenied: an installation's capability is its own solution's workload's", f.B.Solution, f.A.Solution, err)
+		}
+	})
+	// What came through a module the host stops serving is refused wherever
+	// a capability is presented, not only at Check: the serving module's
+	// attachment and an administrator's transfer take one too. With A not
+	// served, a capability A obtained for its owner attaches nothing and
+	// hands nothing over, PermissionDenied, while what B obtains meanwhile
+	// attaches as before. Served again, the same two capabilities do both:
+	// nothing was revoked, only held. (A host that applies the rule at
+	// Check and Issue alone admits both here.)
+	t.Run("what came through a solution the host stops serving attaches nothing and hands nothing over, and does both once it is served again", func(t *testing.T) {
+		created, err := through(t, owner, f.A, create)
+		if err != nil {
+			t.Fatal(err)
+		}
+		capability, err := through(t, owner, f.A, admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		principal := str(field(msg(capability, "context"), "authority_scopes").List().Get(0).Message(), "resource_owner_id")
+		transfer := func() (protoreflect.Message, error) {
+			return c.call(ctx, "host.authority.v1.AuthorityService", "AuthorizeTransfer", map[string]any{
+				"token": str(capability, "token"), "actor": map[string]any{"credential": f.StoreCredential},
+				"resource_kind": f.Kind, "resource_id": f.ResourceY, "from_owner_id": fixture.Organization, "to_principal_id": principal})
+		}
+		const before, held, beside = "conformance-unserved-attached-before", "conformance-unserved-attached-held", "conformance-unserved-attached-beside"
+		if out, err := attach(str(created, "token"), f.StoreCredential, before); err != nil || str(out, "installation_id") != f.A.Installation {
+			t.Fatalf("while the host serves %s, what it obtained attaches: %v %v", f.A.Solution, out, err)
+		}
+		serveA(false)
+		if _, err := attach(str(created, "token"), f.StoreCredential, held); status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("with %s not served, an attachment on a capability that came through it is answered %v; want PermissionDenied", f.A.Solution, err)
+		}
+		if _, err := transfer(); status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("with %s not served, a transfer on a capability that came through it is answered %v; want PermissionDenied", f.A.Solution, err)
+		}
+		other, err := through(t, owner, f.B, create)
+		if err != nil {
+			t.Fatalf("with %s not served, %s obtains nothing: %v", f.A.Solution, f.B.Solution, err)
+		}
+		if out, err := attach(str(other, "token"), f.StoreCredential, beside); err != nil || str(out, "installation_id") != f.B.Installation {
+			t.Fatalf("with %s not served, what %s obtained attaches no more: %v %v", f.A.Solution, f.B.Solution, out, err)
+		}
+		serveA(true)
+		if out, err := attach(str(created, "token"), f.StoreCredential, held); err != nil || str(out, "installation_id") != f.A.Installation {
+			t.Fatalf("with %s served again, the capability it obtained before attaches: %v %v", f.A.Solution, out, err)
+		}
+		if out, err := transfer(); err != nil || str(out, "principal_id") != principal {
+			t.Fatalf("with %s served again, the transfer on the capability it obtained before: %v %v", f.A.Solution, out, err)
 		}
 	})
 }

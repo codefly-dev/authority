@@ -11,7 +11,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// cases are H1 to H24 and F1 to F4. Dana (Author) owns the documents shared, in C1, which
+// cases are H1 to H25 and F1 to F4. Dana (Author) owns the documents shared, in C1, which
 // A's principal owns; Carol (UserHolder) is who they are shared with. Every
 // case names resources of its own, so none reads another's grants.
 func (as *accessSuite) cases(t *testing.T) {
@@ -710,6 +710,57 @@ func (as *accessSuite) cases(t *testing.T) {
 			t.Fatalf("Forget answered %v, %v", out, err)
 		}
 		as.denied(t, as.token(t, carol, A), da)
+	})
+	// The access service takes a presented capability as Check does, so
+	// the rule for a module the host stops serving holds here too: what
+	// came through it is asked nothing and changes nothing, while the same
+	// person's capability through another solution decides as before, and
+	// the grants stand. Served again, the capability obtained before
+	// decides again. (A host that applies the rule at Check and Issue
+	// alone answers the three questions here.)
+	t.Run("H25 a capability that came through a solution the host stops serving is asked nothing, and decides again once it is served", func(t *testing.T) {
+		seated(t)
+		as.seat(t, B, "user", carol, dana)
+		da := as.document(t, "h25-da", "", dana)
+		as.shared(t, as.token(t, dana, A), da, person(t, carol))
+		as.shared(t, as.token(t, dana, A), da, as.installationOf(t, B))
+		throughB, throughA, sharing := as.token(t, carol, B), as.token(t, carol, A), as.token(t, dana, B)
+		as.allowed(t, throughB, da, "BASIS_RESOURCE_GRANT")
+		if !as.viewerHolds(t, throughB, "h25-da") {
+			t.Fatal("served, the viewer's grants through B do not list the document")
+		}
+		serve := func(yes bool) {
+			t.Helper()
+			if err := f.ListInProcess(as.ctx, B.Solution, yes); err != nil {
+				t.Fatalf("ListInProcess(%s, %v): %v", B.Solution, yes, err)
+			}
+		}
+		serve(false)
+		t.Cleanup(func() { _ = f.ListInProcess(as.ctx, B.Solution, true) })
+		questions := map[string]func() error{
+			"Check": func() error { _, err := as.ask(throughB, da); return err },
+			"ListViewerGrants": func() error {
+				_, err := as.c.call(as.ctx, accessService, "ListViewerGrants", map[string]any{"token": throughB, "actor": as.actor(), "resource_kinds": []any{f.Kind}, "action": "read"})
+				return err
+			},
+			"Grant": func() error { _, err := as.share(sharing, da, person(t, bob), 0, "read"); return err },
+		}
+		for name, ask := range questions {
+			if err := ask(); status.Code(err) != codes.PermissionDenied {
+				t.Fatalf("with %s not served, %s on a capability that came through it is answered %v; want PermissionDenied: what an unserved module obtained is admitted nowhere, the access service included", B.Solution, name, err)
+			}
+		}
+		// Through A, which the host serves, the same person is decided as
+		// before, and nothing the refused Grant asked was made.
+		as.allowed(t, throughA, da, "BASIS_RESOURCE_GRANT")
+		as.denied(t, as.token(t, bob, A), da)
+		serve(true)
+		as.allowed(t, throughB, da, "BASIS_RESOURCE_GRANT")
+		for name, ask := range questions {
+			if err := ask(); err != nil {
+				t.Fatalf("with %s served again, %s on the capability it obtained before: %v", B.Solution, name, err)
+			}
+		}
 	})
 	t.Run("H21 a revision precondition is served or refused, never ignored", func(t *testing.T) {
 		seated(t)
