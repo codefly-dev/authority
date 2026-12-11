@@ -207,10 +207,11 @@ func keptOf(record *appliedDelivery) keptDelivery {
 // verified by it (RestoredDelivery).
 func restoredOf(k keptDelivery) (*appliedDelivery, error) {
 	carrier := &RestoredDelivery{payload: k.Payload, signer: k.Signer, envelope: k.Signature}
-	if _, err := carrier.Manifest(); err != nil {
+	manifest, err := carrier.Manifest()
+	if err != nil {
 		return nil, err
 	}
-	record := &appliedDelivery{carrier: carrier, envelope: k.Signature, ids: k.IDs, unapplied: k.Unapplied, completion: make(chan struct{}, 1)}
+	record := &appliedDelivery{carrier: carrier, manifest: manifest, envelope: k.Signature, ids: k.IDs, unapplied: k.Unapplied, completion: make(chan struct{}, 1)}
 	if k.Sidecar {
 		record.sidecar = &SignedDocument{Document: k.Document, Envelope: k.Envelope}
 		if record.sidecar.Document == nil {
@@ -273,7 +274,7 @@ func (s *State) readDeliveries() error {
 			return fmt.Errorf("state: the kept delivery of binding %s does not read: %w", binding, err)
 		}
 		s.deliveries[binding] = record
-		manifest, err := record.carrier.Manifest()
+		manifest, err := record.readManifest()
 		if err != nil {
 			return err
 		}
