@@ -3,9 +3,9 @@ module github.com/codefly-dev/authority/libraries/conformance/go
 go 1.27.4
 
 require (
-	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.1
+	github.com/codefly-dev/authority/libraries/authority-client/go v0.6.0
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884
-	github.com/codefly-dev/authority/libraries/solutionhost/go v0.1.0
+	github.com/codefly-dev/authority/libraries/solutionhost/go v0.2.0
 	github.com/codefly-dev/core v0.19.42
 	github.com/google/uuid v1.6.0
 	google.golang.org/grpc v1.85.0
@@ -20,6 +20,7 @@ require (
 	github.com/Masterminds/semver v1.5.0 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
+	github.com/codefly-dev/authority/libraries/delivery/go v0.1.0 // indirect
 	github.com/go-openapi/analysis v1.0.1 // indirect
 	github.com/go-openapi/errors v0.22.9 // indirect
 	github.com/go-openapi/jsonpointer v1.0.2 // indirect
@@ -64,3 +65,5 @@ replace github.com/codefly-dev/authority/libraries/solutionhost/go => ../../solu
 // the tag that will carry them, which is pushed before this module's own:
 // docs/release-order.json, held by tools/packagegate.
 replace github.com/codefly-dev/authority/libraries/authority-client/go => ../../authority-client/go
+
+replace github.com/codefly-dev/authority/libraries/delivery/go => ../../delivery/go

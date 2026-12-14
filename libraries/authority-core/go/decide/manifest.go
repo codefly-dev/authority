@@ -9,6 +9,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/scope"
 	delivery "github.com/codefly-dev/authority/libraries/delivery/go"
+	"github.com/codefly-dev/authority/libraries/hop/go/routing"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -35,6 +36,14 @@ func ValidateModule(m domain.Module) error {
 	}
 	if err := serviceDependencies(m); err != nil {
 		return err
+	}
+	// Whatever path a module's declarations arrive by, an HTTP route among
+	// them is a template inside the grammar (routing.CheckRoute): one
+	// outside it matches no request.
+	for _, method := range slices.Sorted(maps.Keys(m.Methods)) {
+		if err := routing.CheckRoute(method); err != nil {
+			return domain.Malformed("%s declares a route that is refused: %v", m.Name, err)
+		}
 	}
 	return noOwners(m)
 }

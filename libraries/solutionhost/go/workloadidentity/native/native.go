@@ -33,6 +33,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/codefly-dev/authority/libraries/delivery/go/ed25519strict"
 	"github.com/codefly-dev/authority/libraries/solutionhost/go/workloadidentity"
 )
 
@@ -40,6 +41,15 @@ import (
 // for, the longest a host admits, so a credential copied off a laptop is
 // replayable for no longer than one copied off a pod.
 const TokenLifetime = 600 * time.Second
+
+// MaxCredentialLifetime is the longest a credential an attester admits may
+// live, from the earlier of its issued-at and not-before to its expiry. A
+// launcher issues TokenLifetime; the bound is twice that, so a launcher one
+// version apart that issues somewhat longer is still read, and nothing
+// longer is: before it, a credential valid from 2023 to 2100 attested for
+// as long as the run's anchor was trusted, and the 600 s that bound how long
+// a copied credential can be replayed bound nothing.
+const MaxCredentialLifetime = 2 * TokenLifetime
 
 // RefreshInterval is how often an issuer rewrites a credential: at 80% of its
 // lifetime, as a kubelet rotates a projected token.
@@ -107,6 +117,11 @@ func (s Subject) boundKey() (ed25519.PublicKey, error) {
 	if err != nil || len(key) != ed25519.PublicKeySize || base64.RawURLEncoding.EncodeToString(key) != s.Key {
 		return nil, fmt.Errorf("native subject binds a key that is not a canonical base64url Ed25519 public key")
 	}
+	// The key a host will register for the workload: checked where it
+	// enters, so a credential never binds a key anyone can sign under.
+	if err := ed25519strict.CheckPublicKey(key); err != nil {
+		return nil, fmt.Errorf("native subject binds a key that is refused: %w", err)
+	}
 	return ed25519.PublicKey(key), nil
 }
 
@@ -146,8 +161,13 @@ func (a Anchor) key() (ed25519.PublicKey, error) {
 		return nil, fmt.Errorf("anchor issuer %q is not a native issuer", a.Issuer)
 	}
 	key, err := base64.RawURLEncoding.DecodeString(a.PublicKey)
-	if err != nil || len(key) != ed25519.PublicKeySize {
-		return nil, errors.New("anchor public key is not an Ed25519 key")
+	if err != nil || len(key) != ed25519.PublicKeySize || base64.RawURLEncoding.EncodeToString(key) != a.PublicKey {
+		return nil, errors.New("anchor public key is not a canonical base64url Ed25519 key")
+	}
+	// The launcher's key is pinned here: a key of small order would attest
+	// a credential anyone wrote.
+	if err := ed25519strict.CheckPublicKey(key); err != nil {
+		return nil, fmt.Errorf("anchor public key is refused: %w", err)
 	}
 	return key, nil
 }
@@ -386,13 +406,20 @@ func (a *Attester) Attest(_ context.Context, credential, audience string) (*work
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", workloadidentity.ErrUnavailable, err)
 	}
-	parts := strings.Split(strings.TrimSpace(credential), ".")
+	// A credential has ONE spelling: three segments of canonical unpadded
+	// base64url, with nothing around or inside them. The signature covers
+	// the first two as text and not its own encoding, so without this rule
+	// one issued credential attests under many spellings (white space, a
+	// line break, padding, unused bits of the last character), and anything
+	// that keys on the credential's text (a registration proof signs its
+	// digest) can be handed the same credential twice.
+	parts := strings.Split(credential, ".")
 	if len(parts) != 3 {
 		return nil, reject("not a compact JWS")
 	}
-	rawHeader, err := base64.RawURLEncoding.DecodeString(parts[0])
-	if err != nil {
-		return nil, reject("unreadable header")
+	rawHeader, ok := canonicalSegment(parts[0])
+	if !ok {
+		return nil, reject("the header is not canonical unpadded base64url")
 	}
 	var header struct {
 		Algorithm string `json:"alg"`
@@ -401,13 +428,16 @@ func (a *Attester) Attest(_ context.Context, credential, audience string) (*work
 	if err := json.Unmarshal(rawHeader, &header); err != nil || header.Algorithm != "EdDSA" || header.Type != NativeTokenType {
 		return nil, reject("not a native credential")
 	}
-	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil || !ed25519.Verify(a.key, []byte(parts[0]+"."+parts[1]), signature) {
-		return nil, reject("signature does not verify under the run's anchor")
+	payload, ok := canonicalSegment(parts[1])
+	if !ok {
+		return nil, reject("the payload is not canonical unpadded base64url")
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return nil, reject("unreadable payload")
+	signature, ok := canonicalSegment(parts[2])
+	if !ok {
+		return nil, reject("the signature is not canonical unpadded base64url")
+	}
+	if !ed25519strict.Verify(a.key, []byte(parts[0]+"."+parts[1]), signature) {
+		return nil, reject("signature does not verify under the run's anchor")
 	}
 	var body claims
 	if err := json.Unmarshal(payload, &body); err != nil {
@@ -421,15 +451,24 @@ func (a *Attester) Attest(_ context.Context, credential, audience string) (*work
 	}
 	now := a.now()
 	issued, expires := time.Unix(body.IssuedAt, 0), time.Unix(body.Expires, 0)
+	// The window opens at the earlier of issued-at and not-before: a
+	// credential cannot stretch its life by stating one of them late.
+	opens := min(body.IssuedAt, body.NotBefore)
 	switch {
 	case body.ID == "":
 		return nil, reject("carries no credential id")
+	case body.IssuedAt <= 0 || body.NotBefore <= 0 || body.Expires <= 0:
+		return nil, reject("states no issued-at, not-before or expiry")
 	case !expires.After(now):
 		return nil, reject("expired")
 	case issued.After(now.Add(clockSkew)) || time.Unix(body.NotBefore, 0).After(now.Add(clockSkew)):
 		return nil, reject("not yet valid")
 	case !expires.After(issued):
 		return nil, reject("expires before it is issued")
+	case body.Expires-opens > int64(MaxCredentialLifetime/time.Second):
+		// Compared as seconds, never as a duration: a far expiry would
+		// overflow one and read as short.
+		return nil, reject("lives %d s, longer than the %d s a native credential may", body.Expires-opens, int64(MaxCredentialLifetime/time.Second))
 	case body.Native == nil:
 		return nil, reject("names no subject")
 	}
@@ -450,6 +489,19 @@ func (a *Attester) Attest(_ context.Context, credential, audience string) (*work
 		// credential's own id is the incarnation: a restart is a new one.
 		Facts: &workloadidentity.Facts{InstanceUID: body.ID, Phase: workloadidentity.PhaseRunning, Containers: containersOf(subject)},
 	}, nil
+}
+
+// canonicalSegment decodes one segment of a credential, and answers false
+// unless text is the one unpadded base64url spelling of the bytes: the
+// alphabet alone (no white space, no line break, no padding), and zero in
+// the unused bits of the last character. Encoding the bytes again and
+// comparing holds all of it at once.
+func canonicalSegment(text string) ([]byte, bool) {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(text)
+	if err != nil || base64.RawURLEncoding.EncodeToString(raw) != text {
+		return nil, false
+	}
+	return raw, true
 }
 
 func containersOf(subject Subject) []workloadidentity.Container {

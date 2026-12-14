@@ -126,6 +126,20 @@ func TestRefusals(t *testing.T) {
 			},
 			want: "hop: GET /extra",
 		},
+		// A declared route whose template is outside the route grammar: it
+		// matches no request, so its policy is one no call is held to.
+		"a route with two variables in one segment": {
+			mutate: func(t *testing.T, dir string) {
+				addRouteAt(t, dir, "/extra/{a}-{b}", `{"get": {"operationId": "extra", "x-codefly-authority-policy": {"any_checked_caller": true}}}`)
+			},
+			want: "hop: GET /extra/{a}-{b} is a route no host reads",
+		},
+		"a route with a literal before a spanning variable": {
+			mutate: func(t *testing.T, dir string) {
+				addRouteAt(t, dir, "/extra/f-{rest=**}", `{"get": {"operationId": "extra", "x-codefly-authority-policy": {"any_checked_caller": true}}}`)
+			},
+			want: "hop: GET /extra/f-{rest=**} is a route no host reads",
+		},
 		"a route no proto method binds, unmarked": {
 			mutate: func(t *testing.T, dir string) { addRoute(t, dir, `{"get": {"operationId": "extra"}}`) },
 			want:   "hop: GET /extra",
@@ -308,12 +322,17 @@ func declareBoth(t *testing.T, dir, contract, method string) {
 // and its source, with the operations given.
 func addRoute(t *testing.T, dir, operations string) {
 	t.Helper()
+	addRouteAt(t, dir, "/extra", operations)
+}
+
+func addRouteAt(t *testing.T, dir, path, operations string) {
+	t.Helper()
 	contract := filepath.Join(dir, "contracts", "api", "hop", "http", "openapi.json")
 	data, err := os.ReadFile(contract)
 	if err != nil {
 		t.Fatal(err)
 	}
-	extra := strings.Replace(string(data), `"paths": {`, `"paths": {"/extra": `+operations+`,`, 1)
+	extra := strings.Replace(string(data), `"paths": {`, `"paths": {"`+path+`": `+operations+`,`, 1)
 	if extra == string(data) {
 		t.Fatal("the hop's OpenAPI contract has no paths object")
 	}

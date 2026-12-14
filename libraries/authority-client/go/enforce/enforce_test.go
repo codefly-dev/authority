@@ -991,3 +991,17 @@ func TestTheCheckLearnsARotatedKeyOnTheFirstTokenItSigns(t *testing.T) {
 		t.Fatalf("the keys were read %d times, want 2", reads)
 	}
 }
+
+// What a module says it serves is held to the route grammar as it is loaded:
+// a route outside it matches no request.
+func TestAnEnforcerServingARouteOutsideTheGrammarIsNotBuilt(t *testing.T) {
+	i := newIssuer(t)
+	if _, err := New(&scripted{}, Keys(i.trust), module, Serving("/pkg.Service/Read", "GET /items/{id}", "POST /items/{id}:publish", "GET /files/{name=**}")); err != nil {
+		t.Fatalf("routes inside the grammar are refused: %v", err)
+	}
+	for _, route := range []string{"GET /items/{a}{b}", "GET /items/{a}-{b}", "GET /files/f-{name=**}", "GET /a/{x}-{rest=**}", "GET /items/{id}/", "get /items/{id}"} {
+		if _, err := New(&scripted{}, Keys(i.trust), module, Serving("/pkg.Service/Read", route)); err == nil || !strings.Contains(err.Error(), "is refused") {
+			t.Errorf("an enforcer serving %q was built: %v", route, err)
+		}
+	}
+}

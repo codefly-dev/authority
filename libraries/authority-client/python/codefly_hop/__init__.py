@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 
 from .admitted import (
     ADMITTED_KEY, ANY_ACTION, Admission, Grant, Held, Method, Named, Permission, Selection,
-    admission_of, admitted, declaration, encode_grants, grants_held, grants_of,
+    admission_of, admitted, check_declarations, check_route, check_template, declaration, encode_grants, grants_held, grants_of,
 )
 from .call import SKEW, Expired, Replayed, ReplayStore, ReservationStore, _proof, admission_keys, check, signed_by
 from authority_client._gen.host.authority.v1.authority_pb2 import KeysRequest
@@ -33,7 +33,7 @@ from authority_client.work_context import Claims, Trust, Unauthenticated, Reason
 __all__ = ["Identity", "Verifier", "Unauthenticated", "Reason", "identity_of", "ReplayStore", "ReservationStore", "Replayed", "Expired", "NoAdmissionKeys",
            "ADMISSION_MAX_AGE", "ADMISSION_STALE",
            "ADMITTED_KEY", "ANY_ACTION", "Admission", "Grant", "Held", "Method", "Named", "Permission", "Selection",
-           "admission_of", "admitted", "encode_grants", "grants_of"]
+           "admission_of", "admitted", "encode_grants", "grants_of", "check_route", "check_template"]
 
 WORK_CONTEXT_KEY = "x-codefly-work-context"
 STAMP_PREFIX = "x-codefly-hop-"
@@ -175,6 +175,8 @@ class Verifier:
             raise Unauthenticated(Reason.STORENOTSHARED)
         self._source, self._audience, self._timeout = keys, audience, timeout
         self._replay = replay
+        # Held to the route grammar as it is loaded (check_declarations).
+        check_declarations(declarations)
         self._declared = dict(declarations or {})
         self._now = now or time.time
         self._lock = threading.Lock()

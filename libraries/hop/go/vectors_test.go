@@ -58,14 +58,15 @@ func TestBareTokenSharedVectors(t *testing.T) {
 			}
 			v.now = func() time.Time { return time.Unix(row.Now, 0) }
 			id, err := v.VerifyToken(context.Background(), row.Token)
-			if row.Accept {
+			switch {
+			case row.Accept:
 				if err != nil {
 					t.Fatalf("valid token refused: %v", err)
 				}
 				if id.Claims.Audience() != row.Audience {
 					t.Fatal("wrong audience")
 				}
-			} else {
+			default:
 				var reason refusal.Reason
 				if !errors.Is(err, workcontext.ErrUnauthenticated) || !errors.As(err, &reason) || reason.Code() != row.Reason {
 					t.Fatalf("want %s, got %v", row.Reason, err)
@@ -793,10 +794,10 @@ func admissionCases(admitted func(string, func(*stampCase)) stampCase, refused f
 		admitted("what admitted the call: a template's final wildcard spans the rest of the path",
 			over("GET /v1/files/a/b.txt", twoOwners, map[string]policy.Method{"GET /v1/files/{path=**}": content, "GET /v1/files/{id}": reads})),
 		admitted("what admitted the call: a template's final wildcard spans at least one character",
-			over("GET /v1/files/f-", twoOwners, map[string]policy.Method{"GET /v1/files/f-{path=**}": content})),
+			over("GET /v1/files/:read", twoOwners, map[string]policy.Method{"GET /v1/files/{path=**}:read": content})),
 		admitted("what admitted the call: a path ending in a separator is an instance of no template",
-			over("GET /v1/collections/c-9/", twoOwners, map[string]policy.Method{"GET /v1/collections/{id}/{part=**}": content, "GET /v1/collections/{id}/": reads})),
-		admitted("what admitted the call: a variable inside a segment",
+			over("GET /v1/collections/c-9/", twoOwners, map[string]policy.Method{"GET /v1/collections/{id}/{part=**}": content, "GET /v1/collections/{id}/{part}": reads})),
+		admitted("what admitted the call: a verb after a variable",
 			over("GET /v1/collections/c-9:export", twoOwners, map[string]policy.Method{"GET /v1/collections/{id}:export": content, "GET /v1/collections/{id}:import": reads})),
 		admitted("what admitted the call: a path that is not canonical is an instance of no template",
 			over("GET /v1/collections/../c-9", twoOwners, map[string]policy.Method{"GET /v1/collections/{id}/{part}": reads})),

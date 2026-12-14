@@ -73,3 +73,30 @@ func TestAMethodCarryingWhatTheModuleDoesNotServeIsRefusedByName(t *testing.T) {
 		}
 	})
 }
+
+// A delivered HTTP route is a template inside the route grammar, or the
+// delivery is refused by name: a route outside it matches no request, and the
+// matcher this one replaced read some as covering paths they do not describe
+// (a variable before {name=**} was ignored).
+func TestADeliveredRouteOutsideTheGrammarIsRefusedByName(t *testing.T) {
+	deliver := func(method string) error {
+		_, err := delivered.Module(&solutionhost.ModuleManifest{Alias: "answers", Kind: solutionhost.KindModule, Generation: 1,
+			Authority: &solutionhost.Authority{Principal: "answers", ResourceKinds: []string{"answers.answer"}}},
+			&delivered.Document{Module: "answers", Generation: 1, ScopeCeilings: []*basev1.WorkScopeV1{ws("answers.answer", "read")},
+				Methods: []delivered.Method{{Method: method, Requires: []*basev1.WorkScopeV1{ws("answers.answer", "read")}}}})
+		return err
+	}
+	for _, route := range []string{"GET /v1/answers/{id}", "POST /v1/answers/{id}:publish", "GET /v1/files/{path=**}", "/answers.v1.Answers/Reach"} {
+		if err := deliver(route); err != nil {
+			t.Errorf("%q is refused: %v", route, err)
+		}
+	}
+	for _, route := range []string{"GET /v1/answers/{a}{b}", "GET /v1/answers/{a}-{b}", "GET /v1/files/f-{path=**}", "GET /a/{x}-{rest=**}",
+		"GET /v1/answers/{id}.json", "GET /v1/{rest=**}/tail", "GET /v1/answers/{id}/", "get /v1/answers/{id}", "GET /v1/answers/{id=*}"} {
+		err := deliver(route)
+		code(t, err, domain.Invalid)
+		if !strings.Contains(err.Error(), "declares a route that is refused") || !strings.Contains(err.Error(), route) {
+			t.Errorf("%q: refused without naming it: %v", route, err)
+		}
+	}
+}

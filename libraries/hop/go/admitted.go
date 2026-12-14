@@ -128,8 +128,10 @@ func EncodeGrants(grants []Grant) (string, error) {
 // reads Admitted, which the Verifier established.
 func GrantsOf(value string) ([]Grant, error) {
 	malformed := errors.New("hop: the admission stamp is malformed")
-	raw, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil {
+	// The header has one spelling, canonical unpadded base64url: no white
+	// space, no line break, zero in the unused bits.
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	if err != nil || base64.RawURLEncoding.EncodeToString(raw) != value {
 		return nil, malformed
 	}
 	var entries [][]json.RawMessage

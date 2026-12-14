@@ -13,6 +13,7 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-client/go/stamp"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/memstore"
+	"github.com/codefly-dev/authority/libraries/delivery/go/ed25519strict"
 	"github.com/codefly-dev/core/workcontext"
 
 	authorityv1 "gateway/pkg/gen/host/authority/v1"
@@ -110,6 +111,12 @@ func (i *Issuer) RegisterAdmissionKey(ctx context.Context, credential string, pu
 	}
 	if len(public) != ed25519.PublicKeySize {
 		return nil, time.Time{}, domain.Malformed("an admission key is a %d-byte Ed25519 public key, not %d bytes", ed25519.PublicKeySize, len(public))
+	}
+	// The key is checked where it enters, before anything is read under it:
+	// under a key of small order a proof and an admission anyone wrote would
+	// verify (ed25519strict), so such a key is never registered or published.
+	if err := ed25519strict.CheckPublicKey(public); err != nil {
+		return nil, time.Time{}, domain.Malformed("the admission key is refused: %v", err)
 	}
 	switch bound := attested.Credential.BoundKey; {
 	case len(bound) != 0 && !bytes.Equal(bound, public):

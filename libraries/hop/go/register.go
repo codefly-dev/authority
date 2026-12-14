@@ -89,8 +89,10 @@ func CredentialAudience(credential string) (string, error) {
 	if len(parts) != 3 {
 		return "", errors.New("hop: this workload's credential is not a compact JWS, so it names no audience to prove a registration to")
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
+	// Canonical unpadded base64url, as the attester requires: a credential
+	// has one spelling, and a proof is made for exactly that text.
+	payload, err := base64.RawURLEncoding.Strict().DecodeString(parts[1])
+	if err != nil || base64.RawURLEncoding.EncodeToString(payload) != parts[1] {
 		return "", errors.New("hop: this workload's credential has an unreadable payload")
 	}
 	var claims struct {

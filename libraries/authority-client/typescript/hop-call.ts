@@ -1,4 +1,5 @@
-import { createHash, createPublicKey, verify } from "node:crypto";
+import { createHash } from "node:crypto";
+import { checkPublicKey, strictVerify } from "./ed25519-strict.js";
 import type { KeysResponse } from "./src/gen/host/authority/v1/authority_pb.js";
 import { Reason, Unauthenticated } from "./refusal.js";
 
@@ -12,7 +13,9 @@ export function admissionKeys(response: KeysResponse): string[] {
   const out: string[] = [];
   for (const key of response.admissionKeys) {
     if (key.algorithm !== "Ed25519" || key.purpose !== PURPOSE) continue;
-    if (key.publicKey.length !== 32) throw new Unauthenticated(Reason.InvalidKey);
+    // A published admission key is checked where it enters: under one of
+    // small order an admission anyone wrote would verify.
+    if (checkPublicKey(key.publicKey) !== undefined) throw new Unauthenticated(Reason.InvalidKey);
     const hex = Buffer.from(key.publicKey).toString("hex");
     if (!out.includes(hex)) out.push(hex);
   }
@@ -31,7 +34,9 @@ export function proof(pairs: readonly (readonly [string, string])[]): { payload:
   return { payload: raw[0]!, signature: raw[1]! };
 }
 
-const ed25519 = (hex: string) => createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(hex, "hex").toString("base64url") }, format: "jwk" });
+/** One admission's signature under a published key (hex), strictly. */
+const signedUnder = (hex: string, signed: { payload: Buffer; signature: Buffer }): boolean =>
+  /^[0-9a-f]{64}$/.test(hex) && strictVerify(Buffer.from(hex, "hex"), signed.payload, signed.signature);
 
 /** Which published admission key (hex) the admission is signed by, or "" for
  * none: Go's stamp.SignedBy. checkCall, given that key, judges the rest. */
@@ -39,7 +44,7 @@ export function signedBy(pairs: readonly (readonly [string, string])[], publicKe
   const signed = proof(pairs);
   if (!signed) return "";
   for (const key of publicKeys) {
-    if (/^[0-9a-f]{64}$/.test(key) && verify(null, signed.payload, ed25519(key), signed.signature)) return key;
+    if (signedUnder(key, signed)) return key;
   }
   return "";
 }
@@ -79,7 +84,7 @@ export function checkCall(pairs: readonly (readonly [string, string])[], publicK
   const fail = (reason: Reason): never => { throw new Unauthenticated(reason); };
   const one = (key: string): string => { const values = pairs.filter(([k]) => k === key); return values.length === 1 ? values[0][1] : ""; };
   const signed = proof(pairs);
-  if (!/^[0-9a-f]{64}$/.test(publicKey) || !signed || !verify(null, signed.payload, ed25519(publicKey), signed.signature)) return fail(Reason.StampProof);
+  if (!signed || !signedUnder(publicKey, signed)) return fail(Reason.StampProof);
   const { payload } = signed;
   let fields: unknown;
   try { fields = JSON.parse(payload.toString("utf8")); } catch { fail(Reason.StampProof); }

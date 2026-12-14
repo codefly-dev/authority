@@ -27,12 +27,12 @@ package hop
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -45,7 +45,9 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-client/go/refusal"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/stamp"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/workcontext"
+	"github.com/codefly-dev/authority/libraries/delivery/go/ed25519strict"
 	"github.com/codefly-dev/authority/libraries/hop/go/policy"
+	"github.com/codefly-dev/authority/libraries/hop/go/routing"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/resources"
 	core "github.com/codefly-dev/core/workcontext"
@@ -419,6 +421,14 @@ func newVerifier(ctx context.Context, keys KeySource, audience string, replay co
 			opt(v)
 		}
 	}
+	// The module's declaration table is held to the route grammar as it is
+	// loaded: a route outside it matches no request, so the method it was
+	// written for would be read as undeclared on every call.
+	for _, route := range slices.Sorted(maps.Keys(v.declared)) {
+		if err := routing.CheckRoute(route); err != nil {
+			return nil, fmt.Errorf("hop: the module's declarations (Declarations) name a route that is refused: %w", err)
+		}
+	}
 	v.mu.Lock()
 	done := v.refresh()
 	v.mu.Unlock()
@@ -730,7 +740,9 @@ func (v *Verifier) read(ctx context.Context) (workcontext.Trust, []string, error
 		if key.GetAlgorithm() != core.Algorithm || key.GetPurpose() != stamp.Purpose {
 			continue
 		}
-		if len(key.GetPublicKey()) != ed25519.PublicKeySize {
+		// A published admission key is checked where it enters: under one
+		// of small order an admission anyone wrote would verify.
+		if ed25519strict.CheckPublicKey(key.GetPublicKey()) != nil {
 			return workcontext.Trust{}, nil, refusal.InvalidKey
 		}
 		if public := hex.EncodeToString(key.GetPublicKey()); !slices.Contains(admission, public) {

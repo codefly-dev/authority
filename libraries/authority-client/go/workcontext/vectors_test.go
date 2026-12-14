@@ -100,7 +100,8 @@ func vectors(t *testing.T) []vector {
 	emptySignature.Name, emptySignature.Token = "empty signature", payload+"."
 	out = append(out, forged, unsigned, emptySignature, elsewhere, expired, early, issuer, unknown)
 	out = append(out, windowVectors(t, build)...)
-	return append(out, encodingVectors(t, out[0])...)
+	out = append(out, encodingVectors(t, out[0])...)
+	return append(out, edgeVectors(t)...)
 }
 
 // windowVectors hold every instant a capability claims to Core's rules and
@@ -260,11 +261,12 @@ func TestTheSharedVectorsAreGosVerdicts(t *testing.T) {
 					} else {
 						_, err = reader.AuthenticateToken(v.Token, v.Audience, trust)
 					}
-					if v.Accept {
+					switch {
+					case v.Accept:
 						if err != nil {
 							t.Fatalf("Go refuses a vector it should accept: %v", err)
 						}
-					} else {
+					default:
 						var reason refusal.Reason
 						if !errors.Is(err, reader.ErrUnauthenticated) || !errors.As(err, &reason) || reason.Code() != v.Reason {
 							t.Fatalf("want a refusal naming %q: %v", v.Reason, err)

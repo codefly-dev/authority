@@ -3,7 +3,7 @@ module github.com/codefly-dev/authority/tools/packagegate
 go 1.27.4
 
 require (
-	github.com/codefly-dev/authority/libraries/hop/go v0.5.1
+	github.com/codefly-dev/authority/libraries/hop/go v0.6.0
 	github.com/codefly-dev/core v0.19.42
 	golang.org/x/mod v0.43.0
 	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2
@@ -60,3 +60,5 @@ replace github.com/codefly-dev/authority/libraries/hop/go => ../../libraries/hop
 // The hop library beside this module is built against this checkout's client
 // (enforce), so this module is too: see docs/release-order.json.
 replace github.com/codefly-dev/authority/libraries/authority-client/go => ../../libraries/authority-client/go
+
+replace github.com/codefly-dev/authority/libraries/delivery/go => ../../libraries/delivery/go

@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from authority_client import ed25519_strict
 from authority_client.work_context import Reason, Unauthenticated, collect
 
 
@@ -48,7 +48,9 @@ def admission_keys(response) -> tuple[str, ...]:
     for key in response.admission_keys:
         if key.algorithm != "Ed25519" or key.purpose != PURPOSE:
             continue
-        if len(key.public_key) != 32:
+        # A published admission key is checked where it enters: under one of
+        # small order an admission anyone wrote would verify.
+        if ed25519_strict.check_public_key(key.public_key) is not None:
             raise Unauthenticated(Reason.INVALIDKEY)
         if key.public_key.hex() not in out:
             out.append(key.public_key.hex())
@@ -82,11 +84,8 @@ def signed_by(headers, public_keys) -> str:
     if proof is None:
         return ""
     for key in public_keys:
-        try:
-            Ed25519PublicKey.from_public_bytes(bytes.fromhex(key)).verify(proof[1], proof[0])
+        if re.fullmatch(r"[0-9a-f]{64}", key) and ed25519_strict.verify(bytes.fromhex(key), proof[0], proof[1]):
             return key
-        except Exception:
-            continue
     return ""
 
 
@@ -108,7 +107,8 @@ def check(headers, public_key: str, method: str, audience: str, now: float) -> C
         if proof is None:
             raise ValueError("encoding")
         payload, signature = proof
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key)).verify(signature, payload)
+        if not re.fullmatch(r"[0-9a-f]{64}", public_key) or not ed25519_strict.verify(bytes.fromhex(public_key), payload, signature):
+            raise ValueError("signature")
         fields = json.loads(payload)
         if not isinstance(fields, list) or len(fields) != 7:
             raise ValueError("fields")

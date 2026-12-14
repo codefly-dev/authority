@@ -10,6 +10,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/codefly-dev/authority/libraries/delivery/go/ed25519strict"
 )
 
 // RegistrationWindow is how long a registration proof stays fresh: an
@@ -82,7 +84,12 @@ func CheckRegistration(proof string, public ed25519.PublicKey, credential, audie
 	if err != nil || base64.RawURLEncoding.EncodeToString(signature) != parts[1] {
 		return refuse("signature is not canonical base64url")
 	}
-	if len(public) != ed25519.PublicKeySize || !ed25519.Verify(public, payload, signature) {
+	// The key first, by the one key check: under a key of small order a
+	// proof anyone can write verifies, so such a key registers nothing.
+	if err := ed25519strict.CheckPublicKey(public); err != nil {
+		return refuse("registers a key that is refused: " + err.Error())
+	}
+	if !ed25519strict.Verify(public, payload, signature) {
 		return refuse("is not signed by the key being registered")
 	}
 	var fields []json.RawMessage

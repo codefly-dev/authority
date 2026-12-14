@@ -3,15 +3,16 @@ module github.com/codefly-dev/authority/libraries/authority-core/go
 go 1.27.4
 
 require (
-	github.com/codefly-dev/authority/libraries/authority-client/go v0.5.1
-	github.com/codefly-dev/authority/libraries/delivery/go v0.0.0-20261129221315-a99d7c853884
-	github.com/codefly-dev/authority/libraries/hop/go v0.5.1
+	github.com/codefly-dev/authority/libraries/authority-client/go v0.6.0
+	github.com/codefly-dev/authority/libraries/delivery/go v0.1.0
+	github.com/codefly-dev/authority/libraries/hop/go v0.6.0
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884
-	github.com/codefly-dev/authority/libraries/solutionhost/go v0.1.0
+	github.com/codefly-dev/authority/libraries/solutionhost/go v0.2.0
 	github.com/codefly-dev/core v0.19.42
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
 	github.com/stretchr/testify v1.12.1
+	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -57,7 +58,6 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2 // indirect
-	google.golang.org/grpc v1.85.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
@@ -71,3 +71,5 @@ replace github.com/codefly-dev/authority/libraries/hop/go => ../../hop/go
 // The hop library beside this module is built against this checkout's client
 // (enforce), so this module is too: see docs/release-order.json.
 replace github.com/codefly-dev/authority/libraries/authority-client/go => ../../authority-client/go
+
+replace github.com/codefly-dev/authority/libraries/delivery/go => ../../delivery/go
