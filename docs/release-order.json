@@ -11,30 +11,30 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/delivery/go",
       "directory": "libraries/delivery/go",
-      "released": "v0.0.0-20261209223401-7d5e322fb126",
+      "released": "v0.1.0",
       "next": "v0.1.0",
-      "carries": "new package ed25519strict, the one Ed25519 check; Verify refuses a small-order or non-canonical key or R and base64 that is not canonical"
+      "tree": "sha256:873cd47532858ce4507c72ae84f5a55445a257b0899eca59f749ad8c4ae751d5"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/solutionhost/go",
       "directory": "libraries/solutionhost/go",
-      "released": "v0.1.0",
+      "released": "v0.2.0",
       "next": "v0.2.0",
-      "carries": "stricter: Ed25519 through ed25519strict, canonical base64 in DSSE envelopes and native credentials, a native credential lives at most MaxCredentialLifetime"
+      "tree": "sha256:51ac20d03830ef97e7a5ff473d2a59dde8d9c5460d0453c1fb87c4a54368ab77"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
       "directory": "libraries/authority-client/go",
-      "released": "v0.5.1",
+      "released": "v0.6.0",
       "next": "v0.6.0",
-      "carries": "stricter: Ed25519 keys and signatures through ed25519strict in the Work Context reader and the stamp; a strict route grammar with a linear matcher; one spelling of base64 and hex; two proto comments, regenerated"
+      "tree": "sha256:d016e000afb41393f91094415ac34c4d7c3a9d6681ddaba31e7e09d617ed0a04"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
-      "released": "v0.5.1",
+      "released": "v0.6.0",
       "next": "v0.6.0",
-      "carries": "stricter: route templates outside the strict grammar are refused, matching is linear; admission keys are checked; a module that answers before the hop relayed the request is still the one the caller is told"
+      "tree": "sha256:73ef3fb65cf350fd96846f2d98bec20826ea73f3782cfb3582b561e55fcbec88"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/fixture-composition/go",
@@ -46,16 +46,16 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
-      "released": "v0.6.1",
+      "released": "v0.7.0",
       "next": "v0.7.0",
-      "carries": "strict keys, route grammar and scope ownership"
+      "tree": "sha256:d22511407abad544f38f4bf3e368fb6be57f2b68085a14eb8dd32a6c800df608"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
-      "released": "v0.4.0",
+      "released": "v0.4.1",
       "next": "v0.4.1",
-      "carries": "builds against the updated host libraries"
+      "tree": "sha256:145ace30e69481dd9e13a37000290718c2f6f2c91b9740be2d7cb82f4290ae18"
     }
   ]
 }
