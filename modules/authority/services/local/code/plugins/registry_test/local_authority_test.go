@@ -15,7 +15,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 
@@ -130,8 +129,7 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	_, file, _, _ := runtime.Caller(0)
-	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
+	descriptors, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +182,7 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 		}
 	}
 	return conn, descriptors, conformance.Fixture{
+		Gaps:      localGaps,
 		Synthetic: syntheticCase, AgentBounds: agentBoundsCase, Audit: auditCase, Notifications: notificationCase,
 		// The local authority requires a profile of every module serving
 		// methods and holds a declared freshness to the core's default ceiling.
@@ -327,6 +326,13 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 		Chain: &chain,
 	}
 }
+
+// localGaps are the lines of the suite the local authority, and the shared
+// core it decides with, do not hold yet: each a finding of the suite, kept
+// failing in the open (conformance.Fixture.Gaps) until it is fixed or the
+// contract's owner decides it. There is none: every finding of the
+// delegation cases was fixed in the core.
+var localGaps = map[string]string{}
 
 // directGrants replaces each team's grant of role on installation id with the
 // same role granted to each of its members.

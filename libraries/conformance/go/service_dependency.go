@@ -205,6 +205,39 @@ func (c *client) serviceDependencies(t *testing.T, ctx context.Context, f Fixtur
 			_, err = consume(parent, dependencyOperation+depSummarize, ownedBy(scopeAsk(depBlob, []string{"read"}, nil), c.solutionOwner(t, ctx, f, depSolution)))
 			refused(t, err, codes.PermissionDenied, "")
 		})
+		// DEL-ATT-013. A dependency hop is the one hop the owner's holdings
+		// do not bound, so on a chain that carries a delegation the
+		// delegation is its only bound: a stored delegation is a whole
+		// ceiling, and nobody delegates what a dependency carries, since no
+		// person holds it.
+		t.Run("a dependency does not outrun a delegation on its chain: under one it gives nothing the grantor did not delegate", func(t *testing.T) {
+			note := ownedBy(scopeAsk(depNote, []string{"read"}, nil), c.solutionOwner(t, ctx, f, depSolution))
+			d := c.must(t, as(ctx, holder), "host.authority.v1.AuthorityService", "Delegate", map[string]any{"module": depSolution, "purpose": "conformance: summaries", "scopes": []any{note}})
+			id := str(d, "delegation_id")
+			t.Cleanup(func() {
+				_, _ = c.call(as(ctx, holder), "host.authority.v1.AuthorityService", "RevokeDelegation", map[string]any{"delegation_id": id})
+			})
+			delegated := c.must(t, ctx, "host.authority.v1.AuthorityService", "Issue", map[string]any{"delegation": map[string]any{"delegation_id": id},
+				"actor": map[string]any{"credential": f.DeliveryCredential(depSolution)}, "operation_binding_id": "desk", "audience": depDesk})
+			// The controls: the delegation's capability is admitted to the
+			// method that declares the dependency, and the same hop on the
+			// holder's own capability, with no delegation, is issued.
+			c.must(t, ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": str(delegated, "token"), "audience": depDesk, "method": depSummarize})
+			if _, err := consume(atDesk(t), dependencyOperation+depSummarize); err != nil {
+				t.Fatalf("the dependency on the holder's own capability, the control: %v", err)
+			}
+			_, err := consume(delegated, dependencyOperation+depSummarize)
+			denied(t, "a declared dependency exercised on a delegation's capability, whose grantor delegated nothing of the dependency's audience", err, codes.PermissionDenied)
+			_, err = consume(delegated, dependencyOperation+depSummarize, ownedBy(scopeAsk(depBlob, []string{"read"}, nil), deskOwner))
+			denied(t, "a declared dependency asked by name on a delegation's capability", err, codes.PermissionDenied)
+			// Nor is it something a person can delegate: nobody holds it.
+			_, err = c.call(as(ctx, holder), "host.authority.v1.AuthorityService", "Delegate", map[string]any{"module": depSolution, "purpose": "conformance: the dependency itself",
+				"scopes": []any{note, ownedBy(scopeAsk(depBlob, []string{"read"}, nil), deskOwner)}})
+			denied(t, "Delegate of what a module's dependency carries, which no person holds", err, codes.PermissionDenied)
+			c.must(t, as(ctx, holder), "host.authority.v1.AuthorityService", "RevokeDelegation", map[string]any{"delegation_id": id})
+			_, err = consume(delegated, dependencyOperation+depSummarize)
+			denied(t, "a declared dependency exercised on a revoked delegation's capability", err, codes.PermissionDenied)
+		})
 		// shown is the dependency rows sess's review of the solution shows
 		// for role, each as "<declarer> <method> <binding> <module> <actions>",
 		// sorted: exactly what approving that offer approves.

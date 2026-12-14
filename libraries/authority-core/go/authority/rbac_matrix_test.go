@@ -274,7 +274,7 @@ func TestRBACIssuanceMatrix(t *testing.T) {
 					return authority.Issued{}, err
 				}
 				return h.svc.IssueForDelegation(h.ctx, d.ID, authority.Workload{Module: "b"}, authority.IssueRequest{Binding: "store"})
-			}, refuse: "is granted to a, not b"},
+			}, refuse: "delegation \"delegation:"},
 		{id: "M56", principal: "delegation: grantor's role revoked since", target: "module", resource: "own installation",
 			issue: func(h *harness) (authority.Issued, error) {
 				d, err := h.svc.Delegate(h.ctx, h.person("maya"), "a", []*basev1.WorkScopeV1{owned(kind, h.principal(acme, "a"), []string{"read"})}, "matrix", 0)

@@ -108,11 +108,16 @@ func (s *Service) issueForClientDelegation(ctx context.Context, id, clientID, re
 	var f fence
 	err := s.store.Read(ctx, func(tx Tx) error {
 		var err error
+		// Another client's delegation, or a module's, is answered as an id
+		// nobody granted is (noDelegation).
 		if d, err = tx.Delegation(id); err != nil {
-			return notFound(err)
+			return noDelegation(id, err)
 		}
-		if d.ClientID == "" || d.ClientID != clientID || d.Module != "" || !d.Active(s.cfg.Clock()) || d.ExpiresAt.IsZero() {
-			return domain.Refuse("client delegation is absent, revoked, expired or belongs to another client")
+		if d.ClientID == "" || d.ClientID != clientID || d.Module != "" {
+			return noDelegation(id, nil)
+		}
+		if !d.Active(s.cfg.Clock()) || d.ExpiresAt.IsZero() {
+			return domain.Refuse("client delegation is revoked or expired")
 		}
 		c, err := tx.Client(clientID)
 		if err != nil || c.Disabled {

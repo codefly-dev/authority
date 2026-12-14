@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -135,6 +134,14 @@ var replicaFaults = []replicaFault{
 		want: "a suspension lifted through the second process still stops the first"},
 	{name: "the second reads as standing a delegation the first revoked", process: "second", method: "GetDelegation", after: "RevokeDelegation", nth: 1, stale: replays,
 		want: "a delegation revoked through the first process stands at the second"},
+	{name: "the second admits what a delegation the first revoked issued", process: "second", method: "Check", after: "RevokeDelegation", nth: 1, stale: admits,
+		want: "what a delegation revoked through the first process issued is answered OK by the second process"},
+	{name: "the first admits what a delegation it revoked issued", process: "first", method: "Check", after: "RevokeDelegation", nth: 1, stale: admits,
+		want: "what a delegation revoked through the first process issued is answered OK by the first process"},
+	{name: "the first admits what a delegation the second revoked issued", process: "first", method: "Check", after: "RevokeDelegation", nth: 2, stale: admits,
+		want: "what a delegation revoked through the second process issued is answered OK by the first process"},
+	{name: "the second admits what a delegation it revoked issued", process: "second", method: "Check", after: "RevokeDelegation", nth: 2, stale: admits,
+		want: "what a delegation revoked through the second process issued is answered OK by the second process"},
 	{name: "the first reads as standing a delegation the second revoked", process: "first", method: "GetDelegation", after: "RevokeDelegation", nth: 2, stale: replays,
 		want: "a delegation revoked through the second process stands at the first"},
 	{name: "the second admits a single-use capability spent at the first", process: "second", method: "Check", after: "SingleUse", nth: 1, stale: admits,
@@ -550,8 +557,7 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 	signer, verifier := testkit.NewRelease(t, "local")
 	keys := map[string]crypto.PublicKey{signer.KeyID(): signer.Public()}
 	host := servePinning(t, o, verifier, keys)
-	_, file, _, _ := runtime.Caller(0)
-	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
+	descriptors, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +565,8 @@ func TestAReplicaPairUnderOneFault(t *testing.T) {
 	first := &watched{ClientConnInterface: host.conn, pair: pair, process: "first"}
 	var answering grpc.ClientConnInterface = first
 	restart := &conformance.RestartCase{
-		ReplicaKeysWithin: 300 * time.Millisecond,
+		WorkloadCredential: func(module, service string) string { return host.kit.ServiceCredential(t, module, service) },
+		ReplicaKeysWithin:  300 * time.Millisecond,
 		// The first face is taken down; the second, a server of its own
 		// over the same state, goes on. The server is stopped and the
 		// connection to it left open, as a host's fixture leaves it: the

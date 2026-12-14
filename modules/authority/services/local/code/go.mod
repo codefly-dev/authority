@@ -9,7 +9,7 @@ require (
 	connectrpc.com/vanguard v0.4.0
 	github.com/codefly-dev/authority/libraries/authority-client/go v0.6.0
 	github.com/codefly-dev/authority/libraries/authority-core/go v0.7.0
-	github.com/codefly-dev/authority/libraries/conformance/go v0.3.1
+	github.com/codefly-dev/authority/libraries/conformance/go v0.4.1
 	github.com/codefly-dev/authority/libraries/delivery/go v0.1.0
 	github.com/codefly-dev/authority/libraries/fixture-composition/go v0.1.0
 	github.com/codefly-dev/authority/libraries/hop/go v0.6.0

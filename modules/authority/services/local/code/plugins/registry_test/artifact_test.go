@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
@@ -27,6 +26,14 @@ import (
 )
 
 func TestTheLocalAuthorityDecidesArtifactsAsEveryHostMust(t *testing.T) {
+	localArtifacts(t)
+}
+
+// artifactConnection, set by the one test that proves the suite's cases
+// against a host broken on purpose, wraps the connection the suite calls.
+var artifactConnection func(grpc.ClientConnInterface) grpc.ClientConnInterface
+
+func localArtifacts(t *testing.T) {
 	k := testkit.New(t)
 	// A module installed at Acme alone: the probe module the kit's launcher
 	// declares for the suite, composed here and nowhere else in this kit. Its
@@ -46,6 +53,14 @@ func TestTheLocalAuthorityDecidesArtifactsAsEveryHostMust(t *testing.T) {
 			state.UserRole:  {testkit.Scope(policy, "run")},
 		},
 		Bindings: map[string]state.Binding{}}); err != nil {
+		t.Fatal(err)
+	}
+	// A module that binds to the probe and is delegated to: what stands
+	// between a person and the probe when the probe is asked on a delegation.
+	const relay = "conformance-probe-relay"
+	if _, err := k.State.ApplyManifest(state.Manifest{Name: relay, Principal: relay, Kind: "module", Generation: 1,
+		ResourceKinds: []*basev1.WorkScopeV1{testkit.Scope(relay+".item", "read")},
+		Bindings:      map[string]state.Binding{"probe": {ID: "probe", Audience: module, InvokeScopes: []*basev1.WorkScopeV1{testkit.Scope(policy, "activate", "run")}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := k.State.UninstallAsHost(state.InstallationID("globex", module)); err != nil {
@@ -77,13 +92,17 @@ func TestTheLocalAuthorityDecidesArtifactsAsEveryHostMust(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	_, file, _, _ := runtime.Caller(0)
-	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
+	descriptors, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	conformance.RunArtifacts(t, conn, descriptors, conformance.ArtifactCase{
+	var suite grpc.ClientConnInterface = conn
+	if artifactConnection != nil {
+		suite = artifactConnection(conn)
+	}
+	conformance.RunArtifacts(t, suite, descriptors, conformance.ArtifactCase{
 		Module: module, Credential: k.Credential(t, module), OtherCredential: k.Credential(t, "documents"), Policy: policy,
 		Admin: "fixture-artifact-admin", Approver: "fixture-artifact-approver", Member: "fixture-artifact-runner", OtherAdmin: "fixture-zoe",
+		Delegate: relay, DelegateCredential: k.Credential(t, relay), DelegateBinding: "probe",
 	})
 }

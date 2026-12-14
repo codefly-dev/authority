@@ -231,15 +231,23 @@ func (s *Service) RevokeRoleReporting(ctx context.Context, caller Person, r Role
 
 // sealedAlong is every active installation, inst first, that a capability
 // holding what a role on inst gives may be sealed to. A capability is sealed
-// to its last actor's installation, and a role on inst's target bounds every
-// hop after the target on a path: one sealed to the target's installation or
-// to that of a module its bindings reach, one binding after another. Wider
-// than the paths that exist, never narrower: a capability of the subject's
-// sealed to one of these that never came through inst is issued again too,
-// and one through an installation none of these bindings join stands. A role
-// also bounds a call addressed to its target from another one, and no such
-// call is issued (each target's role selects its own installation's data),
-// so the installations binding to the target are not moved.
+// to its last actor's installation (a person's own, to its audience's), and a
+// role on inst's target bounds two kinds of path:
+//
+//   - every hop after the target: one sealed to the target's installation or
+//     to that of a module its bindings reach, one binding after another;
+//   - a call addressed to the target by a module that binds to it and holds
+//     no role-gated target before it on the path: a delegation to a module
+//     declaring no roles (IssueForDelegation: sealed to the delegate's
+//     installation, holding the grantor's role on the binding's audience), a
+//     person's own capability naming such a module's binding and that
+//     module's hop on it (IssueForPerson, IssueChild), and a solution's call
+//     to a target solution, which holds the person's role there as well. Each
+//     is sealed to the installation of the module that binds to the target.
+//
+// Wider than the paths that exist, never narrower: a capability of the
+// subject's sealed to one of these that never held the role is issued again
+// too, and one through an installation none of these bindings join stands.
 func sealedAlong(tx Tx, inst domain.Installation) ([]string, error) {
 	out := []string{inst.ID}
 	target, err := tx.ModuleNamed(inst.Target)
@@ -259,6 +267,15 @@ func sealedAlong(tx Tx, inst domain.Installation) ([]string, error) {
 			if next, ok := composed[b.Audience]; ok && !along[next.Name] {
 				along[next.Name] = true
 				queue = append(queue, next)
+			}
+		}
+	}
+	// The modules that bind to the target: what one of them is issued for
+	// the subject at the target is sealed to its own installation.
+	for _, m := range composed {
+		for _, b := range m.Bindings {
+			if b.Audience == target.Principal {
+				along[m.Name] = true
 			}
 		}
 	}
