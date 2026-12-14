@@ -1074,7 +1074,7 @@ func (s *State) Caller(sessionID string) (authority.Person, error) {
 func (s *State) ApplyManifest(m Manifest) ([]string, error) {
 	s.mu.Lock()
 	for _, record := range s.deliveries {
-		held, _ := record.carrier.Manifest()
+		held, _ := record.readManifest()
 		if held.Alias == m.Name {
 			s.mu.Unlock()
 			if held.Removed {
@@ -1297,7 +1297,7 @@ func (s *State) VerifyWorkload(ctx context.Context, credential string) (Manifest
 	defer s.mu.RUnlock()
 	named := false
 	for _, record := range s.deliveries {
-		manifest, err := record.carrier.Manifest()
+		manifest, err := record.readManifest()
 		if err != nil {
 			return Manifest{}, err
 		}
@@ -1323,7 +1323,7 @@ func (s *State) VerifyWorkload(ctx context.Context, credential string) (Manifest
 		if record.unapplied && !manifest.Removed && manifest.Generation != m.Generation {
 			manifest = nil
 			for before := record.replaced; before != nil && manifest == nil; before = before.replaced {
-				held, err := before.carrier.Manifest()
+				held, err := before.readManifest()
 				if err != nil {
 					return Manifest{}, err
 				}

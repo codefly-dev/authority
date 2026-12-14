@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -115,17 +114,28 @@ func (s *served) stop() {
 // standing in for it.
 func runProduction(t *testing.T, o *testkit.Outliving) {
 	t.Helper()
+	conformance.RunProduction(t, productionFixture(t, o))
+}
+
+func productionFixture(t *testing.T, o *testkit.Outliving) conformance.ProductionCase {
+	t.Helper()
 	o.Extra = []byte(productionGroups)
 	signer, verifier := testkit.NewRelease(t, "local")
 	host := serve(t, o, signer, verifier)
-	_, file, _, _ := runtime.Caller(0)
-	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
+	descriptors, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	rotations := 0
-	conformance.RunProduction(t, conformance.ProductionCase{
-		Connect:     func(*testing.T) grpc.ClientConnInterface { return host.conn },
+	return conformance.ProductionCase{
+		Connect: func(*testing.T) grpc.ClientConnInterface {
+			// The process serving now, or that process with one fault
+			// (delegation_faults_test.go).
+			if productionConnection != nil {
+				return productionConnection(host.conn)
+			}
+			return host.conn
+		},
 		Descriptors: descriptors,
 		Host: conformance.Fixture{
 			Organization: "acme", AdminToken: "fixture-alex", ViewerToken: "fixture-maya",
@@ -179,7 +189,7 @@ func runProduction(t *testing.T, o *testkit.Outliving) {
 				return host.kit.State.SetGroupMember(ctx, "acme", group, person, true)
 			},
 		},
-	})
+	}
 }
 
 // The local authority meets the production profile with its records and its
@@ -228,7 +238,6 @@ func onPostgres(t *testing.T, o *testkit.Outliving) *testkit.Outliving {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.Close)
-	_, file, _, _ := runtime.Caller(0)
 	// The migrations create a role, which is the server's and not the
 	// database's: two test binaries migrating at once would both create it.
 	// One migrates at a time, under a lock every helper takes on the server's
@@ -237,7 +246,7 @@ func onPostgres(t *testing.T, o *testkit.Outliving) *testkit.Outliving {
 		t.Fatal(err)
 	}
 	for _, migration := range []string{"1_approvals.up.sql", "2_durable_state.up.sql"} {
-		sql, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "store", "migrations", migration))
+		sql, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "store", "migrations", migration))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -282,3 +291,7 @@ func TestTheDurableLocalAuthorityHoldsGroupChangesToOnePersonOnItsPostgresStore(
 		testkit.GroupChangeRacingIssuance(t, onPostgres(t, testkit.NewOutliving(t)).Boot(t))
 	})
 }
+
+// productionConnection, set by the one test that proves the suite's cases
+// against a broken host, stands between the suite and the process serving.
+var productionConnection func(grpc.ClientConnInterface) grpc.ClientConnInterface

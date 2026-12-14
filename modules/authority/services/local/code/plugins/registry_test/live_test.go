@@ -3,7 +3,6 @@ package registry_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/codefly-dev/authority/libraries/authority-client/go/host"
@@ -30,8 +29,7 @@ func TestARunningLocalAuthorityPassesTheSuite(t *testing.T) {
 	if expected != "" && expected != target {
 		t.Fatalf("the composed authority differs from the requested live authority")
 	}
-	_, file, _, _ := runtime.Caller(0)
-	descriptors, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
+	descriptors, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "..", "libraries", "authority-client", "contract", "contract.binpb"))
 	if err != nil {
 		t.Fatal(err)
 	}

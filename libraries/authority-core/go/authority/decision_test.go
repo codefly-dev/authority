@@ -181,11 +181,13 @@ func TestTheHostIsToldEveryDecision(t *testing.T) {
 		}, admitted, "", true)
 		// Refused before the binding's audience was read: the ask named none.
 		other := from
-		other.Code, other.Actor, other.Audience = authority.CodeDenied, "b", ""
+		// The caller is answered as for an id nobody granted; the host's
+		// record still names whose delegation was asked.
+		other.Code, other.Actor, other.Audience = authority.CodeNotFound, "b", ""
 		d.told(t, "refused", func() error {
 			_, err := d.svc.IssueForDelegation(d.ctx, granted.ID, authority.Workload{Module: "b"}, authority.IssueRequest{Binding: "store"})
 			return err
-		}, other, "is granted to a, not b", false)
+		}, other, "delegation \""+granted.ID+"\"", false)
 	})
 	t.Run("a check", func(t *testing.T) {
 		checked := authority.Decision{Kind: authority.DecisionCheck, Organization: acme, Owner: "maya", Actor: "maya", Audience: "a", Installation: instA.ID}
@@ -339,7 +341,9 @@ func TestAClientsIssueFromADelegationIsToldAsItsGrantors(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = svc.IssueForClientDelegation(h.ctx, granted.ID, "another-client", granted.Resource, authority.IssueRequest{})
-	refused(t, err, "belongs to another client")
+	// Answered as an id nobody granted is (delegation_disclosure_test.go);
+	// the host's record alone names whose delegation it was.
+	code(t, err, domain.NotFound)
 	if len(seen) != 2 {
 		t.Fatalf("the host was told %+v, want the two decisions", seen)
 	}
@@ -348,7 +352,7 @@ func TestAClientsIssueFromADelegationIsToldAsItsGrantors(t *testing.T) {
 	if seen[0] != want || want.Task == "" {
 		t.Fatalf("admitted:\n got %+v\nwant %+v", seen[0], want)
 	}
-	want = authority.Decision{Kind: authority.DecisionIssueClientDelegation, Outcome: authority.Refused, Code: authority.CodeDenied, Reason: err.Error(),
+	want = authority.Decision{Kind: authority.DecisionIssueClientDelegation, Outcome: authority.Refused, Code: authority.CodeNotFound, Reason: err.Error(),
 		Organization: acme, Owner: "maya", Actor: "another-client", Audience: "a", Delegation: granted.ID}
 	if seen[1] != want {
 		t.Fatalf("refused:\n got %+v\nwant %+v", seen[1], want)
