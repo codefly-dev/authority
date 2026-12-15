@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	authorityv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/authority/v1"
+	installationv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/installation/v1"
 	sessionv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/session/v1"
 	hop "github.com/codefly-dev/authority/libraries/hop/go"
 	"google.golang.org/grpc"
@@ -32,10 +33,23 @@ type issuingHost struct {
 	mu      sync.Mutex
 	asked   []*authorityv1.IssueRequest
 	bearers []string
+	// seating, when set, serves the installation interface beside it, and
+	// options is what the composition is connected with.
+	seating *seatingHost
+	options Options
+	// onIssue looks at the host as each issue is asked.
+	onIssue func()
+}
+
+func (h *issuingHost) SignIn(context.Context, *sessionv1.SignInRequest) (*sessionv1.Session, error) {
+	return &sessionv1.Session{Bearer: "session-alice"}, nil
 }
 
 func (h *issuingHost) ListFixturePeople(context.Context, *sessionv1.ListFixturePeopleRequest) (*sessionv1.ListFixturePeopleResponse, error) {
-	return &sessionv1.ListFixturePeopleResponse{People: []*sessionv1.FixturePerson{{PersonId: "carol", OrganizationId: "acme", FixtureToken: "dev-carol"}}}, nil
+	return &sessionv1.ListFixturePeopleResponse{People: []*sessionv1.FixturePerson{
+		{PersonId: "carol", OrganizationId: "acme", FixtureToken: "dev-carol"},
+		{PersonId: "alice", OrganizationId: "acme", Roles: []string{"admin"}, FixtureToken: "dev-alice"},
+	}}, nil
 }
 
 func (h *issuingHost) Issue(ctx context.Context, req *authorityv1.IssueRequest) (*authorityv1.IssueResponse, error) {
@@ -44,6 +58,9 @@ func (h *issuingHost) Issue(ctx context.Context, req *authorityv1.IssueRequest) 
 	h.asked = append(h.asked, req)
 	h.bearers = append(h.bearers, strings.Join(md.Get("authorization"), ","))
 	h.mu.Unlock()
+	if h.onIssue != nil {
+		h.onIssue()
+	}
 	if req.GetPerson() != nil {
 		if req.GetAudience() == "not-installed" {
 			return nil, status.Error(codes.FailedPrecondition, "audience \"not-installed\" is not installed in this organization")
@@ -70,6 +87,9 @@ func narrowedOn(t *testing.T, h *issuingHost, serve http.HandlerFunc) *Person {
 	grpcServer := grpc.NewServer()
 	sessionv1.RegisterSessionServiceServer(grpcServer, h)
 	authorityv1.RegisterAuthorityServiceServer(grpcServer, h)
+	if h.seating != nil {
+		installationv1.RegisterInstallationServiceServer(grpcServer, h.seating)
+	}
 	go func() { _ = grpcServer.Serve(listener) }()
 	t.Cleanup(grpcServer.Stop)
 	face := httptest.NewServer(serve)
@@ -86,7 +106,7 @@ func narrowedOn(t *testing.T, h *issuingHost, serve http.HandlerFunc) *Person {
 			hop.WorkloadTokenFile:                             credential,
 		}
 	}, signed: map[string]*Person{}, client: face.Client()}
-	if err := c.connect(context.Background(), Options{}); err != nil {
+	if err := c.connect(context.Background(), h.options); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.conn.Close() })
@@ -203,5 +223,87 @@ func TestANarrowedCallThatCannotBeMadeSaysWhy(t *testing.T) {
 	}
 	if len(h.asked) != 0 {
 		t.Fatalf("the host was asked %d issues for calls that cannot be made", len(h.asked))
+	}
+}
+
+// What a narrowed capability is issued on is the seating the run asked for,
+// whether it is called on (Do) or only read (Held): the host seats its people
+// again on every installation after a delivery, and no issue is asked while a
+// seat the run withdrew stands.
+func TestANarrowedCapabilityIsIssuedOnTheSeatingAskedFor(t *testing.T) {
+	seating := &seatingHost{targets: []string{"notes-page", "tracing"}, grants: map[string][]*installationv1.RoleGrant{}}
+	seating.seat()
+	h := &issuingHost{seating: seating, options: Options{Administrator: "alice", Seated: []string{"notes-page"}}}
+	var atIssue [][]string
+	h.onIssue = func() { atIssue = append(atIssue, seating.held("tracing")) }
+	carol := narrowedOn(t, h, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) })
+	held := carol.Narrowed(Through{Module: "notes-page", Binding: "notes"}, Scope{Kind: "notes.notes", Actions: []string{"read"}})
+
+	for name, use := range map[string]func(){
+		"Held": func() { held.Held(t) },
+		"Do":   func() { held.Do(t, Call{Procedure: "notes.v1.Notes/List"}) },
+	} {
+		// A delivery: the host seats every installation again, with no call
+		// of the harness in between.
+		seating.seat()
+		if got := seating.held("tracing"); len(got) != 2 {
+			t.Fatalf("after a delivery, tracing is held by %v", got)
+		}
+		atIssue = nil
+		use()
+		if len(atIssue) != 2 {
+			t.Fatalf("%s asked %d issues, want the person's and the hop's", name, len(atIssue))
+		}
+		for _, standing := range atIssue {
+			if len(standing) != 0 {
+				t.Errorf("%s was issued with tracing held again by %v", name, standing)
+			}
+		}
+	}
+	if got := seating.held("notes-page"); len(got) != 2 {
+		t.Errorf("the page, which is seated, is held by %v", got)
+	}
+}
+
+// A route that would name another destination once joined to the hop's
+// address is refused before anything is issued: no Work Context exists to
+// carry there, and the hop is not called.
+func TestANarrowedCallNeverLeavesTheHop(t *testing.T) {
+	h := &issuingHost{}
+	carol := narrowedOn(t, h, func(http.ResponseWriter, *http.Request) { t.Error("the hop was called") })
+	held := carol.Narrowed(Through{Module: "notes-page", Binding: "notes"})
+	for _, route := range []string{"GET @elsewhere.test.invalid/v1/notes", "GET //elsewhere.test.invalid/v1/notes", "GET http://elsewhere.test.invalid/v1/notes", "GET v1/notes"} {
+		if _, err := held.do(Call{Procedure: route}); err == nil || !strings.Contains(err.Error(), "is not an absolute path") {
+			t.Errorf("%q: %v, want it refused as no absolute path", route, err)
+		}
+		if _, err := carol.do(Call{Procedure: route}); err == nil || !strings.Contains(err.Error(), "is not an absolute path") {
+			t.Errorf("%q at the edge: %v, want it refused as no absolute path", route, err)
+		}
+	}
+	if len(h.asked) != 0 {
+		t.Fatalf("the host was asked %d issues for a call that leaves the hop", len(h.asked))
+	}
+	// The guard itself, whatever built the request: another host, userinfo
+	// before the host, another scheme, an opaque form and a Host header.
+	const origin = "http://127.0.0.1:8443"
+	for target, host := range map[string]string{
+		"http://elsewhere.test.invalid/v1/notes":                "",
+		"http://127.0.0.1:8443@elsewhere.test.invalid/v1/notes": "",
+		"http://user@127.0.0.1:8443/v1/notes":                   "",
+		"https://127.0.0.1:8443/v1/notes":                       "",
+		"http:127.0.0.1:8443/v1/notes":                          "",
+		"http://127.0.0.1:8443/v1/notes":                        "elsewhere.test.invalid",
+	} {
+		req, err := http.NewRequest(http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		if within(origin, req) == nil {
+			t.Errorf("%s (Host %q) is held to be within %s", target, host, origin)
+		}
+	}
+	if req, _ := http.NewRequest(http.MethodGet, origin+"/v1/notes", nil); within(origin, req) != nil {
+		t.Error("a route under the origin is refused")
 	}
 }

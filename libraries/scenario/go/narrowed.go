@@ -118,12 +118,19 @@ func (n *Narrowed) do(call Call) (Outcome, error) {
 		return Outcome{}, fmt.Errorf("a call on a narrowed capability names no page (%q): it is made on %s's hop", call.Page, n.through.Module)
 	}
 	c := n.person.c
-	if err := c.holdSeats(context.Background()); err != nil {
-		return Outcome{}, err
-	}
 	face, err := c.Address(c.hop.Module, c.hop.Service, c.hop.Endpoint)
 	if err != nil {
 		return Outcome{}, err
+	}
+	// The call is addressed, and held to the hop the run resolved, before
+	// anything is issued for it: a Work Context goes there and nowhere else.
+	origin := "http://" + face
+	req, err := call.request(origin, "")
+	if err != nil {
+		return Outcome{}, err
+	}
+	if err := within(origin, req); err != nil {
+		return Outcome{}, fmt.Errorf("%w: the hop (%s)", err, c.hop)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -132,10 +139,6 @@ func (n *Narrowed) do(call Call) (Outcome, error) {
 		if refused, ok := refusedIssue(err); ok {
 			return refused, nil
 		}
-		return Outcome{}, err
-	}
-	req, err := call.request("http://"+face, "")
-	if err != nil {
 		return Outcome{}, err
 	}
 	// What the edge sends a module's call on with, and nothing else: the Work
@@ -150,11 +153,17 @@ func (n *Narrowed) do(call Call) (Outcome, error) {
 }
 
 // issue asks the authority for the person's capability addressed to the
-// module and for the module's hop on it, narrowed.
+// module and for the module's hop on it, narrowed. Every issue is decided on
+// the seating the run asked for, as every call is (Person.Do): the host may
+// have seated its people again since the last one, and what is issued, read
+// (Held) or called on (Do), is never a seat the run withdrew.
 func (n *Narrowed) issue(ctx context.Context) (*authorityv1.IssueResponse, error) {
 	c := n.person.c
 	if n.through.Module == "" || n.through.Binding == "" {
 		return nil, fmt.Errorf("a narrowed capability names the module that hops and its binding (Through)")
+	}
+	if err := c.holdSeats(ctx); err != nil {
+		return nil, err
 	}
 	credential, err := c.credential()
 	if err != nil {

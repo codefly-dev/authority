@@ -214,6 +214,11 @@ func (call Call) request(origin, page string) (*http.Request, error) {
 	}
 	method, path, rest := http.MethodPost, "/"+call.Procedure, false
 	if verb, route, ok := strings.Cut(call.Procedure, " "); ok {
+		// A route is a path under the origin: anything else ("@host/…",
+		// "//host/…", a scheme) would name another destination once joined.
+		if !strings.HasPrefix(route, "/") || strings.HasPrefix(route, "//") {
+			return nil, fmt.Errorf("scenario: route %q is not an absolute path (\"GET /v1/…\")", route)
+		}
 		method, path, rest = verb, route, true
 	}
 	if page != "" && !rest {
