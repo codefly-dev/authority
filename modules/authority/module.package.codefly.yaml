@@ -47,5 +47,17 @@ services:
         digest: sha256:b49bc4167da77748cb26d08eb3aa9a4531f86b0e16806c84c32d9d5a91b29151
   - name: edge
     endpoints: [http]
+# The fixture the local authority serves (services/local/code/fixtures/local.yaml,
+# the only one it has; it starts on no other name and defaults none). Declared
+# so a run can select it where another composed package declares fixtures of
+# its own: the CLI then refuses a selection no composed package declares, and
+# without this line a composition of this module and such a package (the saas
+# host's dev-admin and simple) could not start the local authority at all. The
+# people are the fixture file's and are not restated here: a caller resolves
+# them through the authority's interfaces, not from this manifest.
+fixtures:
+  - name: local
+    description: The local authority's development cast (Acme and Globex), served only in a run named local
 contracts:
   composition: ">=1.0.0 <2.0.0"
+  fixtures: ">=1.0.0 <2.0.0"
