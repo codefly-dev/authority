@@ -7,6 +7,7 @@ require (
 	github.com/codefly-dev/authority/libraries/authority-core/go v0.3.0
 	github.com/codefly-dev/authority/libraries/hop/go v0.4.0
 	github.com/codefly-dev/core v0.19.42
+	github.com/codefly-dev/sdk-go v0.4.5-0.20261129203255-a159653e8d16
 	github.com/google/uuid v1.6.0
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
@@ -29,7 +30,6 @@ require (
 	github.com/codefly-dev/authority/libraries/delivery/go v0.0.0-20261129221315-a99d7c853884 // indirect
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884 // indirect
 	github.com/codefly-dev/authority/libraries/solutionhost/go v0.0.0-20261129221315-a99d7c853884 // indirect
-	github.com/codefly-dev/sdk-go v0.4.5-0.20261129203255-a159653e8d16 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect

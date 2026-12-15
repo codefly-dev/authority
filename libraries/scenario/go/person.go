@@ -191,19 +191,33 @@ func (p *Person) do(call Call) (Outcome, error) {
 	if err := p.c.holdSeats(context.Background()); err != nil {
 		return Outcome{}, err
 	}
+	req, err := call.request(p.c.origin, call.Page)
+	if err != nil {
+		return Outcome{}, err
+	}
+	res, err := p.edgeRequest(req)
+	if err != nil {
+		return Outcome{}, err
+	}
+	return call.answered(res)
+}
+
+// request is the call as it is sent to origin: a procedure as Connect posts
+// it, on page's route when the call is made from one, or a route as it is.
+func (call Call) request(origin, page string) (*http.Request, error) {
 	payload := []byte("{}")
 	if call.Request != nil {
 		var err error
 		if payload, err = json.Marshal(call.Request); err != nil {
-			return Outcome{}, err
+			return nil, err
 		}
 	}
 	method, path, rest := http.MethodPost, "/"+call.Procedure, false
 	if verb, route, ok := strings.Cut(call.Procedure, " "); ok {
 		method, path, rest = verb, route, true
 	}
-	if call.Page != "" && !rest {
-		path = "/api/solutions/" + call.Page + "/proxy/_browser" + path
+	if page != "" && !rest {
+		path = "/api/solutions/" + page + "/proxy/_browser" + path
 	}
 	content := "application/json"
 	if call.Stream {
@@ -213,18 +227,19 @@ func (p *Person) do(call Call) (Outcome, error) {
 	if method != http.MethodGet && method != http.MethodHead {
 		body = bytes.NewReader(payload)
 	}
-	req, err := http.NewRequest(method, p.c.origin+path, body)
+	req, err := http.NewRequest(method, origin+path, body)
 	if err != nil {
-		return Outcome{}, err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", content)
 	if !rest {
 		req.Header.Set("Connect-Protocol-Version", "1")
 	}
-	res, err := p.edgeRequest(req)
-	if err != nil {
-		return Outcome{}, err
-	}
+	return req, nil
+}
+
+// answered reads what became of the call from its answer, and closes it.
+func (call Call) answered(res *http.Response) (Outcome, error) {
 	defer res.Body.Close()
 	raw, err := io.ReadAll(res.Body)
 	if err != nil {
