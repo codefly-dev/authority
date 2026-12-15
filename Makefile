@@ -40,9 +40,13 @@ unit:
 role-plan:
 	cd libraries/authority-core/go && go test -race -count=1 ./roleplan
 
+# Doctor reads the modules the playground pins from the module cache and never
+# writes there: on a checkout no run has used it reports each one "declared but
+# not materialized" and stops. `ci plan` is the cheapest command that pulls
+# every pin, and it starts nothing.
 playground-check:
 	cd modules/authority/services/edge/web && npm ci && npm run check:bundle
-	cd playground && $(CODEFLY) config generate documents-collection-cursor SIGNING_KEY && $(CODEFLY) doctor workspace
+	cd playground && $(CODEFLY) ci plan --all && $(CODEFLY) config generate documents-collection-cursor SIGNING_KEY && $(CODEFLY) doctor workspace
 
 scenarios:
 	cd libraries/scenario/go && CODEFLY_BINARY="$(CODEFLY)" go test -race -tags composition -count=1 -timeout 20m ./playground
