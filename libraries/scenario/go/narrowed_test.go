@@ -285,14 +285,14 @@ func TestANarrowedCallNeverLeavesTheHop(t *testing.T) {
 	}
 	// The guard itself, whatever built the request: another host, userinfo
 	// before the host, another scheme, an opaque form and a Host header.
-	const origin = "http://127.0.0.1:8443"
+	const origin = "http://hop.test.invalid"
 	for target, host := range map[string]string{
-		"http://elsewhere.test.invalid/v1/notes":                "",
-		"http://127.0.0.1:8443@elsewhere.test.invalid/v1/notes": "",
-		"http://user@127.0.0.1:8443/v1/notes":                   "",
-		"https://127.0.0.1:8443/v1/notes":                       "",
-		"http:127.0.0.1:8443/v1/notes":                          "",
-		"http://127.0.0.1:8443/v1/notes":                        "elsewhere.test.invalid",
+		"http://elsewhere.test.invalid/v1/notes":                  "",
+		"http://hop.test.invalid@elsewhere.test.invalid/v1/notes": "",
+		"http://user@hop.test.invalid/v1/notes":                   "",
+		"https://hop.test.invalid/v1/notes":                       "",
+		"http:hop.test.invalid/v1/notes":                          "",
+		"http://hop.test.invalid/v1/notes":                        "elsewhere.test.invalid",
 	} {
 		req, err := http.NewRequest(http.MethodGet, target, nil)
 		if err != nil {
