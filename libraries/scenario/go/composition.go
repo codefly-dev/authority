@@ -119,6 +119,12 @@ type Options struct {
 	// Edge is the http endpoint a page's calls go through: the authority's
 	// edge (authority/edge/http) when empty.
 	Edge Endpoint
+	// Hop is the http endpoint the edge sends a module's Connect calls on to,
+	// where a narrowed call (Person.Narrowed) is sent itself: the authority's
+	// hop (authority/hop/http) when empty. It is resolved when such a call is
+	// made, so only a composition that makes one needs its anchor to depend
+	// on it.
+	Hop Endpoint
 }
 
 // Endpoint names one endpoint of a composed service, as the anchor depends
@@ -160,6 +166,8 @@ type Composition struct {
 	mu     sync.Mutex
 	people map[string]*sessionv1.FixturePerson
 	signed map[string]*Person
+	// hop is the face a narrowed call is sent to (Options.Hop).
+	hop Endpoint
 	// home is the composition's own organisation: the administrator's, or
 	// the one the fixture lists first. Outsider is held against it.
 	home string
@@ -282,7 +290,7 @@ func (c *Composition) connect(ctx context.Context, options Options) error {
 	if err != nil {
 		return err
 	}
-	c.origin = "http://" + edge
+	c.origin, c.hop = "http://"+edge, options.Hop.or(LocalHop)
 	if c.conn, err = grpc.NewClient(address, host.DialOptions(insecure.NewCredentials())...); err != nil {
 		return err
 	}

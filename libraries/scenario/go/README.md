@@ -55,6 +55,25 @@ func TestWhoReadsTheNotes(t *testing.T) {
   edge names the page to the authority, which issues through the page's
   binding), a call on the person's own session (no page), or a route
   (`"GET /v1/…"`). `Stream` reads a streamed answer.
+- **`person.Narrowed(Narrowing{…})`** is the person holding less than their
+  seat: each call carries a Work Context the authority issued for the scopes
+  named (`Scope`: a kind, its actions, the resource ids it is held to, the
+  owner it is selected to) and nothing else. The edge issues a person
+  everything they hold and cannot be asked for less, so such a call does not
+  go through it: the capability is the authority's own `Issue` on the
+  person's session, and the call is sent where the edge sends a module's
+  calls, the hop's HTTP face (`Options.Hop`, `authority/hop/http` when
+  empty, which the anchor then depends on), with the Work Context and an
+  effect id. From a page (`Call.Page`, with `Narrowing.Binding`) it is the
+  hop the page's own backend makes: the person's capability at the page for
+  the binding, then the page's module over the binding for the scopes, as the
+  workload the run attests for the anchor, which must therefore be a
+  `module-identity` service of the page's module. Its actor is that module as
+  a service, not the person present on the page (kind `page`, which the edge
+  alone can ask for). On the person's own session it is one `Issue` at
+  `Narrowing.Audience`. An ask the authority refuses (wider than what the
+  person holds) is `Denied` with its reason; nothing is minted or decided
+  here.
 - **`Outcome`** is what became of it: `Allowed` (it answered), `Admitted` (the
   authority and the hop let it through and the method refused the request for
   a reason of its own: an argument, a record, a state), `Denied` (refused for

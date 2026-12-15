@@ -191,18 +191,33 @@ func (p *Person) do(call Call) (Outcome, error) {
 	if err := p.c.holdSeats(context.Background()); err != nil {
 		return Outcome{}, err
 	}
+	req, err := call.request(p.c.origin, true)
+	if err != nil {
+		return Outcome{}, err
+	}
+	res, err := p.edgeRequest(req)
+	if err != nil {
+		return Outcome{}, err
+	}
+	return answered(res, call.Stream)
+}
+
+// request is the call as it is sent to origin, before whoever sends it says
+// who they are. paged sends a page's call on the edge's page route; a face
+// behind the edge is sent the procedure itself, as the edge sends it on.
+func (call Call) request(origin string, paged bool) (*http.Request, error) {
 	payload := []byte("{}")
 	if call.Request != nil {
 		var err error
 		if payload, err = json.Marshal(call.Request); err != nil {
-			return Outcome{}, err
+			return nil, err
 		}
 	}
 	method, path, rest := http.MethodPost, "/"+call.Procedure, false
 	if verb, route, ok := strings.Cut(call.Procedure, " "); ok {
 		method, path, rest = verb, route, true
 	}
-	if call.Page != "" && !rest {
+	if paged && call.Page != "" && !rest {
 		path = "/api/solutions/" + call.Page + "/proxy/_browser" + path
 	}
 	content := "application/json"
@@ -213,25 +228,26 @@ func (p *Person) do(call Call) (Outcome, error) {
 	if method != http.MethodGet && method != http.MethodHead {
 		body = bytes.NewReader(payload)
 	}
-	req, err := http.NewRequest(method, p.c.origin+path, body)
+	req, err := http.NewRequest(method, origin+path, body)
 	if err != nil {
-		return Outcome{}, err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", content)
 	if !rest {
 		req.Header.Set("Connect-Protocol-Version", "1")
 	}
-	res, err := p.edgeRequest(req)
-	if err != nil {
-		return Outcome{}, err
-	}
+	return req, nil
+}
+
+// answered reads what became of a call from its answer: Do's rule.
+func answered(res *http.Response, stream bool) (Outcome, error) {
 	defer res.Body.Close()
 	raw, err := io.ReadAll(res.Body)
 	if err != nil {
 		return Outcome{}, err
 	}
 	out := Outcome{Status: res.StatusCode, Body: raw}
-	if call.Stream && res.StatusCode == http.StatusOK {
+	if stream && res.StatusCode == http.StatusOK {
 		out.Body, out.Code, out.Reason = frames(raw)
 	} else if res.StatusCode != http.StatusOK {
 		// A Connect refusal says code and message; the edge's own says error.
