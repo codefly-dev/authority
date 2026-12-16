@@ -88,11 +88,26 @@ func (c *PageClient) Do(req *http.Request) (*http.Response, error) {
 }
 
 func (p *Person) edgeRequest(req *http.Request) (*http.Response, error) {
-	origin, err := url.Parse(p.c.origin)
-	if err != nil || req.URL.Scheme != origin.Scheme || req.URL.Host != origin.Host || req.URL.User != nil || (req.Host != "" && req.Host != origin.Host) {
-		return nil, errors.New("scenario: request falls outside the signed-in edge origin")
+	if err := within(p.c.origin, req); err != nil {
+		return nil, fmt.Errorf("%w: the signed-in edge", err)
 	}
 	signed := req.Clone(req.Context())
 	signed.Header.Set("Authorization", "Bearer "+p.bearer)
 	return p.c.client.Do(signed)
+}
+
+// errOutside is a request that would carry a credential to another
+// destination than the one it was issued for.
+var errOutside = errors.New("scenario: request falls outside its origin")
+
+// within holds req to origin before a credential is attached to it: the same
+// scheme and host, no userinfo, no opaque form and no other Host header. A
+// session or a Work Context is sent to the edge or the hop the run resolved,
+// whatever a procedure or a route spells.
+func within(origin string, req *http.Request) error {
+	at, err := url.Parse(origin)
+	if err != nil || at.Host == "" || req.URL.Scheme != at.Scheme || req.URL.Host != at.Host || req.URL.User != nil || req.URL.Opaque != "" || (req.Host != "" && req.Host != at.Host) {
+		return errOutside
+	}
+	return nil
 }

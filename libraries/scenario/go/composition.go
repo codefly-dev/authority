@@ -119,6 +119,12 @@ type Options struct {
 	// Edge is the http endpoint a page's calls go through: the authority's
 	// edge (authority/edge/http) when empty.
 	Edge Endpoint
+	// Hop is the http endpoint of the hop in front of the modules, where the
+	// edge sends a module's call on and where a call on a narrowed capability
+	// is sent (Person.Narrowed): the authority's hop (authority/hop/http)
+	// when empty. Only a scenario that makes such a call needs the anchor to
+	// depend on it.
+	Hop Endpoint
 }
 
 // Endpoint names one endpoint of a composed service, as the anchor depends
@@ -135,11 +141,13 @@ func (e Endpoint) or(fallback Endpoint) Endpoint {
 
 func (e Endpoint) String() string { return e.Module + "/" + e.Service + "/" + e.Endpoint }
 
-// LocalHost and LocalEdge are the host and the edge of a composition on the
-// local authority, what Options.Host and Options.Edge are when empty.
+// LocalHost, LocalEdge and LocalHop are the host, the edge and the hop of a
+// composition on the local authority, what Options.Host, Options.Edge and
+// Options.Hop are when empty.
 var (
 	LocalHost = Endpoint{Module: "authority", Service: "local", Endpoint: "grpc"}
 	LocalEdge = Endpoint{Module: "authority", Service: "edge", Endpoint: "http"}
+	LocalHop  = Endpoint{Module: "authority", Service: "hop", Endpoint: "http"}
 )
 
 // Value is one workspace configuration value: group Name, Key, Value.
@@ -154,8 +162,11 @@ type Composition struct {
 	anchor    string
 	conn      *grpc.ClientConn
 	origin    string
-	client    *http.Client
-	started   time.Duration
+	// hop is the endpoint of the hop's HTTP face, resolved when a call on a
+	// narrowed capability is first sent there.
+	hop     Endpoint
+	client  *http.Client
+	started time.Duration
 
 	mu     sync.Mutex
 	people map[string]*sessionv1.FixturePerson
@@ -282,7 +293,7 @@ func (c *Composition) connect(ctx context.Context, options Options) error {
 	if err != nil {
 		return err
 	}
-	c.origin = "http://" + edge
+	c.origin, c.hop = "http://"+edge, options.Hop.or(LocalHop)
 	if c.conn, err = grpc.NewClient(address, host.DialOptions(insecure.NewCredentials())...); err != nil {
 		return err
 	}

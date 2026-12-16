@@ -76,6 +76,24 @@ func TestWhoReadsTheNotes(t *testing.T) {
   refused. It is the session interface's `RemoveFixtureTeamMember` and
   `AddFixtureTeamMember`, which a host run on its fixture serves (the local
   authority); on a host that does not, the scenario fails saying so.
+- **A narrowed capability.** `person.Narrowed(scenario.Through{Module: page,
+  Binding: "records"}, scopes...)` is the person holding, at the module the
+  binding reaches, only the scopes asked for: a write held to named resources
+  (`Scope.IDs`), say. Nothing is minted. Each call is the authority's own
+  Issue, twice, as a module's backend obtains it: the person's capability
+  addressed to the module, under their session, then that module's hop on it
+  through the binding, asking for the scopes, under the workload credential
+  the run attests for the anchor. The call is then sent to the hop's HTTP
+  face (`Options.Hop`, `authority/hop/http` when empty) with that Work
+  Context, as the edge sends a page's. So the anchor is a service of the
+  module that hops, declares `module-identity` and depends on the hop's http
+  endpoint. An ask the authority refuses is the call's answer (`Denied` with
+  its reason; `Failed` when it decided nothing about the person). `Held(t)`
+  reads the scopes the authority issued, each with the owner it is selected
+  to, which is what a narrowing names. It is not a page's call: the hop's
+  actor is the module's workload (kind `service`), where the edge's page hop
+  is the person present (kind `page`), so a decision that admits only the
+  person present refuses it. The edge takes no narrowing from a caller.
 - **The outsider** is the administrator of another organisation, who holds no
   role on any installation of the composition's own: on the local authority's
   fixture, Zoë of Globex. `scenario.Cast` names the shipped fixture by seat
