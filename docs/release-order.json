@@ -33,8 +33,8 @@
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
       "released": "v0.6.0",
-      "next": "v0.6.0",
-      "tree": "sha256:73ef3fb65cf350fd96846f2d98bec20826ea73f3782cfb3582b561e55fcbec88"
+      "next": "v0.6.1",
+      "carries": "regression coverage for issuer replacement after a failed readiness poll"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/fixture-composition/go",
@@ -47,8 +47,8 @@
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
       "released": "v0.7.0",
-      "next": "v0.7.0",
-      "tree": "sha256:d22511407abad544f38f4bf3e368fb6be57f2b68085a14eb8dd32a6c800df608"
+      "next": "v0.7.1",
+      "carries": "builds against the hop with the issuer replacement regression"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
