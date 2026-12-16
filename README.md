@@ -659,11 +659,19 @@ Legacy `hop/ENFORCEMENT=warn` configuration is refused with a reason.
 
 This run's hop fronts the console, whose one operation answers who the call is
 for. Run it from the playground workspace, `playground/`, which composes this
-repository's modules with the platform's stores and the Directory service:
+repository's modules with the platform's stores and the Directory service.
+Use the Directory checkout that Codefly materializes for the web module.
+Its page imports the generated client and remote by relative file reference.
+Start at the repository root with Node 24 and yq v4. The preparation steps
+read the resolution receipt for the web checkout.
 
 ```bash
+make playground-check
 cd playground
-codefly run service console/api authority/edge authority/hop org-directory/directory records/records \
+page=$(yq -er '.resolved."directory-playground".path' codefly.local.resolved.yaml)
+make -C "$(git -C "$page" rev-parse --show-toplevel)" clients page
+npm --prefix "$page/services/web" ci --no-audit --no-fund
+codefly run service console/api authority/edge authority/hop directory-playground/web org-directory/directory records/records \
   --env local --local-agents --headless \
   --exclude-dependency documents/docx --exclude-dependency documents/pdf \
   --exclude-dependency documents/libreoffice --exclude-dependency documents/xlsx \
@@ -677,11 +685,11 @@ checks the session and the `GetEmployees` call for Dana (admin), Carol (user)
 and Bob (no role). The command above excludes the document service and format
 converters.
 
-[This edge configuration](playground/configurations/local/edge.env) has no
-`FRONTEND`. It serves sign-in and session requests, but a browser request to
-`/` returns 404. The `/api/solutions/<alias>/proxy/_browser/` prefix routes
-procedure calls. Use the Directory module's own playground for its rendered
-page. A successful API scenario here establishes no browser coverage.
+Open the edge at `/` and sign in as each fixture person. The [edge
+configuration](playground/configurations/local/edge.env) resolves `FRONTEND`
+to the Directory web service. Dana and Carol should see Employees. Bob should
+see a refusal without Directory tabs. The API scenario checks access
+separately. This playground excludes the extraction workflow.
 
 The repository root is the authority module's own workspace and carries no run
 configuration. A module's checkout root provides its configuration groups to
