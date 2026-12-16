@@ -659,7 +659,7 @@ Legacy `hop/ENFORCEMENT=warn` configuration is refused with a reason.
 
 This run's hop fronts the console, whose one operation answers who the call is
 for. Run it from the playground workspace, `playground/`, which composes this
-repository's modules with the platform's stores and the directory's page:
+repository's modules with the platform's stores and the Directory service:
 
 ```bash
 cd playground
@@ -670,12 +670,18 @@ codefly run service console/api authority/edge authority/hop org-directory/direc
   --exclude-dependency documents/documents --exclude-workspace-configuration document-formats
 ```
 
-The playground composes the directory's module page, a role-gated target,
-behind the edge and the hop; the edge
-listens where `codefly endpoint authority/edge --type http` says. The document
-store it also composes needs its format converters and a generated cursor key
-this environment does not declare, so the run above leaves it out; routing
-it again is the next step for the playground.
+The edge listens where `codefly endpoint authority/edge --type http` says.
+The playground seats people on the Directory page target and routes its API
+through the hop. [The scenario](libraries/scenario/go/playground/authority_test.go)
+checks the session and the `GetEmployees` call for Dana (admin), Carol (user)
+and Bob (no role). The command above excludes the document service and format
+converters.
+
+[This edge configuration](playground/configurations/local/edge.env) has no
+`FRONTEND`. It serves sign-in and session requests, but a browser request to
+`/` returns 404. The `/api/solutions/<alias>/proxy/_browser/` prefix routes
+procedure calls. Use the Directory module's own playground for its rendered
+page. A successful API scenario here establishes no browser coverage.
 
 The repository root is the authority module's own workspace and carries no run
 configuration. A module's checkout root provides its configuration groups to
