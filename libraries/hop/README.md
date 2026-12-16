@@ -470,6 +470,29 @@ Upgrade the hop and consumers together and remove delivery of `hop/PROOF`.
 Downstream repositories must pin this breaking version and pass their actual
 procedure into `Verify`/`verify`; no method-less overload remains.
 
+### Restarting the local issuer
+
+The [local host](../../docs/production-profile.md) creates a fresh Work
+Context signing key on restart, even with `DURABILITY=store`. A module can
+still report ready with a recent snapshot of the previous keys. A successful
+`Keys` call to the replacement issuer proves only that the issuer can answer.
+It does not show which publication each module has observed.
+
+If the first stamped request arrives inside the ten-second key refresh
+interval, the Go verifier can refuse it as `unknown_key`. The stamp may
+still be valid because the hop admission key survived. The separate refresh
+for an unknown admission signer does not cover that case. Keep the first
+request as the recovery check. A later successful request measures eventual
+recovery. See [the rotation test](go/fixture_test.go).
+
+A failed key read also starts the retry interval. The Go regression
+[`TestReadyRecoversIssuerReplacementAfterFailedPoll`](go/readiness_test.go)
+uses a clock to cover that window without sending a warmup request. It
+checks that the next eligible readiness poll installs the replacement
+publication, then the first stamped call succeeds and a token signed by
+the withdrawn key is refused. The test observes completion inside the
+verifier. A coordinator cannot infer that completion from elapsed time.
+
 ### Adoption order
 
 The hop stops writing the shared proof the moment this lands, so every module

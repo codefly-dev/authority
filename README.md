@@ -659,7 +659,7 @@ Legacy `hop/ENFORCEMENT=warn` configuration is refused with a reason.
 
 This run's hop fronts the console, whose one operation answers who the call is
 for. Run it from the playground workspace, `playground/`, which composes this
-repository's modules with the platform's stores and the directory's page:
+repository's modules with the platform's stores and the Directory service:
 
 ```bash
 cd playground
@@ -670,12 +670,18 @@ codefly run service console/api authority/edge authority/hop org-directory/direc
   --exclude-dependency documents/documents --exclude-workspace-configuration document-formats
 ```
 
-The playground composes the directory's module page, a role-gated target,
-behind the edge and the hop; the edge
-listens where `codefly endpoint authority/edge --type http` says. The document
-store it also composes needs its format converters and a generated cursor key
-this environment does not declare, so the run above leaves it out; routing
-it again is the next step for the playground.
+The edge listens where `codefly endpoint authority/edge --type http` says.
+The playground seats people on the Directory page target and routes its API
+through the hop. [The scenario](libraries/scenario/go/playground/authority_test.go)
+checks the session and the `GetEmployees` call for Dana (admin), Carol (user)
+and Bob (no role). The command above excludes the document service and format
+converters.
+
+[This edge configuration](playground/configurations/local/edge.env) has no
+`FRONTEND`. It serves sign-in and session requests, but a browser request to
+`/` returns 404. The `/api/solutions/<alias>/proxy/_browser/` prefix routes
+procedure calls. Use the Directory module's own playground for its rendered
+page. A successful API scenario here establishes no browser coverage.
 
 The repository root is the authority module's own workspace and carries no run
 configuration. A module's checkout root provides its configuration groups to
@@ -1099,12 +1105,17 @@ What the file records now, written from it and never by hand:
 | 2 | `libraries/delivery/go` | `libraries/delivery/go/v0.1.0` | nothing: its tree is the one the released version carries |
 | 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.2.0` | nothing: its tree is the one the released version carries |
 | 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.6.0` | nothing: its tree is the one the released version carries |
-| 5 | `libraries/hop/go` | `libraries/hop/go/v0.6.0` | nothing: its tree is the one the released version carries |
+| 5 | `libraries/hop/go` | `libraries/hop/go/v0.6.0` | `libraries/hop/go/v0.6.1`: regression coverage for issuer replacement after a failed readiness poll |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.7.0` | nothing: its tree is the one the released version carries |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.7.0` | `libraries/authority-core/go/v0.7.1`: builds against the hop with the issuer replacement regression |
 | 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.4.1` | nothing: its tree is the one the released version carries |
 
-No tag is to come: every library's tree is the one its released version carries.
+Tags to push after the merge, in this order, each only once every one above it exists:
+
+1. `libraries/hop/go/v0.6.1`
+2. `libraries/authority-core/go/v0.7.1`
+
+Then the record, at once and before any other pull request merges: in `docs/release-order.json` each of these becomes `released` (with `next` equal to it, its `carries` removed and its `tree` recorded), and this account is written again from it (`go run ./cmd/releaseorder -write` in `tools/packagegate`). From the first tag pushed until that pull request lands, the package gate fails every pull request, on purpose: a version recorded as to come is a tag already (`TestTheVersionsTheReleaseOrderNamesAreHeldToTheRepositorysTags`). So the tags are pushed when nothing else is waiting to merge, and the record is the next thing merged; a pull request open meanwhile is rebased on it.
 <!-- release-order:end -->
 
 Once a tag is pushed, `released` is set to it in the file (and `carries`

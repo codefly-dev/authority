@@ -259,3 +259,48 @@ func TestReadinessPollingIsNonblockingSingleFlightAndRecoversFromInitialOutage(t
 		t.Fatalf("polls did not share one recovery read: ready=%v reads=%d", v.Ready(), source.count())
 	}
 }
+
+// A local issuer restart replaces its Work Context key even when the hop
+// keeps its admission key. A failed read just before restart consumes the
+// retry budget. Neither Ready nor the age of the last successful publication
+// alone proves the replacement is known. Only polls drive recovery here.
+func TestReadyRecoversIssuerReplacementAfterFailedPoll(t *testing.T) {
+	before, after := newSigner("before"), newSigner("after")
+	source := &keys{literalResponse: true, response: readinessPublication(before, publishedHop("proof"))}
+	v, clock := readinessVerifier(t, source, false)
+
+	source.set(nil, errors.New("issuer offline"), nil)
+	clock.Add(int64(admissionMaxAge + time.Nanosecond))
+	v.Ready()
+	settled(v)
+	if !v.Ready() || v.KeysError() == nil || source.count() != 2 {
+		t.Fatal("failed refresh must leave the recent cached publication available")
+	}
+
+	source.set(readinessPublication(after, publishedHop("proof")), nil, nil)
+	clock.Add(int64(keyRetry - time.Nanosecond))
+	if !v.Ready() || source.count() != 2 {
+		t.Fatal("poll inside the failed read's retry interval must use cached trust")
+	}
+	clock.Add(1)
+	v.Ready()
+	settled(v)
+	if !v.Ready() || v.KeysError() != nil || source.count() != 3 {
+		t.Fatal("readiness polling alone did not recover the new publication")
+	}
+
+	// No request warmed the cache. The first one must pass on the new
+	// publication, and the withdrawn key must be refused with a fresh stamp.
+	check := func(s signer) error {
+		md := forwarded(t, s.issue(t, v.now(), "documents"), "proof", "")
+		_, err := v.Verify(t.Context(), md, "/test.Service/Read")
+		return err
+	}
+	if err := check(after); err != nil {
+		t.Fatalf("first request after poll recovery: %v", err)
+	}
+	requireReadinessReason(t, check(before), refusal.UnknownKey)
+	if source.count() != 3 {
+		t.Fatal("a request drove an extra key read")
+	}
+}
