@@ -485,6 +485,14 @@ for an unknown admission signer does not cover that case. Keep the first
 request as the recovery check. A later successful request measures eventual
 recovery. See [the rotation test](go/fixture_test.go).
 
+A failed key read also starts the retry interval. The Go regression
+[`TestReadyRecoversIssuerReplacementAfterFailedPoll`](go/readiness_test.go)
+uses a clock to cover that window without sending a warmup request. It
+checks that the next eligible readiness poll installs the replacement
+publication, then the first stamped call succeeds and a token signed by
+the withdrawn key is refused. The test observes completion inside the
+verifier. A coordinator cannot infer that completion from elapsed time.
+
 ### Adoption order
 
 The hop stops writing the shared proof the moment this lands, so every module
