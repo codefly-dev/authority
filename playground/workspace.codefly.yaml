@@ -2,13 +2,18 @@ name: authority-playground
 layout: modules
 # The authority playground: the authority module, its console, the platform's
 # stores and the directory's page, run with no saas.
-# The stores resolve from their git tags, unverified by declaration, as the
-# platform composes them; a local run selects a checkout through the overlay.
+# Git commit pins select validation checkouts. The standalone Directory
+# web module uses its own checkout without the extraction qualification service.
 module-resolution:
     documents: git
     records: git
     org-directory: git
+    directory-playground: git
 modules:
+    - name: directory-playground
+      source: obin-ai/module-directory
+      module: playground-ui/modules/directory-playground
+      version: "2ad8ba040bec5504495207c61ede03b499a78f6b"
     - name: authority-playground
     - name: authority
       path: ../modules/authority
