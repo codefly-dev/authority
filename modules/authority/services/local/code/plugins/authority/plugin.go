@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/codefly-dev/authority/libraries/solutionhost/go"
 	"github.com/codefly-dev/core/workcontext"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
@@ -30,7 +31,8 @@ import (
 // Plugin registers the authority service.
 type Plugin struct {
 	authorityv1.UnimplementedAuthorityServiceServer
-	Issuer *issuer.Issuer
+	Issuer   *issuer.Issuer
+	Verifier *solutionhost.Verifier
 }
 
 // Name is the plugin's identifier.
@@ -280,4 +282,4 @@ func Status(err error) error {
 }
 
 // New is the registry's constructor: the plugin over what Configure wired.
-func New() framework.Plugin { return &Plugin{Issuer: wiring.Issuer()} }
+func New() framework.Plugin { return &Plugin{Issuer: wiring.Issuer(), Verifier: wiring.Verifier()} }

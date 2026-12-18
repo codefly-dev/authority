@@ -27,6 +27,7 @@ type Store struct {
 	teams         map[string]map[string]bool          // organization → team id
 	modules       map[string]domain.Module            // name
 	installations map[string]domain.Installation
+	apps          map[string]domain.AppPolicy
 	grants        map[string][]domain.RoleGrant
 	revisions     map[string]uint64
 	personEpochs  map[string]uint64
@@ -66,8 +67,8 @@ type Store struct {
 // New is an empty store.
 func New() *Store {
 	return &Store{
-		epoch: uuid.New(),
-		orgs:  map[string]domain.Organization{}, people: map[string]map[string]domain.Person{},
+		epoch: uuid.New(), apps: map[string]domain.AppPolicy{},
+		orgs: map[string]domain.Organization{}, people: map[string]map[string]domain.Person{},
 		modules: map[string]domain.Module{}, installations: map[string]domain.Installation{}, grants: map[string][]domain.RoleGrant{},
 		revisions: map[string]uint64{}, personEpochs: map[string]uint64{}, grantEpochs: map[string]uint64{},
 		ownerAware: map[string]uint64{}, delegations: map[string]domain.Delegation{}, tombstones: map[string]domain.Tombstone{},
@@ -140,6 +141,7 @@ func (s *Store) Write(ctx context.Context, fn func(authority.Tx) error) (err err
 type state struct {
 	modules         map[string]domain.Module
 	installations   map[string]domain.Installation
+	apps            map[string]domain.AppPolicy
 	grants          map[string][]domain.RoleGrant
 	revisions       map[string]uint64
 	personEpochs    map[string]uint64
@@ -163,7 +165,7 @@ func (s *Store) snapshot() state {
 	for id, g := range s.grants {
 		grants[id] = slices.Clone(g)
 	}
-	return state{modules: maps.Clone(s.modules), installations: maps.Clone(s.installations), grants: grants,
+	return state{apps: maps.Clone(s.apps), modules: maps.Clone(s.modules), installations: maps.Clone(s.installations), grants: grants,
 		revisions: maps.Clone(s.revisions), personEpochs: maps.Clone(s.personEpochs), grantEpochs: maps.Clone(s.grantEpochs),
 		ownerAware: maps.Clone(s.ownerAware), delegations: maps.Clone(s.delegations), tombstones: maps.Clone(s.tombstones), clients: maps.Clone(s.clients),
 		approved: maps.Clone(s.approved), views: maps.Clone(s.views), suspensions: maps.Clone(s.suspensions), suspensionOrder: s.suspensionOrder,
@@ -171,6 +173,7 @@ func (s *Store) snapshot() state {
 }
 
 func (s *Store) restore(b state) {
+	s.apps = b.apps
 	s.modules, s.installations, s.grants, s.revisions = b.modules, b.installations, b.grants, b.revisions
 	s.personEpochs, s.grantEpochs, s.ownerAware, s.delegations = b.personEpochs, b.grantEpochs, b.ownerAware, b.delegations
 	s.tombstones = b.tombstones
@@ -209,6 +212,7 @@ func (s *Store) DeleteTeam(organization, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sequence++
+	s.dropAppTeam(organization, id)
 	delete(s.teams[organization], id)
 }
 
@@ -431,6 +435,14 @@ func (t tx) Installations(org string) ([]domain.Installation, error) {
 
 func (t tx) PutInstallation(i domain.Installation) error {
 	t.mustWrite()
+	if p, protected := t.s.apps[i.ID]; protected {
+		if p.Organization != i.Organization || p.Target != i.Target || i.Revision < p.Revision {
+			return authority.ErrConflict
+		}
+		if i.Status == domain.Revoked {
+			delete(t.s.apps, i.ID)
+		}
+	}
 	t.s.installations[i.ID] = cloneInstallation(i)
 	return nil
 }

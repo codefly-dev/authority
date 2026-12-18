@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 )
 
@@ -86,7 +87,12 @@ func (s *State) EndSession(id string) error {
 	return nil
 }
 
-// GrantEpoch is the grant epoch of who the open session id names acts as: a
+// SessionAccess returns current directory teams and the grant epoch together.
+// Session.Teams was captured at sign-in. A membership change commits to the
+// store before the fixture directory follows, so neither copy is current.
+// Casts still expose only their selected team on the wire.
+//
+// The grant epoch is a
 // digest of what the core answers that session holds now. It covers the
 // person as this host's directory reads them (organisation roles and teams),
 // each installation the session holds a role on (through its role view or
@@ -97,14 +103,19 @@ func (s *State) EndSession(id string) error {
 // an installation is made, upgraded or ended; it is the same while none of
 // that changed. A session the core refuses to read (a cast that no longer
 // holds) holds nothing, and its epoch says so.
-func (s *State) GrantEpoch(ctx context.Context, id string) (string, error) {
+func (s *State) SessionAccess(ctx context.Context, id string) ([]string, string, error) {
 	caller, err := s.Caller(id)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
-	s.mu.RLock()
-	p := s.people[caller.ID]
-	s.mu.RUnlock()
+	var p domain.Person
+	if err := s.store.Read(ctx, func(tx authority.Tx) error {
+		member, err := tx.Member(caller.Organization, caller.ID)
+		p.Roles, p.Teams = slices.Clone(member.Roles), slices.Clone(member.Teams)
+		return err
+	}); err != nil {
+		return nil, "", err
+	}
 	h := sha256.New()
 	fmt.Fprintf(h, "person %q at %q roles %q teams %q\n", caller.ID, caller.Organization, slices.Sorted(slices.Values(p.Roles)), slices.Sorted(slices.Values(p.Teams)))
 	generation := func(target string) uint64 {
@@ -114,19 +125,19 @@ func (s *State) GrantEpoch(ctx context.Context, id string) (string, error) {
 	held, err := s.svc.HeldInstallations(ctx, caller, caller.Organization)
 	if _, refused := domain.CodeOf(err); refused {
 		fmt.Fprintf(h, "refused\n")
-		return fmt.Sprintf("sha256:%x", h.Sum(nil)), nil
+		return p.Teams, fmt.Sprintf("sha256:%x", h.Sum(nil)), nil
 	} else if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	for _, i := range held {
 		fmt.Fprintf(h, "held %q revision %d generation %d roles %q\n", i.Installation.ID, i.Installation.Revision, generation(i.Installation.Target), i.Roles)
 	}
 	composed, err := s.svc.ComposedInstallations(ctx, caller, caller.Organization)
 	if _, refused := domain.CodeOf(err); err != nil && !refused {
-		return "", err
+		return nil, "", err
 	}
 	for _, i := range composed {
 		fmt.Fprintf(h, "composed %q revision %d generation %d\n", i.ID, i.Revision, generation(i.Target))
 	}
-	return fmt.Sprintf("sha256:%x", h.Sum(nil)), nil
+	return p.Teams, fmt.Sprintf("sha256:%x", h.Sum(nil)), nil
 }

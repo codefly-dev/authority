@@ -113,8 +113,8 @@ const file_api_proto_rawDesc = "" +
 	"\aversion\x18\x01 \x01(\tR\aversion2t\n" +
 	"\fLocalService\x12d\n" +
 	"\aVersion\x12\".authority.local.v1.VersionRequest\x1a#.authority.local.v1.VersionResponse\"\x10\x82\xd3\xe4\x93\x02\n" +
-	"\x12\b/versionB\xc8\x01\n" +
-	"\x16com.authority.local.v1B\bApiProtoP\x01Z:github.com/codefly-dev/cli/pkg/builder/clients/api;localv1\xa2\x02\x03ALX\xaa\x02\x12Authority.Local.V1\xca\x02\x12Authority\\Local\\V1\xe2\x02\x1eAuthority\\Local\\V1\\GPBMetadata\xea\x02\x14Authority::Local::V1b\x06proto3"
+	"\x12\b/versionB\xcb\x01\n" +
+	"\x16com.authority.local.v1B\bApiProtoP\x01Z=github.com/codefly-dev/cli/pkg/builder/clients/client;localv1\xa2\x02\x03ALX\xaa\x02\x12Authority.Local.V1\xca\x02\x12Authority\\Local\\V1\xe2\x02\x1eAuthority\\Local\\V1\\GPBMetadata\xea\x02\x14Authority::Local::V1b\x06proto3"
 
 var (
 	file_api_proto_rawDescOnce sync.Once

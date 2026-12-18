@@ -46,6 +46,9 @@ func TestAFixtureTeamsMembersAreChangedByTheOrganisationsAdministratorAlone(t *t
 		if err != nil {
 			t.Fatal(err)
 		}
+		if want := teams(); !slices.Equal(current.GetTeamIds(), want) {
+			t.Fatalf("same session lists teams %q, current membership is %q", current.GetTeamIds(), want)
+		}
 		return current.GetGrantEpoch()
 	}
 	if !slices.Contains(teams(), "finance") {

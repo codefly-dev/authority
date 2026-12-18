@@ -79,3 +79,45 @@ func (c *client) solutionTools(t *testing.T, ctx context.Context, fixture Fixtur
 		c.must(t, ctx, "host.authority.v1.AuthorityService", "Check", map[string]any{"token": str(child, "token"), "audience": f.Audience, "method": f.Method})
 	}
 }
+
+// A prepared tool and its runnable endpoint share the same operation binding.
+// Resolving the destination from the binding must preserve the selected IDs,
+// even if the caller never names the audience on the wire.
+const caseToolEndpoint = "a tool and its bound endpoint preserve the same owner, resource selection and action"
+
+func (c *client) toolEndpoint(t *testing.T, ctx context.Context, fixture Fixture) {
+	if fixture.SolutionTools == nil {
+		t.Fatal("missing module-to-solution tool fixture")
+	}
+	f := *fixture.SolutionTools
+	owner := c.solutionOwner(t, ctx, fixture, f.Audience)
+	person := c.must(t, ctx, sessionService, "SignIn", map[string]any{"fixture_token": f.Token})
+	root := c.must(t, as(ctx, person), authorityService, "Issue", map[string]any{"person": map[string]any{}, "audience": f.Module, "operation_binding_id": f.Binding})
+	req := map[string]any{"parent_token": str(root, "token"), "actor": map[string]any{"credential": f.Credential}, "operation_binding_id": f.Binding}
+	ids := []string{"selected"}
+	req["scopes"] = []any{ownedBy(scopeAsk(f.Kind, []string{f.Action}, ids), owner)}
+	for _, explicit := range []bool{false, true} {
+		if explicit {
+			req["audience"] = f.Audience
+		}
+		child := c.must(t, ctx, authorityService, "Issue", req)
+		wc := msg(child, "context")
+		if str(wc, "audience") != f.Audience || str(wc, "tenant_id") != fixture.Organization || str(wc, "owner_principal_id") != str(person, "person_id") {
+			t.Fatal("child lost person, tenant or binding destination")
+		}
+		exactScopeOwnedBy(t, wc, f.Kind, []string{f.Action}, ids, owner)
+		c.must(t, ctx, authorityService, "Check", map[string]any{"token": str(child, "token"), "audience": f.Audience, "method": f.Method})
+	}
+	for _, wrong := range []map[string]any{
+		{"audience": f.Module},
+		{"scopes": []any{ownedBy(map[string]any{"resource_kind": f.Kind, "actions": []any{f.Action, "undeclared"}}, owner)}},
+		{"scopes": []any{ownedBy(map[string]any{"resource_kind": f.Kind, "actions": []any{f.Action}}, "another-owner")}},
+	} {
+		probe := clone(req)
+		for k, v := range wrong {
+			probe[k] = v
+		}
+		_, err := c.call(ctx, authorityService, "Issue", probe)
+		denied(t, "tool calling outside the reviewed binding", err, codes.PermissionDenied)
+	}
+}

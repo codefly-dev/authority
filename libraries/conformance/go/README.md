@@ -11,6 +11,35 @@ source compatibility. Refusal assertions check the public code and named
 reason; the comparison records the complete returned reason, including any
 implementation prefix.
 
+## App and operation checks
+
+The same cases run against local Authority and Accounts. The suite signs
+deliveries, issues real credentials and calls the public RPCs. For example,
+giving someone read on source A and invoke on source B must never authorize
+invoking A. These tests cover authorization at the service boundary. A
+provider still needs to enforce ownership when it loads the selected object.
+
+| Profile | Cases | What the suite checks |
+| --- | ---: | --- |
+| [installations](delegation_operations.go) | 3 | Direct, bound and delegated requests preserve the resource and method, keep grants on separate objects apart and stop after role withdrawal. |
+| [installations](solution_tools.go) | 1 | A tool and its bound endpoint agree on the owner, selected resource and action. |
+| [apps](delegation_apps.go) | 4 | Activation closes earlier paths, only admitted calls support lookup, team changes take effect, and reinstall invalidates the old approval. |
+
+To claim `apps`, include `core` and `installations`. Supply the host's edge
+credential, delivery signers and `Fixture.Apps`. Its `AppFixture` names a
+non-administrator's `MemberToken`, a current `Team` and a `SetMember` callback
+that changes membership through the host. Missing fixtures fail the claim.
+
+1. Call `AppAccess` through the edge with a personal session. Pass the reviewed
+   `installation_revision`, policy revision and candidate digest to
+   `ChangeAppAccess` for activation. Reinstalling the identical release still
+   requires a new review and fresh team grants.
+2. Call `IssueForApp` as a team member. Admission checks the signed method.
+   A suspended app, a different app or a removed membership must fail.
+3. After admission the authenticated destination can repeat `Current` to
+   resolve the installation and namespace. It cannot admit the call twice.
+   Revocation also stops lookup.
+
 ## Isolated parallel runs
 
 Use `RunParallel(t, factory)` for the shared `Run` scenarios. The factory is

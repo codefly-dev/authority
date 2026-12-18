@@ -161,6 +161,9 @@ type ModuleManifest struct {
 	// Solutions only, optional.
 	Group *SolutionGroup `yaml:"group,omitempty" json:"group,omitempty"`
 
+	// Apps lists the hosted views and read calls selected by the solution owner.
+	Apps []SolutionApp `yaml:"apps,omitempty" json:"apps,omitempty"`
+
 	// Frontend is the page and client surfaces the instance contributes,
 	// including the generated payload identity. Optional.
 	Frontend *Frontend `yaml:"frontend,omitempty" json:"frontend,omitempty"`
@@ -451,7 +454,7 @@ func (manifest *ModuleManifest) Validate() error {
 		}{
 			{"workloads", len(manifest.Workloads) != 0}, {"endpoints", len(manifest.Endpoints) != 0},
 			{"authority", manifest.Authority != nil}, {"frontend", manifest.Frontend != nil},
-			{"group", manifest.Group != nil},
+			{"group", manifest.Group != nil}, {"apps", manifest.Apps != nil},
 		} {
 			if declared.present {
 				return fmt.Errorf("%w: binding %q is removed and declares %s; a withdrawal carries only its identity", ErrInvalid, manifest.Binding, declared.field)
@@ -473,7 +476,7 @@ func (manifest *ModuleManifest) Validate() error {
 			return err
 		}
 	}
-	return nil
+	return manifest.validateApps()
 }
 
 func (manifest *ModuleManifest) validateIdentity() error {
@@ -678,6 +681,7 @@ func (manifest *ModuleManifest) CanonicalBytes() ([]byte, error) {
 		return nil, err
 	}
 	normalized := *manifest
+	normalized.Apps = canonicalApps(manifest.Apps)
 	normalized.Workloads = slices.Clone(manifest.Workloads)
 	sort.Slice(normalized.Workloads, func(i, j int) bool { return normalized.Workloads[i].Service < normalized.Workloads[j].Service })
 	normalized.Endpoints = slices.Clone(manifest.Endpoints)

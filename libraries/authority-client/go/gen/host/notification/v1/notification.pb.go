@@ -314,8 +314,8 @@ const file_host_notification_v1_notification_proto_rawDesc = "" +
 	"\x13NotificationService\x12[\n" +
 	"\n" +
 	"NotifyUser\x12'.host.notification.v1.NotifyUserRequest\x1a$.host.notification.v1.NotifyResponse\x12e\n" +
-	"\x0fNotifyOrgAdmins\x12,.host.notification.v1.NotifyOrgAdminsRequest\x1a$.host.notification.v1.NotifyResponseB\xf7\x01\n" +
-	"\x18com.host.notification.v1B\x11NotificationProtoP\x01ZVgithub.com/codefly-dev/cli/pkg/builder/clients/api/host/notification/v1;notificationv1\xa2\x02\x03HNX\xaa\x02\x14Host.Notification.V1\xca\x02\x14Host\\Notification\\V1\xe2\x02 Host\\Notification\\V1\\GPBMetadata\xea\x02\x16Host::Notification::V1b\x06proto3"
+	"\x0fNotifyOrgAdmins\x12,.host.notification.v1.NotifyOrgAdminsRequest\x1a$.host.notification.v1.NotifyResponseB\xfa\x01\n" +
+	"\x18com.host.notification.v1B\x11NotificationProtoP\x01ZYgithub.com/codefly-dev/cli/pkg/builder/clients/client/host/notification/v1;notificationv1\xa2\x02\x03HNX\xaa\x02\x14Host.Notification.V1\xca\x02\x14Host\\Notification\\V1\xe2\x02 Host\\Notification\\V1\\GPBMetadata\xea\x02\x16Host::Notification::V1b\x06proto3"
 
 var (
 	file_host_notification_v1_notification_proto_rawDescOnce sync.Once

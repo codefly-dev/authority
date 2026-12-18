@@ -35,6 +35,7 @@ import (
 
 // Fixture is what the suite assumes the implementation seeded.
 type Fixture struct {
+	Apps *AppFixture // required by the apps profile
 	// Clock controls the real host clock in an isolated fixture. RunParallel
 	// supplies it; Run may set it when driving a host with an injected clock.
 	Clock *Clock
@@ -321,6 +322,10 @@ func (c *client) deliverPage(ctx context.Context, f Fixture, page *solutionhost.
 // deliverDeclaring delivers as deliverPage does, with dependencies as the
 // service dependencies core's signed manifest declares.
 func (c *client) deliverDeclaring(ctx context.Context, f Fixture, page *solutionhost.Frontend, alias, kind string, generation uint64, kinds []string, document map[string]any, skew uint64, dependencies []solutionhost.ServiceDependency, bindings ...solutionhost.AuthorityBinding) (protoreflect.Message, error) {
+	return c.deliverProjection(ctx, f, page, alias, kind, generation, kinds, document, skew, dependencies, nil, bindings...)
+}
+
+func (c *client) deliverProjection(ctx context.Context, f Fixture, page *solutionhost.Frontend, alias, kind string, generation uint64, kinds []string, document map[string]any, skew uint64, dependencies []solutionhost.ServiceDependency, apps []solutionhost.SolutionApp, bindings ...solutionhost.AuthorityBinding) (protoreflect.Message, error) {
 	if f.SignManifest == nil || f.DeliveryCredential == nil {
 		return nil, fmt.Errorf("composition requires a release signer and delivery workload credential")
 	}
@@ -342,7 +347,7 @@ func (c *client) deliverDeclaring(ctx context.Context, f Fixture, page *solution
 		Release:   solutionhost.Release{Publisher: "conformance", Name: alias, Version: "0.1.0"},
 		Workloads: []solutionhost.Workload{{Service: alias, Container: "app"}},
 		Authority: &solutionhost.Authority{Principal: alias, ResourceKinds: kinds},
-		Frontend:  page,
+		Frontend:  page, Apps: apps,
 	}
 	if len(bindings) > 0 {
 		manifest.Authority.Bindings = bindings
@@ -447,6 +452,9 @@ func run(t *testing.T, c *client, f Fixture) {
 	c.killSwitches(t, ctx, f)
 	c.delegationRevocation(t, ctx, f)
 	c.delegationCases(t, ctx, f)
+	c.operationCases(t, ctx, f)
+	c.run(t, f, caseToolEndpoint, func(t *testing.T, c *client, f Fixture) { c.toolEndpoint(t, ctx, f) })
+	c.appCases(t, ctx, f)
 	c.unattended(t, ctx, f)
 	c.hostServices(t, ctx, f)
 	c.enforcement(t, ctx, f)

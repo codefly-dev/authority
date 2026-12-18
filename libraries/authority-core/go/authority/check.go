@@ -24,7 +24,7 @@ import (
 // roles, is refused (ownSession): no issuance makes one, and an organisation
 // role admits none.
 func (s *Service) Check(ctx context.Context, token, audience string) (*workcontext.Verified, uint64, error) {
-	verified, revision, err := s.check(ctx, token, audience)
+	verified, revision, err := s.check(ctx, token, audience, "")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -34,8 +34,8 @@ func (s *Service) Check(ctx context.Context, token, audience string) (*workconte
 // check is Check that, when it refuses a capability that verified, still
 // answers that capability beside the refusal: what a decision told to the
 // host names as proven.
-func (s *Service) check(ctx context.Context, token, audience string) (*workcontext.Verified, uint64, error) {
-	verified, err := s.verifyPresented(ctx, token, audience)
+func (s *Service) check(ctx context.Context, token, audience, method string) (*workcontext.Verified, uint64, error) {
+	verified, err := s.verifyPresented(ctx, token, audience, method)
 	if errors.Is(err, workcontext.ErrRevoked) && verified == nil {
 		// Verified up to the revocation: name an owner-aware withdrawal,
 		// which core reports as a binding incarnation that moved.
@@ -95,12 +95,18 @@ func (s *Service) check(ctx context.Context, token, audience string) (*workconte
 func (s *Service) CheckMethod(ctx context.Context, token, audience, method string, advisory bool) (verified *workcontext.Verified, revision uint64, refusal error, err error) {
 	var proven *workcontext.Verified
 	verified, revision, refusal, err = s.checkMethod(ctx, token, audience, method, advisory, &proven)
-	if s.cfg.Decisions == nil {
-		return verified, revision, refusal, err
+	if s.cfg.Decisions != nil {
+		d := Decision{ID: decisionID(ctx), Kind: DecisionCheck, Audience: audience, Method: method, Advisory: err == nil && refusal != nil}
+		if failed := s.checked(ctx, &d, token, proven, cmp.Or(err, refusal)); failed != nil {
+			return nil, 0, nil, failed
+		}
 	}
-	d := Decision{ID: decisionID(ctx), Kind: DecisionCheck, Audience: audience, Method: method, Advisory: err == nil && refusal != nil}
-	if failed := s.checked(ctx, &d, token, proven, cmp.Or(err, refusal)); failed != nil {
-		return nil, 0, nil, failed
+	// A spent nonce alone is insufficient: method or policy admission could
+	// have failed after verification. Remember only a successful exact check.
+	if err == nil && refusal == nil && verified != nil && isAppTask(verified.Context()) {
+		if e := s.recordAppAdmission(ctx, verified, method); e != nil {
+			return nil, 0, nil, e
+		}
 	}
 	return verified, revision, refusal, err
 }
@@ -123,7 +129,7 @@ func (s *Service) checkMethod(ctx context.Context, token, audience, method strin
 		}
 		return verified, revision, nil, err
 	}
-	verified, revision, err = s.check(ctx, token, audience)
+	verified, revision, err = s.check(ctx, token, audience, method)
 	*proven = verified
 	if err != nil {
 		return nil, 0, nil, err
@@ -182,7 +188,7 @@ func (s *Service) listResources(ctx context.Context, token, audience, kind, acti
 	if audience == "" || kind == "" || action == "" {
 		return nil, domain.Refuse("a resource question names the audience, a kind and an action")
 	}
-	verified, _, err := s.check(ctx, token, audience)
+	verified, _, err := s.check(ctx, token, audience, "")
 	*proven = verified
 	if err != nil {
 		return nil, err

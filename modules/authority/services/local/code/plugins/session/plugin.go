@@ -76,11 +76,14 @@ func (p *Plugin) SignIn(ctx context.Context, req *sessionv1.SignInRequest) (*ses
 // wire is a session as the interface answers it: when it ends on its own, and
 // the grant epoch of what it holds now.
 func (p *Plugin) wire(ctx context.Context, sess state.Session, bearer string) (*sessionv1.Session, error) {
-	epoch, err := p.State.GrantEpoch(ctx, sess.ID)
+	teams, epoch, err := p.State.SessionAccess(ctx, sess.ID)
 	if err != nil {
 		return nil, authorityplugin.Status(err)
 	}
-	out := &sessionv1.Session{PersonDisplayName: sess.PersonDisplayName, OrganizationDisplayName: sess.OrganizationDisplayName, SessionId: sess.ID, PersonId: sess.Person, OrganizationId: sess.Organization, Roles: sess.Roles, TeamIds: sess.Teams, Bearer: bearer, CastTeamId: sess.CastTeam,
+	if sess.CastTeam != "" {
+		teams = []string{sess.CastTeam}
+	}
+	out := &sessionv1.Session{PersonDisplayName: sess.PersonDisplayName, OrganizationDisplayName: sess.OrganizationDisplayName, SessionId: sess.ID, PersonId: sess.Person, OrganizationId: sess.Organization, Roles: sess.Roles, TeamIds: teams, Bearer: bearer, CastTeamId: sess.CastTeam,
 		ExpiresAtUnix: sess.ExpiresAt.Unix(), GrantEpoch: epoch}
 	for _, id := range slices.Sorted(maps.Keys(sess.RoleView)) {
 		out.RoleView = append(out.RoleView, &sessionv1.RoleViewEntry{InstallationId: id, Roles: sess.RoleView[id]})

@@ -6,8 +6,8 @@ import (
 	"github.com/codefly-dev/core/wire"
 )
 
-// A rule is one refusal over an optional block of the manifest — the frontend
-// or the group. A NODE rule runs over the block's node of the YAML tree before
+// A rule is one refusal over an optional block of the manifest. A NODE
+// rule runs over the block's node of the YAML tree before
 // the typed decoder sees it, because yaml repairs what it cannot represent (a
 // number in another base, an absent field read as zero); a MODEL rule runs
 // over the decoded manifest. A rule runs only when its block is present.
@@ -22,10 +22,12 @@ type rule struct {
 const (
 	sectionFrontend = "frontend"
 	sectionGroup    = "group"
+	sectionApps     = "apps"
 )
 
 func rules() []rule {
 	all := append(frontendNodeRules(), groupNodeRules()...)
+	all = append(all, rule{name: "app-string-fields", section: sectionApps, node: checkAppValues})
 	all = append(all, frontendModelRules()...)
 	return append(all, groupModelRules()...)
 }

@@ -1340,6 +1340,15 @@ func installationIn(tx Tx, organization, installationID string) (domain.Installa
 // revoke disables inst: its revision and its organization's authorization
 // revision both move, and its grants are cleared.
 func (s *Service) revoke(tx Tx, inst domain.Installation) error {
+	if apps, ok := underOverlay(tx).(AppTx); ok {
+		if _, err := apps.AppPolicy(inst.Organization, inst.ID); err == nil {
+			if err := apps.DeleteAppPolicy(inst.Organization, inst.ID); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+	}
 	inst.Owned = nil
 	inst.Status = domain.Revoked
 	inst.Revision++

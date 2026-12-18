@@ -35,6 +35,21 @@ class AuthorityServiceStub(object):
         Args:
             channel: A grpc.Channel.
         """
+        self.AppAccess = channel.unary_unary(
+                '/host.authority.v1.AuthorityService/AppAccess',
+                request_serializer=host_dot_authority_dot_v1_dot_authority__pb2.AppAccessRequest.SerializeToString,
+                response_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.AppAccessResponse.FromString,
+                _registered_method=True)
+        self.ChangeAppAccess = channel.unary_unary(
+                '/host.authority.v1.AuthorityService/ChangeAppAccess',
+                request_serializer=host_dot_authority_dot_v1_dot_authority__pb2.ChangeAppAccessRequest.SerializeToString,
+                response_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.AppAccessResponse.FromString,
+                _registered_method=True)
+        self.IssueForApp = channel.unary_unary(
+                '/host.authority.v1.AuthorityService/IssueForApp',
+                request_serializer=host_dot_authority_dot_v1_dot_authority__pb2.IssueForAppRequest.SerializeToString,
+                response_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.IssueForAppResponse.FromString,
+                _registered_method=True)
         self.Issue = channel.unary_unary(
                 '/host.authority.v1.AuthorityService/Issue',
                 request_serializer=host_dot_authority_dot_v1_dot_authority__pb2.IssueRequest.SerializeToString,
@@ -110,6 +125,26 @@ class AuthorityServiceStub(object):
 class AuthorityServiceServicer(object):
     """AuthorityService is implemented by the host (accounts) and by the local authority.
     """
+
+    def AppAccess(self, request, context):
+        """The edge asks about one installation, changes one reviewed policy or
+        obtains a single-use credential for one signed, callable app action.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ChangeAppAccess(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def IssueForApp(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def Issue(self, request, context):
         """Issue signs a Work Context for one owner shape, one audience and the scopes
@@ -331,6 +366,21 @@ class AuthorityServiceServicer(object):
 
 def add_AuthorityServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'AppAccess': grpc.unary_unary_rpc_method_handler(
+                    servicer.AppAccess,
+                    request_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.AppAccessRequest.FromString,
+                    response_serializer=host_dot_authority_dot_v1_dot_authority__pb2.AppAccessResponse.SerializeToString,
+            ),
+            'ChangeAppAccess': grpc.unary_unary_rpc_method_handler(
+                    servicer.ChangeAppAccess,
+                    request_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.ChangeAppAccessRequest.FromString,
+                    response_serializer=host_dot_authority_dot_v1_dot_authority__pb2.AppAccessResponse.SerializeToString,
+            ),
+            'IssueForApp': grpc.unary_unary_rpc_method_handler(
+                    servicer.IssueForApp,
+                    request_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.IssueForAppRequest.FromString,
+                    response_serializer=host_dot_authority_dot_v1_dot_authority__pb2.IssueForAppResponse.SerializeToString,
+            ),
             'Issue': grpc.unary_unary_rpc_method_handler(
                     servicer.Issue,
                     request_deserializer=host_dot_authority_dot_v1_dot_authority__pb2.IssueRequest.FromString,
@@ -412,6 +462,87 @@ def add_AuthorityServiceServicer_to_server(servicer, server):
 class AuthorityService(object):
     """AuthorityService is implemented by the host (accounts) and by the local authority.
     """
+
+    @staticmethod
+    def AppAccess(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/host.authority.v1.AuthorityService/AppAccess',
+            host_dot_authority_dot_v1_dot_authority__pb2.AppAccessRequest.SerializeToString,
+            host_dot_authority_dot_v1_dot_authority__pb2.AppAccessResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ChangeAppAccess(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/host.authority.v1.AuthorityService/ChangeAppAccess',
+            host_dot_authority_dot_v1_dot_authority__pb2.ChangeAppAccessRequest.SerializeToString,
+            host_dot_authority_dot_v1_dot_authority__pb2.AppAccessResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def IssueForApp(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/host.authority.v1.AuthorityService/IssueForApp',
+            host_dot_authority_dot_v1_dot_authority__pb2.IssueForAppRequest.SerializeToString,
+            host_dot_authority_dot_v1_dot_authority__pb2.IssueForAppResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def Issue(request,

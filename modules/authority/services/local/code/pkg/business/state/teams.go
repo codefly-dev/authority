@@ -91,7 +91,9 @@ func (s *State) SeatRoleTeams(ctx context.Context) ([]string, error) {
 				s.mu.Unlock()
 			}
 			for _, id := range people {
-				s.seat(id, inst.Organization, teams[role])
+				if err := s.seat(ctx, id, inst.Organization, teams[role]); err != nil {
+					return nil, fmt.Errorf("fixture: seat %s on %s: %w", id, teams[role], err)
+				}
 			}
 			if !granted {
 				// Decided as an administrator's grant is; one that stands is left.
@@ -119,17 +121,18 @@ func (s *State) SeatRoleTeams(ctx context.Context) ([]string, error) {
 
 // seat puts person in team in this host's directory, if they are a member of
 // org and not seated already; the core reads membership at each decision.
-func (s *State) seat(person, org, team string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *State) seat(ctx context.Context, person, org, team string) error {
+	s.mu.RLock()
 	p, ok := s.people[person]
 	// A team a group feeds holds the provider's people and no others.
-	if !ok || p.Organization != org || slices.Contains(p.Teams, team) || s.groupFedLocked(org, team) {
-		return
+	eligible := ok && p.Organization == org && !s.groupFedLocked(org, team)
+	s.mu.RUnlock()
+	if !eligible {
+		return nil
 	}
-	p.Teams = append(slices.Clone(p.Teams), team)
-	s.people[person] = p
-	s.store.PutPerson(domain.Person{ID: p.ID, Organization: p.Organization, Roles: slices.Clone(p.Roles), Teams: slices.Clone(p.Teams)})
+	// Merge into the current store row. Replacing it from the directory
+	// snapshot can resurrect a revocation that committed during seating.
+	return s.JoinTeam(ctx, person, team)
 }
 
 // keepStandingLocked records what a fixture row seats: a row standing for

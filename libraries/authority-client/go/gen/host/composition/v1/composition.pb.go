@@ -1123,8 +1123,8 @@ const file_host_composition_v1_composition_proto_rawDesc = "" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x14\n" +
 	"\x05order\x18\x02 \x01(\x05R\x05order2|\n" +
 	"\x12CompositionService\x12f\n" +
-	"\rApplyManifest\x12).host.composition.v1.ApplyManifestRequest\x1a*.host.composition.v1.ApplyManifestResponseB\xef\x01\n" +
-	"\x17com.host.composition.v1B\x10CompositionProtoP\x01ZTgithub.com/codefly-dev/cli/pkg/builder/clients/api/host/composition/v1;compositionv1\xa2\x02\x03HCX\xaa\x02\x13Host.Composition.V1\xca\x02\x13Host\\Composition\\V1\xe2\x02\x1fHost\\Composition\\V1\\GPBMetadata\xea\x02\x15Host::Composition::V1b\x06proto3"
+	"\rApplyManifest\x12).host.composition.v1.ApplyManifestRequest\x1a*.host.composition.v1.ApplyManifestResponseB\xf2\x01\n" +
+	"\x17com.host.composition.v1B\x10CompositionProtoP\x01ZWgithub.com/codefly-dev/cli/pkg/builder/clients/client/host/composition/v1;compositionv1\xa2\x02\x03HCX\xaa\x02\x13Host.Composition.V1\xca\x02\x13Host\\Composition\\V1\xe2\x02\x1fHost\\Composition\\V1\\GPBMetadata\xea\x02\x15Host::Composition::V1b\x06proto3"
 
 var (
 	file_host_composition_v1_composition_proto_rawDescOnce sync.Once

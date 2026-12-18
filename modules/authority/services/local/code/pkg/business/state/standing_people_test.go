@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
+	"github.com/codefly-dev/authority/libraries/authority-core/go/decide"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 
@@ -37,6 +38,46 @@ func TestAuthorityMatrixFixtureIdentities(t *testing.T) {
 		if !reflect.DeepEqual(got, w) {
 			t.Fatalf("person %d = %+v, want %+v", i, got, w)
 		}
+	}
+}
+
+func TestSeatingAnotherTargetCannotRestoreRevokedAppTeam(t *testing.T) {
+	k := testkit.New(t)
+	ctx := t.Context()
+	c := caller(k, t, "dev-carol")
+	team := authority.ConventionalTeamName("wiki", state.UserRole)
+	if !slices.Contains(person(k, c.ID).Teams, team) {
+		t.Fatal("expected the user to start on the team")
+	}
+	// Seat another target after removal committed but before the fixture
+	// directory caught up. Only the store knows the person has left.
+	var restore func()
+	restore = k.State.WidenMembershipChange(func() {
+		restore()
+		page := state.Manifest{Name: "fresh", Principal: "fresh", Kind: "module", Generation: 1,
+			Page: true, InstallationRole: domain.NoInstallationRole,
+			ResourceKinds: []*basev1.WorkScopeV1{testkit.Scope("fresh.item", "read")}}
+		page.Roles = map[string][]*basev1.WorkScopeV1{
+			state.AdminRole: {testkit.Scope("fresh.item", "read")},
+			state.UserRole:  {testkit.Scope("fresh.item", "read")},
+		}
+		if _, err := k.State.ApplyManifest(page); err != nil {
+			t.Fatal(err)
+		}
+	})
+	defer restore()
+	if err := k.State.LeaveTeam(ctx, c.ID, team); err != nil {
+		t.Fatal(err)
+	}
+	teams, _, err := k.State.SessionAccess(ctx, c.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := decide.AppGrant{Organization: c.Organization, Solution: "wiki", App: "viewer", Team: team, Role: state.UserRole}
+	p := domain.Person{ID: c.ID, Organization: c.Organization, Teams: teams}
+	if !slices.Contains(teams, authority.ConventionalTeamName("fresh", state.UserRole)) ||
+		slices.Contains(teams, team) || decide.HeldAppRoles(p, "wiki", "viewer", []decide.AppGrant{grant}).User {
+		t.Fatalf("seating another target must preserve the revocation, got %v", teams)
 	}
 }
 

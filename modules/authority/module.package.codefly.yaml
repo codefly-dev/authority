@@ -26,7 +26,7 @@ services:
         kind: protobuf
         package: ""
         path: contracts/api/local/grpc/contract.binpb
-        digest: sha256:c2299f1a28653245c2a0529cba8d363869fc757e4dd58dc3d5c3d048c0f6ee54
+        digest: sha256:9aa76e40e40ef9c8ec63bab4d9d4ed881b6e2baf61704e6ee10b7ed190cf8fda
       - endpoint: rest
         kind: openapi
         package: api.proto

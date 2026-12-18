@@ -10,6 +10,15 @@ import "slices"
 // A case that delivers a manifest, reads or changes an installation, or
 // issues as an installation is Installations.
 var hostCases = map[string]Profile{
+	caseToolEndpoint:        Installations,
+	caseOperationPaths:      Installations,
+	caseOperationSplit:      Installations,
+	caseOperationWithdrawal: Installations,
+	caseAppsBoundary:        Apps,
+	caseAppsAdmission:       Apps,
+	caseAppsPolicy:          Apps,
+	caseAppsReinstall:       Apps,
+
 	// Keys and sessions.
 	"keys name one Ed25519 key and an issuer":                                             Core,
 	"a fixture person signs in and an unknown token is refused":                           Core,

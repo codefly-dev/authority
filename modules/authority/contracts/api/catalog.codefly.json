@@ -43,7 +43,7 @@
       "kind": "protobuf",
       "package": "",
       "path": "contracts/api/local/grpc/contract.binpb",
-      "digest": "sha256:c2299f1a28653245c2a0529cba8d363869fc757e4dd58dc3d5c3d048c0f6ee54",
+      "digest": "sha256:9aa76e40e40ef9c8ec63bab4d9d4ed881b6e2baf61704e6ee10b7ed190cf8fda",
       "services": [
         {
           "name": "LocalService",
@@ -86,13 +86,16 @@
           "name": "AuthorityService",
           "fullName": "host.authority.v1.AuthorityService",
           "procedures": [
+            "/host.authority.v1.AuthorityService/AppAccess",
             "/host.authority.v1.AuthorityService/AttachResource",
             "/host.authority.v1.AuthorityService/AuthorizeTransfer",
+            "/host.authority.v1.AuthorityService/ChangeAppAccess",
             "/host.authority.v1.AuthorityService/Check",
             "/host.authority.v1.AuthorityService/Delegate",
             "/host.authority.v1.AuthorityService/DetachResource",
             "/host.authority.v1.AuthorityService/GetDelegation",
             "/host.authority.v1.AuthorityService/Issue",
+            "/host.authority.v1.AuthorityService/IssueForApp",
             "/host.authority.v1.AuthorityService/Keys",
             "/host.authority.v1.AuthorityService/ListResources",
             "/host.authority.v1.AuthorityService/ListSuspensions",

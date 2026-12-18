@@ -9,6 +9,13 @@ import (
 // each case's pages and relays are its own, so nothing one case does to a
 // role, a binding or an installation reaches another on a shared host.
 var delegationModules = map[string][]string{
+	"paths":        {"source", "caller", "relay"},
+	"split":        {"source", "caller", "relay"},
+	"withdraw":     {"source", "caller", "relay"},
+	"boundaryapp":  {"desk", "items"},
+	"admitapp":     {"desk", "items"},
+	"policyapp":    {"desk", "items"},
+	"newapp":       {"desk", "items"},
 	"proof":        {"page", "onward", "relay", "other"},
 	"binding":      {"first", "second", "relay", "other"},
 	"operation":    {"page", "relay"},

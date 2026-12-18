@@ -1,0 +1,54 @@
+package authority
+
+import (
+	"context"
+
+	v1 "gateway/pkg/gen/host/authority/v1"
+
+	core "github.com/codefly-dev/authority/libraries/authority-core/go/authority"
+)
+
+func (p *Plugin) AppAccess(ctx context.Context, r *v1.AppAccessRequest) (*v1.AppAccessResponse, error) {
+	api, err := p.Issuer.Apps(withBearer(ctx), r.GetEdgeCredential(), p.Verifier)
+	if err != nil {
+		return nil, Status(err)
+	}
+	return appReviewResponse(api.Review(ctx, core.AppRequest{Organization: r.OrganizationId, InstallationID: r.InstallationId}))
+}
+
+func (p *Plugin) ChangeAppAccess(ctx context.Context, r *v1.ChangeAppAccessRequest) (*v1.AppAccessResponse, error) {
+	api, err := p.Issuer.Apps(withBearer(ctx), r.GetEdgeCredential(), p.Verifier)
+	if err != nil {
+		return nil, Status(err)
+	}
+	return appReviewResponse(api.Change(ctx, core.AppChange{
+		AppRequest: core.AppRequest{Organization: r.OrganizationId, InstallationID: r.InstallationId, App: r.App, Revision: r.Revision, Digest: r.Digest},
+		Kind:       r.Kind, InstallationRevision: r.InstallationRevision, Team: r.TeamId, Role: r.Role,
+	}))
+}
+
+func (p *Plugin) IssueForApp(ctx context.Context, r *v1.IssueForAppRequest) (*v1.IssueForAppResponse, error) {
+	api, err := p.Issuer.Apps(withBearer(ctx), r.GetEdgeCredential(), p.Verifier)
+	if err != nil {
+		return nil, Status(err)
+	}
+	v, err := api.Issue(ctx, core.AppRequest{Organization: r.OrganizationId, InstallationID: r.InstallationId, App: r.App, Revision: r.Revision, Digest: r.Digest, Operation: r.Operation})
+	if err != nil {
+		return nil, Status(err)
+	}
+	return &v1.IssueForAppResponse{Token: v.Token, OrganizationId: v.Organization, InstallationId: v.InstallationID, Digest: v.Digest, Revision: v.Revision, App: v.App, Operation: v.Operation, Audience: v.Audience, Procedure: v.Procedure, Input: v.Input}, nil
+}
+
+func appReviewResponse(v core.AppReview, err error) (*v1.AppAccessResponse, error) {
+	if err != nil {
+		return nil, Status(err)
+	}
+	out := &v1.AppAccessResponse{InstallationId: v.InstallationID, InstallationRevision: v.InstallationRevision, Revision: v.Revision, Digest: v.Digest, AvailableDigest: v.AvailableDigest, Manager: v.Manager}
+	for _, a := range v.Apps {
+		out.Apps = append(out.Apps, &v1.AppAccessResponse_App{Name: a.Name, Admin: a.Admin, User: a.User, Suspended: a.Suspended, Operations: a.Operations})
+	}
+	for _, g := range v.Grants {
+		out.Grants = append(out.Grants, &v1.AppAccessResponse_Grant{App: g.App, TeamId: g.Team, Role: g.Role})
+	}
+	return out, nil
+}

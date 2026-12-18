@@ -172,23 +172,9 @@ func (s *Service) RevokeRoleReporting(ctx context.Context, caller Person, r Role
 		if r.TeamID != "" {
 			// Read before the grant ends: who may act as the team is asked
 			// of what the team holds, this grant included.
-			people, err := tx.People(inst.Organization)
+			subjects, err = teamSubjects(tx, inst.Organization, r.TeamID)
 			if err != nil {
 				return err
-			}
-			subjects = nil
-			for _, p := range people {
-				member := slices.Contains(p.Teams, r.TeamID)
-				if !member {
-					within, reaches, err := teamIsWithin(tx, Person{ID: p.ID, Organization: p.Organization}, p, inst.Organization, r.TeamID)
-					if err != nil {
-						return err
-					}
-					member = within && reaches
-				}
-				if member {
-					subjects = append(subjects, p.ID)
-				}
 			}
 		}
 		if err := tx.DeleteRoleGrant(r.grant()); err != nil {
@@ -227,6 +213,29 @@ func (s *Service) RevokeRoleReporting(ctx context.Context, caller Person, r Role
 		removed = false
 	}
 	return inst, removed, err
+}
+
+// teamSubjects includes members and everyone who could act as the team.
+func teamSubjects(tx Tx, org, team string) ([]string, error) {
+	people, err := tx.People(org)
+	if err != nil {
+		return nil, err
+	}
+	var subjects []string
+	for _, p := range people {
+		member := slices.Contains(p.Teams, team)
+		if !member {
+			within, reaches, err := teamIsWithin(tx, Person{ID: p.ID, Organization: p.Organization}, p, org, team)
+			if err != nil {
+				return nil, err
+			}
+			member = within && reaches
+		}
+		if member {
+			subjects = append(subjects, p.ID)
+		}
+	}
+	return subjects, nil
 }
 
 // sealedAlong is every active installation, inst first, that a capability

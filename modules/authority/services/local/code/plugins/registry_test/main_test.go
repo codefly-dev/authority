@@ -32,7 +32,7 @@ func claimsProduction() bool { return os.Getenv(storeEnvironment) != "" }
 // names no Postgres fails here, before a test runs, rather than pass without
 // the profile.
 func TestMain(m *testing.M) {
-	profiles := []conformance.Profile{conformance.Core, conformance.Installations, conformance.Access, conformance.Audit, conformance.Notifications}
+	profiles := []conformance.Profile{conformance.Core, conformance.Installations, conformance.Apps, conformance.Access, conformance.Audit, conformance.Notifications}
 	if os.Getenv("CI") != "" && !claimsProduction() {
 		fmt.Fprintln(os.Stderr, storeEnvironment+" is unset in CI: the local authority's production claim would be dropped without anything failing. Start the Postgres and name it (.github/workflows/go.yml).")
 		os.Exit(1)

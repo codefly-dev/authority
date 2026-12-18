@@ -287,6 +287,9 @@ func (s *Service) issueForDelegation(ctx context.Context, id string, actor Workl
 		if err != nil {
 			return domain.NotNow("%s is not installed at %s", am.Name, d.Organization)
 		}
+		if err := ordinaryInstallation(tx, inst); err != nil {
+			return err
+		}
 		sealTo = inst.ID
 		f, err = s.src.fenceIn(tx, d.Organization, d.Grantor, sealTo)
 		return err
@@ -363,6 +366,11 @@ func delegableScopes(tx Tx, p domain.Person, m domain.Module, scopes Scopes) (Sc
 			continue
 		}
 		there, _, _, err := throughSolutions(tx, p, target, []string{m.Principal})
+		if errors.Is(err, errProtectedInstallation) {
+			// This binding contributes nothing. Keep independent scopes of
+			// the ordinary installation and its other bindings.
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
