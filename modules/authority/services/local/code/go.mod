@@ -1,6 +1,6 @@
 module gateway
 
-go 1.27.4
+go 1.27.5
 
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2
@@ -15,7 +15,7 @@ require (
 	github.com/codefly-dev/authority/libraries/hop/go v0.6.2
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261209223401-7d5e322fb126
 	github.com/codefly-dev/authority/libraries/solutionhost/go v0.3.0
-	github.com/codefly-dev/core v0.19.42
+	github.com/codefly-dev/core v0.21.0
 	github.com/codefly-dev/sdk-go v0.4.5-0.20261129203255-a159653e8d16
 	github.com/codefly-dev/service-postgres/libs/go v0.0.165
 	github.com/google/uuid v1.6.0
@@ -23,7 +23,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/rs/cors v1.11.1
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
@@ -39,6 +39,7 @@ require (
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
 	cloud.google.com/go/monitoring v1.32.1 // indirect
 	cloud.google.com/go/sql v0.7.0 // indirect
+	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/internal v1.13.0 // indirect
@@ -102,7 +103,7 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.1 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect

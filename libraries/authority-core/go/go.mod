@@ -1,6 +1,6 @@
 module github.com/codefly-dev/authority/libraries/authority-core/go
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/codefly-dev/authority/libraries/authority-client/go v0.7.0
@@ -8,7 +8,7 @@ require (
 	github.com/codefly-dev/authority/libraries/hop/go v0.6.2
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884
 	github.com/codefly-dev/authority/libraries/solutionhost/go v0.3.0
-	github.com/codefly-dev/core v0.19.42
+	github.com/codefly-dev/core v0.21.0
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
 	github.com/stretchr/testify v1.12.1
@@ -21,6 +21,7 @@ require (
 	buf.build/go/protovalidate v1.4.1 // indirect
 	cel.dev/cel-go v0.33.2 // indirect
 	cel.dev/expr v0.25.3 // indirect
+	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/Masterminds/semver v1.5.0 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
@@ -52,7 +53,7 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
 	golang.org/x/text v0.44.0 // indirect

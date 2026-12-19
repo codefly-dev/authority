@@ -1133,7 +1133,7 @@ What the file records now, written from it and never by hand:
 | 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.6.0` | `libraries/authority-client/go/v0.7.0`: Expose app review, policy changes and single-use issuance on the generated client. |
 | 5 | `libraries/hop/go` | `libraries/hop/go/v0.6.1` | `libraries/hop/go/v0.6.2`: Use the generated Authority client with the app authorization methods. |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.7.1` | `libraries/authority-core/go/v0.7.2`: Protect solution installations with team app grants, revision checks and single-use read capabilities. |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.7.1` | `libraries/authority-core/go/v0.7.2`: Protect solution installations with team app grants, revision checks and single-use read capabilities. Show only owner-published tools in role reviews. |
 | 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.4.1` | `libraries/conformance/go/v0.4.2`: Exercise signed app policy, single-use lookup, tool calls and resource limits across direct and delegated operations. |
 
 Tags to push after the merge, in this order, each only once every one above it exists:
@@ -1531,13 +1531,18 @@ administrator sees the authority's refusal and its reason.
 The review is the mapping from a role to tools. For each role the solution
 declares, it shows the role's scopes, confined to what the installation owns (or
 to the resources attached to it). It lists every composed module operation those
-scopes cover, from the delivered authority documents. For each operation it names
-the agent tools composed for it: the Connect bindings
-`codefly generate runnable-bindings` prepared for that operation. Core's
-`runnable.ToolFromPrepared` supplies each tool's name and effect, including the
-default metadata when the binding declares none; both invoke and lookup scopes
-must be covered by the role. Installing a
-solution and granting a role is what makes those tools available to the people
+scopes cover, from the delivered authority documents. A Connect binding appears
+as a tool only when the owner published it (`tool_published: true`) and the role
+covers both invoke and lookup scopes. Core's `runnable.ToolFromPrepared` supplies
+the name and effect, including defaults for a published binding without metadata.
+A valid workflow-only or legacy binding returns `ErrNotATool`. The review keeps
+the operation visible and skips that binding. Invalid bindings still fail review.
+
+**Rollout order.** Both readers use Core v0.21.0. Deploy updated readers
+before delivering bindings from the new CLI. Owners must
+select their tools and regenerate bindings for them to appear in the review.
+
+Installing a solution and granting a role makes those tools available to the people
 granted it. An agent's intent declares which of them it uses. The authority still
 decides every call from the person's current grants and the binding. No table is
 maintained by hand: `libraries/authority-core/go/offers.Project` joins the
