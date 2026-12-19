@@ -21,6 +21,10 @@ import (
 // organization of a workload's work, the scopes asked (none: everything held)
 // and a lifetime.
 type IssueRequest struct {
+	// PageTaskKey is a conversation discriminator for IssueForPage alone.
+	// Only the private root request carries the resolved route.
+	pageRoute                                  *pageTaskRoute
+	PageTaskKey                                string
 	Audience, Binding, Operation, Organization string
 	Scopes                                     Scopes
 	TTL                                        time.Duration
@@ -384,9 +388,13 @@ func (s *Service) issueForPerson(ctx context.Context, who Person, r IssueRequest
 	if err != nil {
 		return Issued{}, underView(viewing, err)
 	}
+	taskID := s.cfg.NewID()
+	if r.page && r.pageRoute != nil {
+		taskID = r.pageRoute.taskID(s.cfg.Issuer, who, actingCast, audience.Principal, inst.ID)
+	}
 	return s.startFencedUntil(ctx, f, workcontext.StartInput{
 		TenantID: who.Organization, OrganizationID: who.Organization,
-		OwnerPrincipalID: who.ID, OwnerPrincipalKind: "human", TaskID: s.cfg.NewID(), SessionID: who.SessionID,
+		OwnerPrincipalID: who.ID, OwnerPrincipalKind: "human", TaskID: taskID, SessionID: who.SessionID,
 		Audience: audience.Principal, AuthorityScopes: scope.Limits{}.Project(heldHere, scopes), AttributionTeamIDs: sortedTeams(attributionTeams(actingCast, who.Teams)),
 		InstallationID: inst.ID, TTL: clamp(r.TTL, s.cfg.MaxTTL),
 	}, who.ExpiresAt)

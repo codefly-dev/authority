@@ -26,14 +26,16 @@
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
       "directory": "libraries/authority-client/go",
       "released": "v0.7.0",
-      "next": "v0.7.0",
+      "next": "v0.8.0",
+      "carries": "Carry the optional conversation key for page task recovery.",
       "tree": "sha256:6eb66bff3bd8da3781f11f87a067190f4f641b1d83bc9fb699f110b59a24cd1f"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
       "released": "v0.6.2",
-      "next": "v0.6.2",
+      "next": "v0.6.3",
+      "carries": "Use the generated client with page task recovery.",
       "tree": "sha256:256d681f6f50fb6906ecaabfff1ad1db0ee18a16f77ddc8e57783fa668bdeef0"
     },
     {
@@ -47,14 +49,16 @@
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
       "released": "v0.7.2",
-      "next": "v0.7.2",
+      "next": "v0.8.0",
+      "carries": "Bind renewed page tasks to the same principal, installation, route and conversation.",
       "tree": "sha256:5d9099028fc03a716121439d5c380b2309cc47482bf96bdd416ab6140656b6d8"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
       "released": "v0.4.2",
-      "next": "v0.4.2",
+      "next": "v0.4.3",
+      "carries": "Use the client and issuer versions that support page tasks.",
       "tree": "sha256:b797238ae305ab05dc0a3e3782847da7eb3986834c289a123f78542da480ff85"
     }
   ]

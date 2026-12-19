@@ -251,6 +251,9 @@ func (i *Issuer) issue(ctx context.Context, req *authorityv1.IssueRequest) (*aut
 		Organization: req.GetOrganizationId(), Scopes: FromWire(req.GetScopes()), TTL: time.Duration(req.GetTtlSeconds()) * time.Second}
 	var out authority.Issued
 	var err error
+	if req.GetPageTaskKey() != "" && (req.GetPerson() == nil || req.GetPageTarget() == "") {
+		return nil, fmt.Errorf("%w: a page task requires a person on a page", ErrRefused)
+	}
 	switch as := req.GetAs().(type) {
 	case *authorityv1.IssueRequest_Person:
 		sessionID, ok := sessionOf(ctx)
@@ -268,6 +271,7 @@ func (i *Issuer) issue(ctx context.Context, req *authorityv1.IssueRequest) (*aut
 			if werr != nil || w.Module != EdgeModule || w.Service != EdgeService {
 				return nil, fmt.Errorf("%w: a page is named by this host's module edge (%s/%s) alone", ErrRefused, EdgeModule, EdgeService)
 			}
+			r.PageTaskKey = req.GetPageTaskKey()
 			out, err = i.svc.IssueForPage(ctx, person, page, r)
 		} else {
 			out, err = i.svc.IssueForPerson(ctx, person, r)

@@ -2,6 +2,10 @@ package authority
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"regexp"
 	"slices"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
@@ -50,6 +54,13 @@ func (s *Service) issueForPage(ctx context.Context, who Person, target string, r
 	if err != nil {
 		return Issued{}, err
 	}
+	var route *pageTaskRoute
+	if r.PageTaskKey != "" {
+		if binding == "" || !pageTaskPattern.MatchString(r.PageTaskKey) {
+			return Issued{}, domain.Refuse("a page task requires a binding and a valid conversation key")
+		}
+		route = &pageTaskRoute{binding, r.Audience, r.PageTaskKey}
+	}
 	if binding == "" {
 		// The page's own module: the person at target, on their role there.
 		r.Binding, seen.Binding = "", ""
@@ -57,7 +68,7 @@ func (s *Service) issueForPage(ctx context.Context, who Person, target string, r
 	}
 	// The binding the call goes through, as the page declares it.
 	seen.Binding = binding
-	root, err := s.issueForPerson(ctx, who, IssueRequest{Audience: page.Principal, Organization: r.Organization, TTL: r.TTL, page: true})
+	root, err := s.issueForPerson(ctx, who, IssueRequest{Audience: page.Principal, Organization: r.Organization, TTL: r.TTL, page: true, pageRoute: route})
 	if err != nil {
 		return Issued{}, err
 	}
@@ -91,4 +102,17 @@ func pageBinding(page, audience domain.Module, named string) (string, error) {
 		return "", domain.Refuse("%s declares %d bindings to %s (%v); the call names the one it goes through", page.Name, len(declared), audience.Name, declared)
 	}
 	return declared[0], nil
+}
+
+var pageTaskPattern = regexp.MustCompile("^[0-9a-f]{48}$")
+
+type pageTaskRoute struct{ binding, audience, key string }
+
+// Only the task survives a change of session. The root still goes through
+// live membership, role, installation and seal checks, with a fresh nonce.
+// The page is the actor, so a key from one page cannot select another's work.
+func (r pageTaskRoute) taskID(issuer string, who Person, cast, principal, installation string) string {
+	raw, _ := json.Marshal([]string{"page-task-v1", issuer, who.Organization, who.ID, cast, principal, installation, r.binding, r.audience, r.key})
+	sum := sha256.Sum256(raw)
+	return "page-v1-" + hex.EncodeToString(sum[:])
 }

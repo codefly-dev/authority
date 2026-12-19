@@ -43,7 +43,7 @@
       "kind": "protobuf",
       "package": "",
       "path": "contracts/api/local/grpc/contract.binpb",
-      "digest": "sha256:9aa76e40e40ef9c8ec63bab4d9d4ed881b6e2baf61704e6ee10b7ed190cf8fda",
+      "digest": "sha256:74f112c3669bd141896c9b85cee94b71a36e425f00d4b15ea5c0a920a039e6ea",
       "services": [
         {
           "name": "LocalService",

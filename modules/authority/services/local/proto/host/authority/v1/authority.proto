@@ -230,6 +230,11 @@ message IssueRequest {
   // the person's own access at the audience decides. Set by the host's edge,
   // which knows the page it serves; empty is the person's own access.
   string page_target = 13;
+  // Optional 48 lowercase hex digits identifying one conversation through
+  // a page binding. Only the authenticated edge may supply this with person
+  // and page_target. The issuer derives the signed task under the current
+  // identity and installation. This value never grants access.
+  string page_task_key = 15;
 }
 
 // DelegationRef names one delegation.
