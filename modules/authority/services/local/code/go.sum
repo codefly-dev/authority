@@ -84,8 +84,8 @@ github.com/clipperhouse/uax29/v2 v2.7.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJ
 github.com/cncf/udpa/go v0.0.0-20191209042840-269d4d468f6f/go.mod h1:M8M6+tZqaGXZJjfX53e64911xZQV5JYwmTeXPW+k8Sc=
 github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2 h1:aBangftG7EVZoUb69Os8IaYg++6uMOdKK83QtkkvJik=
 github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2/go.mod h1:qwXFYgsP6T7XnJtbKlf1HP8AjxZZyzxMmc+Lq5GjlU4=
-github.com/codefly-dev/core v0.21.0 h1:TCrzP7POpXmyVJa8PzknTZoDcge8MHwV6GbjM+Q5a6I=
-github.com/codefly-dev/core v0.21.0/go.mod h1:iuSvyW3Dl+d8lZ8vHE1XSt50nNYqWWyFLG0P7zO/cOY=
+github.com/codefly-dev/core v0.22.0 h1:BeqSZF7lNfohavLRYScMLG2sZ4cQBLqI2U1VjEffEo4=
+github.com/codefly-dev/core v0.22.0/go.mod h1:iuSvyW3Dl+d8lZ8vHE1XSt50nNYqWWyFLG0P7zO/cOY=
 github.com/codefly-dev/gortk v0.2.0 h1:7bOlS5valYz2zil+fZctQNcPCYBcPj86abcw9N8h1hQ=
 github.com/codefly-dev/gortk v0.2.0/go.mod h1:dDWUMFgAP063OCGhTEpV7FFUj9+zTcxxO/nV80VKEwg=
 github.com/codefly-dev/sdk-go v0.4.5-0.20261129203255-a159653e8d16 h1:yopl8r7tmEF2imNpbhcCKQCRdY8vMdYybP4CCCrGyuA=

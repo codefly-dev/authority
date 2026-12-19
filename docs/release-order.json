@@ -47,7 +47,8 @@
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
       "released": "v0.7.2",
-      "next": "v0.7.2",
+      "next": "v0.8.0",
+      "carries": "Project reviewed offers from a read-only tool catalog without delivering executable bindings.",
       "tree": "sha256:5d9099028fc03a716121439d5c380b2309cc47482bf96bdd416ab6140656b6d8"
     },
     {

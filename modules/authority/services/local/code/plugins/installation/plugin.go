@@ -34,7 +34,7 @@ func (p *Plugin) Name() string { return "installation" }
 // read over the same state.
 func (p *Plugin) RegisterGRPC(s *grpc.Server) {
 	installationv1.RegisterInstallationServiceServer(s, p)
-	installationv1.RegisterOfferServiceServer(s, &Offers{plugin: p, runnables: composedRunnables})
+	installationv1.RegisterOfferServiceServer(s, &Offers{plugin: p})
 }
 
 // RegisterREST registers nothing.

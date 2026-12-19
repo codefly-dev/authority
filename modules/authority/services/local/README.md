@@ -208,15 +208,14 @@ the host starts (`ReconcileOrganizations`, or `AdoptLegacyReach`). A delivery th
 re-converges the consent without a click. The reach is an upper bound:
 resources and owners are still checked at every call.
 
-The tools come from the workspace group `runnable-bindings`, read through the
-SDK as a tool caller reads it. The review lists only owner-published
-(`tool_published: true`) Connect-callable bindings whose invoke and lookup scopes
-the role covers, one per tool name, Connect endpoint first. Workflow-only bindings
-still count as composed, even when no tools are listed. A run with no bindings
-reports `tools_composed: false`. Local Authority does not declare this group
-because that would grant invocation rights. The CLI therefore withholds the
-bindings from this service by default. A review needs a separate catalog
-delivery path before it can show tools in that configuration.
+Local Authority declares `runnable-review` and reads it through the SDK.
+CLI v0.1.276 or later projects this catalog from the run's prepared bindings.
+The catalog gives this service no execution credentials or invocation rights.
+The review lists owner-published Connect tools whose invoke and lookup scopes
+the role covers, once per tool name, preferring the Connect endpoint.
+Workflow-only entries still count as composed. An absent catalog reports
+`tools_composed: false`. An invalid record fails review with `Unavailable`.
+The service never falls back to `runnable-bindings`.
 
 ## What a composition adds to the fixture
 

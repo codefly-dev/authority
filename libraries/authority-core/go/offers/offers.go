@@ -4,7 +4,6 @@
 package offers
 
 import (
-	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -91,6 +90,21 @@ type Scope struct {
 // not read host state or authorize callers: Service.ReviewOffer owns that read.
 // Invalid exposed bindings fail with a domain refusal.
 func Project(offer authority.ReviewedOffer, bindings map[string]*runnablev1.PreparedBinding) (*Review, error) {
+	catalog := make(map[string]*runnable.ToolReview, len(bindings))
+	for _, key := range slices.Sorted(maps.Keys(bindings)) {
+		review, err := runnable.ReviewPrepared(bindings[key])
+		if err != nil {
+			return nil, domain.NotNow("the composed binding %s is not a valid tool: %v", key, err)
+		}
+		catalog[key] = review
+	}
+	return ProjectCatalog(offer, catalog), nil
+}
+
+// ProjectCatalog joins a verified display-only catalog to the same offer read
+// for hosts with or without executable bindings. Nil entries mark operations
+// without a published Connect tool.
+func ProjectCatalog(offer authority.ReviewedOffer, bindings map[string]*runnable.ToolReview) *Review {
 	m, inst := offer.Module, offer.Installation
 	a := offer.Approval
 	out := &Review{Target: m.Name, ToolsComposed: len(bindings) > 0,
@@ -128,55 +142,43 @@ func Project(offer authority.ReviewedOffer, bindings map[string]*runnablev1.Prep
 					continue
 				}
 				c := &Capability{Module: target.Name, Operation: method, Requires: offerScopes(policy.Requires, false, nil)}
-				tools, err := toolsOf(target.Name, method, held, bindings)
-				if err != nil {
-					return nil, err
-				}
-				c.Tools = tools
+				c.Tools = toolsOf(target.Name, method, held, bindings)
 				role.Capabilities = append(role.Capabilities, c)
 			}
 		}
 		out.Roles = append(out.Roles, role)
 	}
-	return out, nil
+	return out
 }
 
 // toolsOf lists the published Connect bindings of one operation whose invoke
 // and lookup scopes the role covers: the exposures a tool caller lists. The
 // same tool composed from the operation's Connect and gRPC endpoints is one
 // tool, named by its Connect binding, as a tool caller lists it.
-func toolsOf(module, method string, held []*basev1.WorkScopeV1, bindings map[string]*runnablev1.PreparedBinding) ([]*Tool, error) {
+func toolsOf(module, method string, held []*basev1.WorkScopeV1, bindings map[string]*runnable.ToolReview) []*Tool {
 	var out []*Tool
 	keys := slices.Sorted(maps.Keys(bindings))
 	connectFirst := func(key string) int {
-		if bindings[key].GetOperation().GetEndpoint() == "connect" {
+		if bindings[key] != nil && bindings[key].Endpoint == "connect" {
 			return 0
 		}
 		return 1
 	}
 	slices.SortStableFunc(keys, func(a, b string) int { return connectFirst(a) - connectFirst(b) })
 	for _, key := range keys {
-		b := bindings[key]
-		op := b.GetOperation()
-		if op.GetModule() != module || op.GetSpelling() != method || b.GetCall().GetConnect() == nil {
+		tool := bindings[key]
+		if tool == nil || tool.Module != module || tool.Method != method {
 			continue
 		}
-		if !scope.Attenuates(append(slices.Clone(b.GetPolicy().GetInvokeScopes()), b.GetPolicy().GetLookupScopes()...), held) {
+		if !scope.Attenuates(append(slices.Clone(tool.InvokeScopes), tool.LookupScopes...), held) {
 			continue
 		}
-		tool, err := runnable.ToolFromPrepared(b)
-		if errors.Is(err, runnable.ErrNotATool) {
+		if slices.ContainsFunc(out, func(t *Tool) bool { return t.Name == tool.Name }) {
 			continue
 		}
-		if err != nil {
-			return nil, domain.NotNow("the composed binding %s is not a valid tool: %v", key, err)
-		}
-		if slices.ContainsFunc(out, func(t *Tool) bool { return t.Name == tool.GetName() }) {
-			continue
-		}
-		out = append(out, &Tool{Name: tool.GetName(), Binding: key, Write: tool.GetEffect() != runnablev1.ToolExposure_EFFECT_READ_ONLY})
+		out = append(out, &Tool{Name: tool.Name, Binding: key, Write: tool.Effect != runnablev1.ToolExposure_EFFECT_READ_ONLY})
 	}
-	return out, nil
+	return out
 }
 
 func offerScopes(in []*basev1.WorkScopeV1, attached bool, owned map[string][]string) []*Scope {

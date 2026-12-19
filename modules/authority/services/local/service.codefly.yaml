@@ -21,6 +21,8 @@ agent:
 workspace-configuration-dependencies:
     - federation
     - fixture-composition
+    # Display published tools without installing executable bindings.
+    - runnable-review
 service-dependencies:
     - name: store
       module: authority
