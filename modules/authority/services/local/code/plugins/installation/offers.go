@@ -13,40 +13,31 @@ import (
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/offers"
-	runnablev1 "github.com/codefly-dev/core/generated/go/codefly/runnable/v1"
 	"github.com/codefly-dev/core/runnable"
 	codefly "github.com/codefly-dev/sdk-go"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-// runnableBindings is the workspace group `codefly generate runnable-bindings`
-// writes: one prepared Runnable binding per composed operation, keyed
-// MODULE__OPERATION. It is what a tool caller runs, so it is what a review shows.
-const runnableBindings = "runnable-bindings"
-
-// RunnableReader reads the run's prepared Runnable bindings by key; nil when the
-// run composes none.
-type RunnableReader func(context.Context) (map[string]*runnablev1.PreparedBinding, error)
-
-// composedRunnables reads the group through the SDK, as every tool caller does.
-func composedRunnables(ctx context.Context) (map[string]*runnablev1.PreparedBinding, error) {
+// Read the composer's review records only. Installation review never
+// requires executable bindings, even when this host has none to display.
+func composedToolReviews(ctx context.Context) (map[string]*runnable.ToolReview, error) {
 	sdk := codefly.For(ctx)
-	keys, err := sdk.WorkspaceConfigurationKeys(runnableBindings)
+	keys, err := sdk.WorkspaceConfigurationKeys(runnable.ToolReviewGroup)
 	if errors.Is(err, codefly.ErrWorkspaceConfigurationAbsent) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]*runnablev1.PreparedBinding{}
+	out := map[string]*runnable.ToolReview{}
 	for _, key := range keys {
-		raw, err := sdk.WorkspaceConfiguration(runnableBindings, key)
+		raw, err := sdk.WorkspaceConfiguration(runnable.ToolReviewGroup, key)
 		if err != nil {
-			return nil, fmt.Errorf("%s/%s: %w", runnableBindings, key, err)
+			return nil, fmt.Errorf("%s/%s: %w", runnable.ToolReviewGroup, key, err)
 		}
-		if out[key], err = runnable.DecodePrepared([]byte(raw)); err != nil {
-			return nil, fmt.Errorf("%s/%s: %w", runnableBindings, key, err)
+		if out[key], err = runnable.DecodeToolReview([]byte(raw)); err != nil {
+			return nil, fmt.Errorf("%s/%s: %w", runnable.ToolReviewGroup, key, err)
 		}
 	}
 	return out, nil
@@ -55,8 +46,7 @@ func composedRunnables(ctx context.Context) (map[string]*runnablev1.PreparedBind
 // Offers serves OfferService: the setup read beside the installation interface.
 type Offers struct {
 	installationv1.UnimplementedOfferServiceServer
-	plugin    *Plugin
-	runnables RunnableReader
+	plugin *Plugin
 }
 
 // ListOffers lists what an administrator sets up: the delivered solutions
@@ -91,21 +81,16 @@ func (o *Offers) ReviewOffer(ctx context.Context, req *installationv1.ReviewRequ
 	if err != nil {
 		return nil, authorityplugin.Status(err)
 	}
-	var bindings map[string]*runnablev1.PreparedBinding
-	if o.runnables != nil {
-		if bindings, err = o.runnables(ctx); err != nil {
-			return nil, status.Errorf(codes.Unavailable, "the run's tool bindings cannot be read: %v", err)
-		}
+	bindings, err := composedToolReviews(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "the run's tool catalog cannot be read: %v", err)
 	}
 	return o.plugin.review(offer, bindings)
 }
 
 // review adapts the shared projection to this host's generated wire types.
-func (p *Plugin) review(offer authority.ReviewedOffer, bindings map[string]*runnablev1.PreparedBinding) (*installationv1.ReviewedOffer, error) {
-	projected, err := offers.Project(offer, bindings)
-	if err != nil {
-		return nil, authorityplugin.Status(err)
-	}
+func (p *Plugin) review(offer authority.ReviewedOffer, bindings map[string]*runnable.ToolReview) (*installationv1.ReviewedOffer, error) {
+	projected := offers.ProjectCatalog(offer, bindings)
 	out := &installationv1.ReviewedOffer{Target: projected.Target, ToolsComposed: projected.ToolsComposed, InstallationRole: projected.InstallationRole,
 		RolesDeclared: projected.RolesDeclared, Page: projected.Page, Closure: projected.Closure, OptionalEdges: projected.OptionalEdges}
 	for _, d := range projected.EdgeDependencies {
