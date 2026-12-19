@@ -32,8 +32,8 @@ github.com/clipperhouse/uax29/v2 v2.7.0 h1:+gs4oBZ2gPfVrKPthwbMzWZDaAFPGYK72F0NJ
 github.com/clipperhouse/uax29/v2 v2.7.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJSwu5BF98AuoVM=
 github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884 h1:n9XH6a/mc6OEeM6QJvCQxpkfbGtcjNKcidJ/Mcm8RbE=
 github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884/go.mod h1:1rmjrVyr0h7zOuwOHS9i+BoeS9dr3XNvtupLZFwY6As=
-github.com/codefly-dev/core v0.21.0 h1:TCrzP7POpXmyVJa8PzknTZoDcge8MHwV6GbjM+Q5a6I=
-github.com/codefly-dev/core v0.21.0/go.mod h1:iuSvyW3Dl+d8lZ8vHE1XSt50nNYqWWyFLG0P7zO/cOY=
+github.com/codefly-dev/core v0.22.0 h1:BeqSZF7lNfohavLRYScMLG2sZ4cQBLqI2U1VjEffEo4=
+github.com/codefly-dev/core v0.22.0/go.mod h1:iuSvyW3Dl+d8lZ8vHE1XSt50nNYqWWyFLG0P7zO/cOY=
 github.com/codefly-dev/gortk v0.2.0 h1:7bOlS5valYz2zil+fZctQNcPCYBcPj86abcw9N8h1hQ=
 github.com/codefly-dev/gortk v0.2.0/go.mod h1:dDWUMFgAP063OCGhTEpV7FFUj9+zTcxxO/nV80VKEwg=
 github.com/containerd/errdefs v1.0.0 h1:tg5yIfIlQIrxYtu9ajqY42W3lpS19XqdxRQeEwYG8PI=

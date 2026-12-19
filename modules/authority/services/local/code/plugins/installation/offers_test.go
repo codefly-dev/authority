@@ -18,6 +18,7 @@ import (
 	runnablev1 "github.com/codefly-dev/core/generated/go/codefly/runnable/v1"
 	"github.com/codefly-dev/core/resources"
 	"github.com/codefly-dev/core/runnable"
+	codefly "github.com/codefly-dev/sdk-go"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -79,6 +80,17 @@ func signedIn(t *testing.T, k *testkit.Kit, token string) context.Context {
 	return metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+sess.ID))
 }
 
+func TestLocalServiceDeclaresReviewWithoutExecution(t *testing.T) {
+	service, err := resources.LoadFromDir[resources.Service](t.Context(), "../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := service.WorkspaceConfigurationDependencies
+	if !slices.Contains(groups, runnable.ToolReviewGroup) || slices.Contains(groups, "runnable-bindings") {
+		t.Fatalf("local Authority must receive only the review catalog for tools: %v", groups)
+	}
+}
+
 // The review is what installing grants, joined to what the run composes: each
 // role's operations, and the tool-exposed Connect bindings its scopes cover.
 func TestReviewOfferShowsEachRolesOperationsAndTools(t *testing.T) {
@@ -98,16 +110,33 @@ func TestReviewOfferShowsEachRolesOperationsAndTools(t *testing.T) {
 	lookupRestricted.Policy.LookupScopes = []*basev1.WorkScopeV1{testkit.Scope("proposals.private-outcome", "read")}
 	lookupRestricted.Policy.InvokeScopes = append(lookupRestricted.Policy.InvokeScopes, lookupRestricted.Policy.LookupScopes...)
 	lookupRestricted = composed(lookupRestricted)
-	offers := &Offers{plugin: &Plugin{State: k.State}, runnables: func(context.Context) (map[string]*runnablev1.PreparedBinding, error) {
-		return map[string]*runnablev1.PreparedBinding{
-			"PROPOSALS__API_CONNECT_READ":       prepared(readItems, "read_item", runnablev1.ToolExposure_EFFECT_READ_ONLY, "read"),
-			"PROPOSALS__API_CONNECT_READ_AGAIN": prepared(readItems, "", runnablev1.ToolExposure_EFFECT_READ_ONLY, "read"),
-			"PROPOSALS__API_ALT_GRPC_READ":      grpcEndpoint(prepared(readItems, "read_item", runnablev1.ToolExposure_EFFECT_READ_ONLY, "read")),
-			"PROPOSALS__API_CONNECT_WRITE":      prepared(writeItems, "write_item", runnablev1.ToolExposure_EFFECT_MUTATION, "write"),
-			"PROPOSALS__API_CONNECT_LOOKUP":     lookupRestricted,
-			"PROPOSALS__API_CONNECT_WORKFLOW":   composed(workflowOnly),
-		}, nil
-	}}
+	offers := &Offers{plugin: &Plugin{State: k.State}}
+	t.Cleanup(func() { _ = codefly.LoadEnvironmentVariables() })
+	carrier := func(key string) string {
+		return resources.ConfigurationValueEnvironmentKey(&basev1.Configuration{Origin: resources.ConfigurationWorkspace}, runnable.ToolReviewGroup, &basev1.ConfigurationValue{Key: key})
+	}
+	catalog := map[string]*runnablev1.PreparedBinding{
+		"PROPOSALS__API_CONNECT_READ":       prepared(readItems, "read_item", runnablev1.ToolExposure_EFFECT_READ_ONLY, "read"),
+		"PROPOSALS__API_CONNECT_READ_AGAIN": prepared(readItems, "", runnablev1.ToolExposure_EFFECT_READ_ONLY, "read"),
+		"PROPOSALS__API_ALT_GRPC_READ":      grpcEndpoint(prepared(readItems, "read_item", runnablev1.ToolExposure_EFFECT_READ_ONLY, "read")),
+		"PROPOSALS__API_CONNECT_WRITE":      prepared(writeItems, "write_item", runnablev1.ToolExposure_EFFECT_MUTATION, "write"),
+		"PROPOSALS__API_CONNECT_LOOKUP":     lookupRestricted,
+		"PROPOSALS__API_CONNECT_WORKFLOW":   composed(workflowOnly),
+	}
+	deliver := func() {
+		t.Helper()
+		for key, b := range catalog {
+			raw, err := runnable.EncodeToolReview(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(carrier(key), string(raw))
+		}
+		if err := codefly.LoadEnvironmentVariables(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deliver()
 	admin := signedIn(t, k, "fixture-alex")
 
 	listed, err := offers.ListOffers(admin, &installationv1.ListOffersRequest{OrganizationId: "acme"})
@@ -144,6 +173,30 @@ func TestReviewOfferShowsEachRolesOperationsAndTools(t *testing.T) {
 	installer := tools(roles[state.AdminRole])
 	if installer["write_item"] != writeItems+":PROPOSALS__API_CONNECT_WRITE:true" {
 		t.Fatalf("installer reaches Write as a write tool: %v", installer)
+	}
+
+	// Withdrawing every publication must leave the operations and the
+	// composition visible without reviving tools from an executable group.
+	for _, b := range catalog {
+		b.ToolPublished = false
+	}
+	deliver()
+	req := &installationv1.ReviewRequest{OrganizationId: "acme", Target: "proposals"}
+	withdrawn, err := offers.ReviewOffer(admin, req)
+	if err != nil || !withdrawn.GetToolsComposed() || len(withdrawn.GetRoles()) != len(roles) {
+		t.Fatalf("withdrawn review: %v %v", withdrawn, err)
+	}
+	for _, role := range withdrawn.GetRoles() {
+		if len(tools(role)) != 0 || len(role.GetCapabilities()) != len(roles[role.GetName()].GetCapabilities()) {
+			t.Fatalf("withdrawal changed operations or retained tools: %v", role)
+		}
+	}
+	t.Setenv(carrier("PROPOSALS__API_CONNECT_READ"), "{}")
+	if err := codefly.LoadEnvironmentVariables(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := offers.ReviewOffer(admin, req); status.Code(err) != codes.Unavailable {
+		t.Fatalf("invalid catalog should fail the review: %v", err)
 	}
 
 	// The tuple installs exactly what was reviewed; a changed offer refuses it.

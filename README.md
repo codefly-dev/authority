@@ -1133,7 +1133,7 @@ What the file records now, written from it and never by hand:
 | 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.7.0` | `libraries/authority-client/go/v0.8.0`: Carry the optional conversation key for page task recovery. |
 | 5 | `libraries/hop/go` | `libraries/hop/go/v0.6.2` | `libraries/hop/go/v0.6.3`: Use the generated client with page task recovery. |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.7.2` | `libraries/authority-core/go/v0.8.0`: Bind renewed page tasks to the same principal, installation, route and conversation. |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.7.2` | `libraries/authority-core/go/v0.8.0`: Project reviewed offers from a read-only tool catalog without delivering executable bindings. Bind renewed page tasks to the same principal, installation, route and conversation. |
 | 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.4.2` | `libraries/conformance/go/v0.4.3`: Use the client and issuer versions that support page tasks. |
 
 Tags to push after the merge, in this order, each only once every one above it exists:
