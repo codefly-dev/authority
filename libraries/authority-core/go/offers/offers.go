@@ -4,6 +4,7 @@
 package offers
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -140,7 +141,7 @@ func Project(offer authority.ReviewedOffer, bindings map[string]*runnablev1.Prep
 	return out, nil
 }
 
-// toolsOf is every Connect binding of one operation whose invoke
+// toolsOf lists the published Connect bindings of one operation whose invoke
 // and lookup scopes the role covers: the exposures a tool caller lists. The
 // same tool composed from the operation's Connect and gRPC endpoints is one
 // tool, named by its Connect binding, as a tool caller lists it.
@@ -164,6 +165,9 @@ func toolsOf(module, method string, held []*basev1.WorkScopeV1, bindings map[str
 			continue
 		}
 		tool, err := runnable.ToolFromPrepared(b)
+		if errors.Is(err, runnable.ErrNotATool) {
+			continue
+		}
 		if err != nil {
 			return nil, domain.NotNow("the composed binding %s is not a valid tool: %v", key, err)
 		}

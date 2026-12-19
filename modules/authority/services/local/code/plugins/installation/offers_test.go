@@ -29,13 +29,14 @@ const (
 	writeItems = "/tools.Solution/Write"
 )
 
-// prepared is one composed Connect operation as `codefly generate
+// prepared is one published Connect operation as `codefly generate
 // runnable-bindings` delivers it; an empty tool uses Core's default exposure.
 func prepared(method, tool string, effect runnablev1.ToolExposure_Effect, actions ...string) *runnablev1.PreparedBinding {
 	scopes := []*basev1.WorkScopeV1{{ResourceKind: "proposals.item", Actions: actions}}
 	p := &runnablev1.PreparedBinding{
-		Operation: &runnablev1.PreparedOperation{Module: "proposals", Service: "api", Endpoint: "connect", Spelling: method},
-		Call:      &runnablev1.PreparedCall{Address: "https://proposals.invalid", Route: &runnablev1.PreparedCall_Connect{Connect: &runnablev1.ConnectProcedure{Procedure: method}}},
+		ToolPublished: true,
+		Operation:     &runnablev1.PreparedOperation{Module: "proposals", Service: "api", Endpoint: "connect", Spelling: method},
+		Call:          &runnablev1.PreparedCall{Address: "https://proposals.invalid", Route: &runnablev1.PreparedCall_Connect{Connect: &runnablev1.ConnectProcedure{Procedure: method}}},
 		Contract: &basev1.RunnableContract{Protocol: resources.RunnableServiceProtocolV1,
 			Input:  &basev1.RunnableSchema{Fields: []*basev1.RunnableField{{Name: "id", Type: basev1.RunnableField_STRING}}},
 			Output: &basev1.RunnableSchema{Fields: []*basev1.RunnableField{{Name: "title", Type: basev1.RunnableField_STRING}}}},
@@ -91,6 +92,8 @@ func TestReviewOfferShowsEachRolesOperationsAndTools(t *testing.T) {
 	if _, err := k.State.ApplyManifest(solution); err != nil {
 		t.Fatal(err)
 	}
+	workflowOnly := prepared(readItems, "workflow_read", runnablev1.ToolExposure_EFFECT_READ_ONLY, "read")
+	workflowOnly.ToolPublished = false
 	lookupRestricted := prepared(readItems, "read_with_private_lookup", runnablev1.ToolExposure_EFFECT_READ_ONLY, "read")
 	lookupRestricted.Policy.LookupScopes = []*basev1.WorkScopeV1{testkit.Scope("proposals.private-outcome", "read")}
 	lookupRestricted.Policy.InvokeScopes = append(lookupRestricted.Policy.InvokeScopes, lookupRestricted.Policy.LookupScopes...)
@@ -102,6 +105,7 @@ func TestReviewOfferShowsEachRolesOperationsAndTools(t *testing.T) {
 			"PROPOSALS__API_ALT_GRPC_READ":      grpcEndpoint(prepared(readItems, "read_item", runnablev1.ToolExposure_EFFECT_READ_ONLY, "read")),
 			"PROPOSALS__API_CONNECT_WRITE":      prepared(writeItems, "write_item", runnablev1.ToolExposure_EFFECT_MUTATION, "write"),
 			"PROPOSALS__API_CONNECT_LOOKUP":     lookupRestricted,
+			"PROPOSALS__API_CONNECT_WORKFLOW":   composed(workflowOnly),
 		}, nil
 	}}
 	admin := signedIn(t, k, "fixture-alex")

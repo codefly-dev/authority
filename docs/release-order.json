@@ -51,7 +51,7 @@
       "directory": "libraries/authority-core/go",
       "released": "v0.7.1",
       "next": "v0.7.2",
-      "carries": "Protect solution installations with team app grants, revision checks and single-use read capabilities.",
+      "carries": "Protect solution installations with team app grants, revision checks and single-use read capabilities. Show only owner-published tools in role reviews.",
       "tree": "sha256:c426dbf1eb7558a227b905daf89de7ac49d38f33ecb09f2978c4fd9b51a78fe9"
     },
     {

@@ -2,12 +2,16 @@ package offers_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/authority"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/offers"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	runnablev1 "github.com/codefly-dev/core/generated/go/codefly/runnable/v1"
+	"github.com/codefly-dev/core/resources"
+	"github.com/codefly-dev/core/runnable"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 func TestProjectionPreservesMemberReadAndAttachedResources(t *testing.T) {
@@ -37,6 +41,66 @@ func TestProjectionPreservesMemberReadAndAttachedResources(t *testing.T) {
 	role.Scopes[0].ResourceIDs[0] = "changed"
 	if offer.Installation.Owned["records.item"][0] != "record-a" {
 		t.Fatal("projection aliases attached resources")
+	}
+}
+
+func TestProjectionListsOnlyPublishedToolsAndKeepsBothOperations(t *testing.T) {
+	const list, read = "/records.Items/List", "/records.Items/Read"
+	scopes := []*basev1.WorkScopeV1{{ResourceKind: "records.item", Actions: []string{"read"}}}
+	offer := authority.ReviewedOffer{
+		Module: domain.Module{Name: "solution", Roles: map[string][]*basev1.WorkScopeV1{"user": scopes}},
+		Modules: []domain.Module{{Name: "records", Methods: map[string]domain.MethodPolicy{
+			list: {Requires: scopes}, read: {Requires: scopes},
+		}}},
+	}
+	// Both bindings have candidate tool metadata and pass the same scope check.
+	binding := func(method, name string, published bool) *runnablev1.PreparedBinding {
+		t.Helper()
+		raw, err := runnable.EncodePrepared(&runnablev1.PreparedBinding{
+			ToolPublished: published,
+			Operation:     &runnablev1.PreparedOperation{Module: "records", Service: "api", Endpoint: "connect", Spelling: method},
+			Call:          &runnablev1.PreparedCall{Address: "https://records.invalid", Route: &runnablev1.PreparedCall_Connect{Connect: &runnablev1.ConnectProcedure{Procedure: method}}},
+			Contract: &basev1.RunnableContract{Protocol: resources.RunnableServiceProtocolV1,
+				Input:  &basev1.RunnableSchema{Fields: []*basev1.RunnableField{{Name: "id", Type: basev1.RunnableField_STRING}}},
+				Output: &basev1.RunnableSchema{Fields: []*basev1.RunnableField{{Name: "title", Type: basev1.RunnableField_STRING}}}},
+			Policy: &runnablev1.Operation{
+				AttemptTimeout: durationpb.New(time.Second), TotalTimeout: durationpb.New(time.Second), MaxAttempts: 1,
+				Backoff: durationpb.New(time.Second), Audience: "records", InvokeScopes: scopes, Completion: basev1.RunnableExecution_COMPLETION_CALL,
+				Tool: &runnablev1.ToolExposure{Name: name, Description: "Read records.", Effect: runnablev1.ToolExposure_EFFECT_READ_ONLY},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := runnable.DecodePrepared(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	bindings := map[string]*runnablev1.PreparedBinding{
+		"LIST": binding(list, "list_items", false),
+		"READ": binding(read, "read_item", true),
+	}
+	got, err := offers.Project(offer, bindings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := got.Roles[0].Capabilities
+	if len(caps) != 2 || caps[0].Operation != list || len(caps[0].Tools) != 0 || caps[1].Operation != read {
+		t.Fatalf("expected both operations with List workflow-only, got %+v", caps)
+	}
+	if tools := caps[1].Tools; len(tools) != 1 || *tools[0] != (offers.Tool{Name: "read_item", Binding: "READ"}) {
+		t.Fatalf("published read tool: %+v", tools)
+	}
+	bindings["READ"].ToolPublished = false
+	got, err = offers.Project(offer, bindings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps = got.Roles[0].Capabilities
+	if !got.ToolsComposed || len(caps) != 2 || len(caps[0].Tools) != 0 || len(caps[1].Tools) != 0 {
+		t.Fatalf("withdrawing the last tool must keep both composed operations: %+v", got)
 	}
 }
 
