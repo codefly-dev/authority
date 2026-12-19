@@ -20,7 +20,7 @@ sources:
       module: authority
       service: local
       endpoint: grpc
-      contract-digest: sha256:c2299f1a28653245c2a0529cba8d363869fc757e4dd58dc3d5c3d048c0f6ee54
+      contract-digest: sha256:9aa76e40e40ef9c8ec63bab4d9d4ed881b6e2baf61704e6ee10b7ed190cf8fda
       services:
         - LocalService
         - AccessService
@@ -32,7 +32,6 @@ sources:
         - OfferService
         - NotificationService
         - SessionService
-      as: api
 generated-by:
-    companion: ghcr.io/codefly-dev/proto:0.0.30@sha256:2734bc42db9d76eb17e4125306964ba493a053a470705ac351920ff4194a665a
+    companion: ghcr.io/codefly-dev/proto:0.0.32@sha256:192ab9d8ee37cc9b17f3a8966422f78130bb496aaf7e754df7f3203c50511f00
     facade: false

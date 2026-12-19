@@ -79,6 +79,9 @@ func heldAs(tx Tx, p domain.Person, audience domain.Module) ([]string, Scopes, S
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err := ordinaryInstallation(tx, inst); err != nil {
+		return nil, nil, nil, err
+	}
 	grants, err := tx.RoleGrants(inst.ID)
 	if err != nil {
 		return nil, nil, nil, err
@@ -476,6 +479,9 @@ func (s *Service) issueForWorkload(ctx context.Context, w Workload, r IssueReque
 		if err != nil || inst.Status != domain.Active {
 			return domain.NotNow("%s is not installed at %s", module.Name, org)
 		}
+		if err := ordinaryInstallation(tx, inst); err != nil {
+			return err
+		}
 		if module.Kind == domain.KindSolution {
 			// A dedicated headless binding carries organization-wide work such as
 			// release publication. Installation data and invoke/lookup bindings
@@ -583,6 +589,9 @@ func (s *Service) issueForInstallation(ctx context.Context, w Workload, installa
 		}
 		if inst.Status != domain.Active {
 			return domain.NotNow("installation %s is %s: %s is not installed", inst.ID, inst.Status, inst.Target)
+		}
+		if err := ordinaryInstallation(tx, inst); err != nil {
+			return err
 		}
 		if inst.AgentRole != domain.SolutionRole {
 			return domain.Refuse("installation %s requires the reviewed solution role for standing machine authority", inst.ID)

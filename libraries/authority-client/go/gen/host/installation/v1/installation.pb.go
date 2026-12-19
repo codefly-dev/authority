@@ -2300,8 +2300,8 @@ const file_host_installation_v1_installation_proto_rawDesc = "" +
 	"\fOfferService\x12_\n" +
 	"\n" +
 	"ListOffers\x12'.host.installation.v1.ListOffersRequest\x1a(.host.installation.v1.ListOffersResponse\x12W\n" +
-	"\vReviewOffer\x12#.host.installation.v1.ReviewRequest\x1a#.host.installation.v1.ReviewedOfferB\xf7\x01\n" +
-	"\x18com.host.installation.v1B\x11InstallationProtoP\x01ZVgithub.com/codefly-dev/cli/pkg/builder/clients/api/host/installation/v1;installationv1\xa2\x02\x03HIX\xaa\x02\x14Host.Installation.V1\xca\x02\x14Host\\Installation\\V1\xe2\x02 Host\\Installation\\V1\\GPBMetadata\xea\x02\x16Host::Installation::V1b\x06proto3"
+	"\vReviewOffer\x12#.host.installation.v1.ReviewRequest\x1a#.host.installation.v1.ReviewedOfferB\xfa\x01\n" +
+	"\x18com.host.installation.v1B\x11InstallationProtoP\x01ZYgithub.com/codefly-dev/cli/pkg/builder/clients/client/host/installation/v1;installationv1\xa2\x02\x03HIX\xaa\x02\x14Host.Installation.V1\xca\x02\x14Host\\Installation\\V1\xe2\x02 Host\\Installation\\V1\\GPBMetadata\xea\x02\x16Host::Installation::V1b\x06proto3"
 
 var (
 	file_host_installation_v1_installation_proto_rawDescOnce sync.Once

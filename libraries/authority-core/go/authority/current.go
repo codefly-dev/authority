@@ -11,6 +11,10 @@ import (
 // in its current parent's tenant. A child is sealed to its source actor, so
 // the seal is verified but is not the destination installation selector.
 func (s *Service) CurrentInstallation(ctx context.Context, parent string, actor Workload) (domain.Installation, error) {
+	if isAppParent(parent) {
+		inst, _, err := s.currentApp(ctx, parent, actor)
+		return inst, err
+	}
 	var module domain.Module
 	err := s.store.Read(ctx, func(tx Tx) error {
 		var err error
@@ -25,6 +29,9 @@ func (s *Service) CurrentInstallation(ctx context.Context, parent string, actor 
 		return domain.Installation{}, err
 	}
 	claims := verified.Context()
+	if actor.Organization != "" && actor.Organization != claims.GetTenantId() {
+		return domain.Installation{}, domain.Refuse("actor organization differs from parent")
+	}
 	var out domain.Installation
 	err = s.store.Read(ctx, func(tx Tx) error {
 		inst, err := installationOf(tx, claims.GetTenantId(), module.Name)
@@ -48,6 +55,9 @@ func (s *Service) CurrentInstallation(ctx context.Context, parent string, actor 
 // owned by two owners, or owned beside unowned, are refused; an owner with no
 // active installation in the parent's organization has no namespace there.
 func (s *Service) CurrentAuthoring(ctx context.Context, parent string, actor Workload) (domain.Installation, string, error) {
+	if isAppParent(parent) {
+		return s.currentApp(ctx, parent, actor)
+	}
 	inst, err := s.CurrentInstallation(ctx, parent, actor)
 	if err != nil {
 		return inst, "", err

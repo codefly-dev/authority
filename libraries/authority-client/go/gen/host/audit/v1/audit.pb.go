@@ -390,9 +390,9 @@ const file_host_audit_v1_audit_proto_rawDesc = "" +
 	"\x10recorded_at_unix\x18\x02 \x01(\x03R\x0erecordedAtUnix2\xb7\x01\n" +
 	"\fAuditService\x12f\n" +
 	"\x11DeclareEventTypes\x12'.host.audit.v1.DeclareEventTypesRequest\x1a(.host.audit.v1.DeclareEventTypesResponse\x12?\n" +
-	"\x04Emit\x12\x1a.host.audit.v1.EmitRequest\x1a\x1b.host.audit.v1.EmitResponseB\xbf\x01\n" +
+	"\x04Emit\x12\x1a.host.audit.v1.EmitRequest\x1a\x1b.host.audit.v1.EmitResponseB\xc2\x01\n" +
 	"\x11com.host.audit.v1B\n" +
-	"AuditProtoP\x01ZHgithub.com/codefly-dev/cli/pkg/builder/clients/api/host/audit/v1;auditv1\xa2\x02\x03HAX\xaa\x02\rHost.Audit.V1\xca\x02\rHost\\Audit\\V1\xe2\x02\x19Host\\Audit\\V1\\GPBMetadata\xea\x02\x0fHost::Audit::V1b\x06proto3"
+	"AuditProtoP\x01ZKgithub.com/codefly-dev/cli/pkg/builder/clients/client/host/audit/v1;auditv1\xa2\x02\x03HAX\xaa\x02\rHost.Audit.V1\xca\x02\rHost\\Audit\\V1\xe2\x02\x19Host\\Audit\\V1\\GPBMetadata\xea\x02\x0fHost::Audit::V1b\x06proto3"
 
 var (
 	file_host_audit_v1_audit_proto_rawDescOnce sync.Once

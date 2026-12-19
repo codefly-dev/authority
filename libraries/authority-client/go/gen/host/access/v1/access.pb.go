@@ -1863,8 +1863,8 @@ const file_host_access_v1_access_proto_rawDesc = "" +
 	"\x05Check\x12\x1c.host.access.v1.CheckRequest\x1a\x1d.host.access.v1.CheckResponse\x12S\n" +
 	"\n" +
 	"CheckBatch\x12!.host.access.v1.CheckBatchRequest\x1a\".host.access.v1.CheckBatchResponse\x12e\n" +
-	"\x10ListViewerGrants\x12'.host.access.v1.ListViewerGrantsRequest\x1a(.host.access.v1.ListViewerGrantsResponseB\xc7\x01\n" +
-	"\x12com.host.access.v1B\vAccessProtoP\x01ZJgithub.com/codefly-dev/cli/pkg/builder/clients/api/host/access/v1;accessv1\xa2\x02\x03HAX\xaa\x02\x0eHost.Access.V1\xca\x02\x0eHost\\Access\\V1\xe2\x02\x1aHost\\Access\\V1\\GPBMetadata\xea\x02\x10Host::Access::V1b\x06proto3"
+	"\x10ListViewerGrants\x12'.host.access.v1.ListViewerGrantsRequest\x1a(.host.access.v1.ListViewerGrantsResponseB\xca\x01\n" +
+	"\x12com.host.access.v1B\vAccessProtoP\x01ZMgithub.com/codefly-dev/cli/pkg/builder/clients/client/host/access/v1;accessv1\xa2\x02\x03HAX\xaa\x02\x0eHost.Access.V1\xca\x02\x0eHost\\Access\\V1\xe2\x02\x1aHost\\Access\\V1\\GPBMetadata\xea\x02\x10Host::Access::V1b\x06proto3"
 
 var (
 	file_host_access_v1_access_proto_rawDescOnce sync.Once

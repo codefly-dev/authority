@@ -19,21 +19,24 @@
       "module": "github.com/codefly-dev/authority/libraries/solutionhost/go",
       "directory": "libraries/solutionhost/go",
       "released": "v0.2.0",
-      "next": "v0.2.0",
+      "next": "v0.3.0",
+      "carries": "Sign and validate solution-selected app views and their permitted read operations.",
       "tree": "sha256:51ac20d03830ef97e7a5ff473d2a59dde8d9c5460d0453c1fb87c4a54368ab77"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
       "directory": "libraries/authority-client/go",
       "released": "v0.6.0",
-      "next": "v0.6.0",
+      "next": "v0.7.0",
+      "carries": "Expose app review, policy changes and single-use issuance on the generated client.",
       "tree": "sha256:d016e000afb41393f91094415ac34c4d7c3a9d6681ddaba31e7e09d617ed0a04"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
       "released": "v0.6.1",
-      "next": "v0.6.1",
+      "next": "v0.6.2",
+      "carries": "Use the generated Authority client with the app authorization methods.",
       "tree": "sha256:3589aac2401b5cfb16142f93c64f92b295baa320e58fedff5309cb96d803c505"
     },
     {
@@ -47,14 +50,16 @@
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
       "released": "v0.7.1",
-      "next": "v0.7.1",
+      "next": "v0.7.2",
+      "carries": "Protect solution installations with team app grants, revision checks and single-use read capabilities.",
       "tree": "sha256:c426dbf1eb7558a227b905daf89de7ac49d38f33ecb09f2978c4fd9b51a78fe9"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
       "released": "v0.4.1",
-      "next": "v0.4.1",
+      "next": "v0.4.2",
+      "carries": "Exercise signed app policy, single-use lookup, tool calls and resource limits across direct and delegated operations.",
       "tree": "sha256:145ace30e69481dd9e13a37000290718c2f6f2c91b9740be2d7cb82f4290ae18"
     }
   ]

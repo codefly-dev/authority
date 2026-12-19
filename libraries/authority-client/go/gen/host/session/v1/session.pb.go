@@ -1162,8 +1162,8 @@ const file_host_session_v1_session_proto_rawDesc = "" +
 	"\x11ListCastableTeams\x12).host.session.v1.ListCastableTeamsRequest\x1a*.host.session.v1.ListCastableTeamsResponse\"\"\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/session/castable-teams\x12\x8e\x01\n" +
 	"\x11ListFixturePeople\x12).host.session.v1.ListFixturePeopleRequest\x1a*.host.session.v1.ListFixturePeopleResponse\"\"\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/session/fixture-people\x12\xab\x01\n" +
 	"\x14AddFixtureTeamMember\x12,.host.session.v1.AddFixtureTeamMemberRequest\x1a-.host.session.v1.AddFixtureTeamMemberResponse\"6\x82\xd3\xe4\x93\x020:\x01*\"+/v1/session/fixture-teams/{team_id}/members\x12\xbd\x01\n" +
-	"\x17RemoveFixtureTeamMember\x12/.host.session.v1.RemoveFixtureTeamMemberRequest\x1a0.host.session.v1.RemoveFixtureTeamMemberResponse\"?\x82\xd3\xe4\x93\x029*7/v1/session/fixture-teams/{team_id}/members/{person_id}B\xcf\x01\n" +
-	"\x13com.host.session.v1B\fSessionProtoP\x01ZLgithub.com/codefly-dev/cli/pkg/builder/clients/api/host/session/v1;sessionv1\xa2\x02\x03HSX\xaa\x02\x0fHost.Session.V1\xca\x02\x0fHost\\Session\\V1\xe2\x02\x1bHost\\Session\\V1\\GPBMetadata\xea\x02\x11Host::Session::V1b\x06proto3"
+	"\x17RemoveFixtureTeamMember\x12/.host.session.v1.RemoveFixtureTeamMemberRequest\x1a0.host.session.v1.RemoveFixtureTeamMemberResponse\"?\x82\xd3\xe4\x93\x029*7/v1/session/fixture-teams/{team_id}/members/{person_id}B\xd2\x01\n" +
+	"\x13com.host.session.v1B\fSessionProtoP\x01ZOgithub.com/codefly-dev/cli/pkg/builder/clients/client/host/session/v1;sessionv1\xa2\x02\x03HSX\xaa\x02\x0fHost.Session.V1\xca\x02\x0fHost\\Session\\V1\xe2\x02\x1bHost\\Session\\V1\\GPBMetadata\xea\x02\x11Host::Session::V1b\x06proto3"
 
 var (
 	file_host_session_v1_session_proto_rawDescOnce sync.Once

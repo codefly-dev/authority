@@ -109,7 +109,7 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 	signer, verifier := testkit.NewRelease(t, "local")
 	composed := &composition.Plugin{State: k.State, Coordinate: "local", Verifier: verifier, Carrier: k.CarrierAuthority, Keys: map[string]crypto.PublicKey{signer.KeyID(): signer.Public()}}
 	plugins := []framework.Plugin{
-		&authority.Plugin{Issuer: k.Issuer}, composed,
+		&authority.Plugin{Issuer: k.Issuer, Verifier: verifier}, composed,
 		&installation.Plugin{State: k.State}, &session.Plugin{State: k.State, Fixture: true},
 		// The two optional host interfaces the local authority claims.
 		&audit.Plugin{State: k.State}, &notification.Plugin{State: k.State},
@@ -266,6 +266,12 @@ func localConformanceFixture(t *testing.T, clock *conformance.Clock) (grpc.Clien
 			Kinds:         map[string]conformance.Expectation{"documents": {Kind: "documents", Action: "read"}},
 		},
 		UnentitledToken: "fixture-no-roles",
+		Apps: &conformance.AppFixture{MemberToken: "fixture-maya", Team: "finance", SetMember: func(ctx context.Context, person, team string, joined bool) error {
+			if joined {
+				return k.State.JoinTeam(ctx, person, team)
+			}
+			return k.State.LeaveTeam(ctx, person, team)
+		}},
 		// The local authority's operator is whoever runs it: no caller of the
 		// interface, the core's host calls directly.
 		Suspension: &conformance.SuspensionCase{

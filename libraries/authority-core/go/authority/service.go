@@ -91,7 +91,7 @@ type Config struct {
 	Journal func(ctx context.Context, tx Tx, e domain.Event) error
 	// Decisions is told each decision the authority makes for a caller,
 	// admitted and refused alike: every issuance (IssueForPerson,
-	// IssueForPage, IssueForWorkload, IssueForInstallation, IssueChild,
+	// IssueForPage, IssueForApp, IssueForWorkload, IssueForInstallation, IssueChild,
 	// IssueForDelegation, IssueForClientDelegation), CheckMethod and
 	// ListResources. An error fails the operation: an admitted issuance
 	// hands out no capability and an admitted check is not answered, so
@@ -371,7 +371,7 @@ func inspectorOf(v *workcontext.Verifier) workcontext.Inspector {
 // an agent within what its tools declare. A path that verifies a presented
 // capability calls this, so no path can skip any of them.
 func (s *Service) Verify(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
-	verified, err := s.verifyPresented(ctx, token, audience)
+	verified, err := s.verifyPresented(ctx, token, audience, "")
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +391,7 @@ func (s *Service) Verify(ctx context.Context, token, audience string) (*workcont
 // capability refused because a module is held is therefore never spent on
 // the refusal, at Check, at an attachment, at a transfer or as a hop's
 // parent alike, and is admitted, once, when the module is served again.
-func (s *Service) verifyPresented(ctx context.Context, token, audience string) (*workcontext.Verified, error) {
+func (s *Service) verifyPresented(ctx context.Context, token, audience, method string) (*workcontext.Verified, error) {
 	if err := s.unservedPresented(ctx, token, audience); err != nil {
 		return nil, err
 	}
@@ -399,7 +399,7 @@ func (s *Service) verifyPresented(ctx context.Context, token, audience string) (
 	if err != nil {
 		return verified, err
 	}
-	return verified, s.heldToOwner(ctx, verified)
+	return verified, s.heldToOwner(ctx, verified, method)
 }
 
 // heldToOwner holds a verified capability to what it names now: the modules
@@ -408,7 +408,7 @@ func (s *Service) verifyPresented(ctx context.Context, token, audience string) (
 // synthetic identity's to its configuration (syntheticOfClaims), an agent's
 // to what its tools declare (agentBoundOfClaims), which the local profile's
 // rollout mode observes instead of enforcing.
-func (s *Service) heldToOwner(ctx context.Context, verified *workcontext.Verified) error {
+func (s *Service) heldToOwner(ctx context.Context, verified *workcontext.Verified, method string) error {
 	wc := verified.Context()
 	// A capability addressed to a module this host does not serve, or that
 	// came through one, is admitted nowhere (unserved.go). It was decided
@@ -419,7 +419,10 @@ func (s *Service) heldToOwner(ctx context.Context, verified *workcontext.Verifie
 		if err := s.unservedCapability(tx, wc); err != nil {
 			return err
 		}
-		return syntheticOfClaims(tx, wc)
+		if err := syntheticOfClaims(tx, wc); err != nil {
+			return err
+		}
+		return s.appRoute(tx, wc, method)
 	}); err != nil {
 		return err
 	}

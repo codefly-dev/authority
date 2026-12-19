@@ -1,5 +1,23 @@
 # authority
 
+## Authorizing an installed app
+
+Local Authority and Accounts use the same [app decision code](libraries/authority-core/go/authority/app_api.go).
+The host authenticates the module edge and the person's session, then resolves
+the signed delivery. A client selects an app and operation. The delivery fixes
+the destination, method and scopes. For example, permission to list interviews
+does not let a page substitute an approval method.
+
+In `codefly.dev/authority@0.3.8`, use `AppAccess` to review the installation, `ChangeAppAccess` to activate or
+change team grants, and `IssueForApp` for one approved read. Activation must
+include the reviewed installation revision even when the same release is
+installed again. A current installation role and an app user grant are both
+required. These RPCs require compatible generated clients and a host serving
+the [apps profile](libraries/conformance/go/README.md#app-and-operation-checks).
+The profile is experimental. Keep it disabled on mixed-version deployments.
+
+## Roles across modules
+
 A role grants on another module's kind in three spellings: a binding operation
 (`bindings`), a scope it spells out, or a bundle it includes. The renderer signs
 each one with the audience core resolved it at (`ResolvedRole.Grants`: the
@@ -1111,14 +1129,22 @@ What the file records now, written from it and never by hand:
 | --- | --- | --- | --- |
 | 1 | `libraries/resources/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
 | 2 | `libraries/delivery/go` | `libraries/delivery/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.2.0` | nothing: its tree is the one the released version carries |
-| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.6.0` | nothing: its tree is the one the released version carries |
-| 5 | `libraries/hop/go` | `libraries/hop/go/v0.6.1` | nothing: its tree is the one the released version carries |
+| 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.2.0` | `libraries/solutionhost/go/v0.3.0`: Sign and validate solution-selected app views and their permitted read operations. |
+| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.6.0` | `libraries/authority-client/go/v0.7.0`: Expose app review, policy changes and single-use issuance on the generated client. |
+| 5 | `libraries/hop/go` | `libraries/hop/go/v0.6.1` | `libraries/hop/go/v0.6.2`: Use the generated Authority client with the app authorization methods. |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.7.1` | nothing: its tree is the one the released version carries |
-| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.4.1` | nothing: its tree is the one the released version carries |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.7.1` | `libraries/authority-core/go/v0.7.2`: Protect solution installations with team app grants, revision checks and single-use read capabilities. |
+| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.4.1` | `libraries/conformance/go/v0.4.2`: Exercise signed app policy, single-use lookup, tool calls and resource limits across direct and delegated operations. |
 
-No tag is to come: every library's tree is the one its released version carries.
+Tags to push after the merge, in this order, each only once every one above it exists:
+
+1. `libraries/solutionhost/go/v0.3.0`
+2. `libraries/authority-client/go/v0.7.0`
+3. `libraries/hop/go/v0.6.2`
+4. `libraries/authority-core/go/v0.7.2`
+5. `libraries/conformance/go/v0.4.2`
+
+Then the record, at once and before any other pull request merges: in `docs/release-order.json` each of these becomes `released` (with `next` equal to it, its `carries` removed and its `tree` recorded), and this account is written again from it (`go run ./cmd/releaseorder -write` in `tools/packagegate`). From the first tag pushed until that pull request lands, the package gate fails every pull request, on purpose: a version recorded as to come is a tag already (`TestTheVersionsTheReleaseOrderNamesAreHeldToTheRepositorysTags`). So the tags are pushed when nothing else is waiting to merge, and the record is the next thing merged; a pull request open meanwhile is rebased on it.
 <!-- release-order:end -->
 
 Once a tag is pushed, `released` is set to it in the file (and `carries`

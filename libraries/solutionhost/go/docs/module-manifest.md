@@ -82,13 +82,32 @@ second document is refused rather than repaired — and validates. Rules
 - the authority principal is an opaque id; binding ids are unique; each
   binding requests at least one of `invoke`, `lookup`, `headless`, each with
   at least one `<resource kind>:<action>` scope; queues, namespaces and
-  resource kinds are unique single-line names. The principal equalling the
-  module name is the CLI's rule: core holds only that it is well formed;
+  resource kinds are unique single-line names. A solution carrying apps also
+  requires the principal and each app's solution name to match the alias;
 - a withdrawal (`removed: true`) carries its identity and nothing else: no
-  workloads, endpoints, authority, frontend or group.
+  workloads, endpoints, authority, frontend, apps or group.
 
 `solutionhost.Marshal` is the one writer: it validates, encodes, and reads the
 bytes back, returning them only when they are the same manifest.
+
+### Experimental hosted apps
+
+Only a live solution may carry `apps`. Omission preserves the existing
+canonical bytes. A present list needs unique app names. Each app has a
+title and ordered actions with labels and unique operation IDs. An action
+without a `call` is unavailable. At least one action per app must be callable.
+Views sharing a solution operation must agree on its call.
+
+A call identifies a declared binding and its audience, a fully qualified
+`Get` or `List` procedure, and an input of `empty` or `organization`. Each
+requested scope must appear on that binding's `invoke` operation. Only one
+`read` or `list` action per resource kind is allowed. The producer checks
+the published method and the resolved user role before delivery.
+
+The manifest digest and signature cover the entire projection. App IDs and
+scope lists sort canonically while view actions retain display order.
+This field conveys no grants. Strict older readers reject it. Keep it local
+until the host can enforce the reviewed policy throughout the installation.
 
 ### Documents the manifest replaced
 

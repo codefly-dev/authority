@@ -228,6 +228,7 @@ type image struct {
 	Teams           map[string]map[string]bool          `json:",omitempty"`
 	Modules         map[string]moduleRecord
 	Installations   map[string]domain.Installation
+	Apps            map[string]domain.AppPolicy `json:",omitempty"`
 	Grants          map[string][]domain.RoleGrant
 	Revisions       map[string]uint64
 	PersonEpochs    map[string]uint64
@@ -290,7 +291,7 @@ func (s *Store) encode() ([]byte, error) {
 	return json.Marshal(image{Version: imageVersion,
 		Organizations: s.orgs, People: s.people, Teams: s.teams,
 		Suspensions: s.suspensions, SuspensionOrder: s.suspensionOrder, Records: s.records,
-		Modules: recordsOf(s.modules), Installations: s.installations, Grants: s.grants, Revisions: s.revisions,
+		Modules: recordsOf(s.modules), Installations: s.installations, Apps: s.apps, Grants: s.grants, Revisions: s.revisions,
 		PersonEpochs: s.personEpochs, GrantEpochs: s.grantEpochs, OwnerAware: s.ownerAware, Delegations: s.delegations,
 		Tombstones: s.tombstones, Clients: s.clients, Approved: recordsOf(s.approved), Views: s.views,
 		Access: grants, AccessRevisions: s.accessRevisions, Marks: s.marks})
@@ -308,6 +309,7 @@ func (s *Store) decode(data []byte) error {
 	}
 	fresh := New()
 	s.modules, s.approved = modulesOf(in.Modules), modulesOf(in.Approved)
+	s.apps = orEmpty(in.Apps, fresh.apps)
 	s.installations, s.grants = orEmpty(in.Installations, fresh.installations), orEmpty(in.Grants, fresh.grants)
 	s.revisions, s.personEpochs = orEmpty(in.Revisions, fresh.revisions), orEmpty(in.PersonEpochs, fresh.personEpochs)
 	s.grantEpochs, s.ownerAware = orEmpty(in.GrantEpochs, fresh.grantEpochs), orEmpty(in.OwnerAware, fresh.ownerAware)
@@ -594,6 +596,7 @@ func (t tx) DeleteTeam(organization, id string) {
 		return
 	}
 	t.s.undo = append(t.s.undo, func() { t.s.teams[organization][id] = true })
+	t.s.dropAppTeam(organization, id)
 	delete(t.s.teams[organization], id)
 }
 

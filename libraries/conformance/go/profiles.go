@@ -25,6 +25,8 @@ const (
 	// Access adds the access interface: grants on a collection, a document or
 	// one version.
 	Access Profile = "access"
+	// Apps requires reviewed, team-scoped app operations over the authority interface.
+	Apps Profile = "apps"
 	// Production is what a real host adds beyond the local authority's
 	// default: signing keys that rotate through next, current and previous;
 	// a restart that keeps installations and spent single-use capabilities
@@ -68,6 +70,7 @@ type profileSpec struct {
 var registry = []profileSpec{
 	{Core, nil, "the authority and session interfaces"},
 	{Installations, []Profile{Core}, "the installation and composition interfaces, role views and casts, artifact approvals"},
+	{Apps, []Profile{Core, Installations}, "app activation, team grants and single-use app calls"},
 	{Access, []Profile{Core, Installations}, "the access interface"},
 	{Production, []Profile{Core, Installations}, "what a production host adds: key rotation with overlap; a restart that keeps what was granted, spent and delivered and brings back nothing removed, ended, suspended, revoked or withdrawn; one process serving the durable state; teams fed by identity-provider groups"},
 	{Audit, []Profile{Core}, "the optional audit interface: a module's own audit events"},
@@ -85,7 +88,7 @@ type suiteSpec struct {
 
 // suites is every entry point and the profile it belongs to.
 var suites = map[Suite]suiteSpec{
-	SuiteHost:              {Profiles: []Profile{Core, Installations, Audit, Notifications}},
+	SuiteHost:              {Profiles: []Profile{Core, Installations, Apps, Audit, Notifications}},
 	SuiteSolutionPrincipal: {Profiles: []Profile{Installations}},
 	SuiteArtifacts:         {Profiles: []Profile{Installations}},
 	SuiteAccess:            {Profiles: []Profile{Access}},

@@ -81,6 +81,7 @@ func TestEveryFieldOfEveryRecordSurvivesTheJournal(t *testing.T) {
 	before.modules[module.Name] = module
 	before.approved[approvedKey(approved.Name, approved.Generation, "digest")] = approved
 	before.installations[installation.ID] = installation
+	before.apps[installation.ID] = filled[domain.AppPolicy](&n)
 	before.grants[installation.ID] = []domain.RoleGrant{filled[domain.RoleGrant](&n)}
 	before.revisions["acme"], before.personEpochs["maya"], before.grantEpochs["maya\x00i"], before.ownerAware["store"] = 3, 4, 5, 6
 	before.delegations["d"] = filled[domain.Delegation](&n)

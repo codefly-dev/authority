@@ -41,6 +41,9 @@
       "name": "AuthorityService",
       "fullName": "host.authority.v1.AuthorityService",
       "procedures": [
+        "/host.authority.v1.AuthorityService/AppAccess",
+        "/host.authority.v1.AuthorityService/ChangeAppAccess",
+        "/host.authority.v1.AuthorityService/IssueForApp",
         "/host.authority.v1.AuthorityService/Issue",
         "/host.authority.v1.AuthorityService/Check",
         "/host.authority.v1.AuthorityService/Keys",

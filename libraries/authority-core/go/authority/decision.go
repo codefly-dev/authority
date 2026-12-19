@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/codefly-dev/authority/libraries/authority-core/go/decide"
 	"github.com/codefly-dev/authority/libraries/authority-core/go/domain"
@@ -22,6 +23,8 @@ const (
 	// A person's capability for a call their page makes (IssueForPage): one
 	// decision, whichever steps it took.
 	DecisionIssuePage DecisionKind = "issue.page"
+	// One reviewed solution app operation (IssueForApp).
+	DecisionIssueApp DecisionKind = "issue.app"
 	// A module's own headless capability (IssueForWorkload).
 	DecisionIssueWorkload DecisionKind = "issue.workload"
 	// An installation acting for itself (IssueForInstallation).
@@ -123,6 +126,9 @@ type Decision struct {
 	// ask exercised, Binding as the ask named it, or the capability's own
 	// operation binding when a check reads it.
 	Audience, Binding, Operation string
+	// App identifies the reviewed action together with Operation and Method.
+	App, AppDigest string
+	AppRevision    uint64
 	// Method is the method a check named.
 	Method string
 	// Installation is the installation the capability is sealed to, or the
@@ -163,8 +169,16 @@ func (d *Decision) of(wc *basev1.WorkContextV1) {
 		d.Organization = wc.GetTenantId()
 	}
 	d.Owner, d.Task, d.Installation = wc.GetOwnerPrincipalId(), wc.GetTaskId(), wc.GetSeal().GetInstallationId()
+	if strings.HasPrefix(wc.GetTaskId(), appTaskPrefix) {
+		if r, err := appTaskRequest(wc); err == nil {
+			d.App, d.AppRevision, d.AppDigest = r.App, r.Revision, r.Digest
+			d.Operation = r.Operation
+		}
+	}
 	d.Actor = d.Owner
-	if chain := wc.GetActorChain(); len(chain) > 0 {
+	// The authenticated person requested the app action. Its internal
+	// page hop is part of this decision, never a second caller.
+	if chain := wc.GetActorChain(); len(chain) > 0 && d.Kind != DecisionIssueApp {
 		d.Actor = chain[len(chain)-1].GetPrincipalId()
 	}
 	if d.Binding == "" {
@@ -232,7 +246,12 @@ func (s *Service) issued(ctx context.Context, d *Decision, out Issued, err error
 		// one, or on a capability that came through one (unserved.go): read
 		// off what was signed, which names the audience the binding
 		// resolved to, the module acting and every module before it.
-		if refused := s.served(ctx, out.Context); refused != nil {
+		if refused := s.store.Read(ctx, func(tx Tx) error {
+			if err := s.unservedCapability(tx, out.Context); err != nil {
+				return err
+			}
+			return s.appRoute(tx, out.Context, d.Method)
+		}); refused != nil {
 			d.of(out.Context)
 			d.Audience = out.Context.GetAudience()
 			out, err = Issued{}, refused
