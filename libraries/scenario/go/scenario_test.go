@@ -2,10 +2,12 @@ package scenario
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	sessionv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/session/v1"
@@ -36,6 +38,48 @@ func front(t *testing.T, serve http.HandlerFunc) *Composition {
 	t.Cleanup(server.Close)
 	return &Composition{origin: server.URL, client: server.Client(), signed: map[string]*Person{},
 		people: map[string]*sessionv1.FixturePerson{"carol": {PersonId: "carol", FixtureToken: "token-carol"}, "mallory": {PersonId: "mallory", FixtureToken: "unknown"}}}
+}
+
+func TestNewSessionLeavesAsAndRetainedPeopleAlone(t *testing.T) {
+	var signIns atomic.Int32
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/auth/sign-in" || r.Method != http.MethodPost {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"bearer":"session-%d"}`, signIns.Add(1))
+	}))
+	t.Cleanup(edge.Close)
+	c := &Composition{origin: edge.URL, client: edge.Client(), signed: map[string]*Person{},
+		people: map[string]*sessionv1.FixturePerson{"carol": {PersonId: "carol", OrganizationId: "acme", FixtureToken: "token-carol"}}}
+
+	first := c.NewSession(t, "carol")
+	cached := c.As(t, "carol")
+	fresh := c.NewSession(t, "carol")
+	if fresh.ID != cached.ID || fresh.Organization != cached.Organization || fresh.c != c {
+		t.Fatal("fresh session lost its fixture identity or composition")
+	}
+	if first.bearer != "session-1" || cached.bearer != "session-2" || fresh.bearer != "session-3" {
+		t.Fatal("expected three distinct sign-ins with retained sessions unchanged")
+	}
+	if c.As(t, "carol") != cached || signIns.Load() != 3 {
+		t.Fatal("NewSession replaced the session retained by As")
+	}
+}
+
+func TestFreshSignInRejectsTheCachedBearer(t *testing.T) {
+	// front always returns the same bearer for this fixture.
+	c := front(t, nil)
+	cached := c.As(t, "carol")
+	c.mu.Lock()
+	_, err := c.signInLocked("carol")
+	c.mu.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "reused the cached session") || strings.Contains(err.Error(), cached.bearer) {
+		t.Fatalf("expected a refusal without the bearer, got %v", err)
+	}
+	if c.As(t, "carol") != cached {
+		t.Fatal("failed sign-in changed the cached person")
+	}
 }
 
 func TestACallIsAddressedAsAPageMakesIt(t *testing.T) {

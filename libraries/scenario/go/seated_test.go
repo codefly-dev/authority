@@ -232,3 +232,30 @@ func TestFixtureAdministrator(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRevokeWithdrawsOnlyTheNamedGrantAndForgetsItsSeat(t *testing.T) {
+	c, host := seatedOn(t, []string{"desk"}, func() {}, "desk", "inventory")
+	c.Grant(t, "alice", "inventory", "user", "erin")
+	c.Grant(t, "alice", "inventory", "user", "carol")
+	c.Grant(t, "alice", "desk", "user", "erin")
+	c.Revoke(t, "alice", "inventory", "user", "erin")
+	if got := host.held("inventory"); !slices.Equal(got, []string{"user:carol"}) {
+		t.Fatalf("after revoke, inventory held by %v", got)
+	}
+	if got := host.held("desk"); !slices.Contains(got, "user:erin") {
+		t.Fatalf("revoke changed another installation: %v", got)
+	}
+
+	// A subsequent grant by the fixture is no longer the scenario's to keep.
+	if _, err := host.GrantRole(t.Context(), &installationv1.GrantRoleRequest{
+		OrganizationId: "acme", InstallationId: "i-inventory", Role: "user", PersonId: "erin",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.holdSeats(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := host.held("inventory"); !slices.Equal(got, []string{"user:carol"}) {
+		t.Fatalf("after reseating, inventory held by %v", got)
+	}
+}

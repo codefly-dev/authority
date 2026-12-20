@@ -581,6 +581,18 @@ func (c *Composition) member(administrator, team, person string, join bool) erro
 // scenario's own and is kept.
 func (c *Composition) Grant(t testing.TB, administrator, target, role, person string) {
 	t.Helper()
+	c.setPersonRole(t, administrator, target, role, person, true)
+}
+
+// Revoke withdraws the person's direct grant on target as administrator.
+// A role held through a team is independent of this grant.
+func (c *Composition) Revoke(t testing.TB, administrator, target, role, person string) {
+	t.Helper()
+	c.setPersonRole(t, administrator, target, role, person, false)
+}
+
+func (c *Composition) setPersonRole(t testing.TB, administrator, target, role, person string, grant bool) {
+	t.Helper()
 	ctx, admin, err := c.administer(context.Background(), administrator)
 	if err != nil {
 		t.Fatal(err)
@@ -594,14 +606,30 @@ func (c *Composition) Grant(t testing.TB, administrator, target, role, person st
 		if installation.GetTarget() != target {
 			continue
 		}
-		if _, err := installations.GrantRole(ctx, &installationv1.GrantRoleRequest{OrganizationId: admin.GetOrganizationId(),
-			InstallationId: installation.GetId(), Role: role, PersonId: person}); err != nil {
-			t.Fatalf("grant %s on %s to %s as %s: %v", role, target, person, administrator, err)
-		}
-		if s := c.seating; s != nil {
+		// Keep holdSeats from observing the host change before own reflects it.
+		s := c.seating
+		if s != nil {
 			s.mu.Lock()
-			s.own[roleGranted{admin.GetOrganizationId(), target, role, person}] = true
-			s.mu.Unlock()
+			defer s.mu.Unlock()
+		}
+		org := admin.GetOrganizationId()
+		key := roleGranted{org, target, role, person}
+		if grant {
+			if _, err := installations.GrantRole(ctx, &installationv1.GrantRoleRequest{OrganizationId: org,
+				InstallationId: installation.GetId(), Role: role, PersonId: person}); err != nil {
+				t.Fatalf("grant %s on %s to %s as %s: %v", role, target, person, administrator, err)
+			}
+			if s != nil {
+				s.own[key] = true
+			}
+		} else {
+			if _, err := installations.RevokeRole(ctx, &installationv1.RevokeRoleRequest{OrganizationId: org,
+				InstallationId: installation.GetId(), Role: role, PersonId: person}); err != nil {
+				t.Fatalf("revoke %s on %s from %s as %s: %v", role, target, person, administrator, err)
+			}
+			if s != nil {
+				delete(s.own, key)
+			}
 		}
 		return
 	}
