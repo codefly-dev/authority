@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/codefly-dev/authority/libraries/authority-client/go v0.8.0
 	github.com/codefly-dev/authority/libraries/delivery/go v0.1.0
-	github.com/codefly-dev/authority/libraries/hop/go v0.6.3
+	github.com/codefly-dev/authority/libraries/hop/go v0.6.4
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884
 	github.com/codefly-dev/authority/libraries/solutionhost/go v0.3.0
 	github.com/codefly-dev/core v0.22.0

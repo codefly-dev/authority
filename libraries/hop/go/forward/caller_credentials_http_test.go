@@ -12,6 +12,7 @@ import (
 	hop "github.com/codefly-dev/authority/libraries/hop/go"
 	"github.com/codefly-dev/authority/libraries/hop/go/decide"
 	"github.com/codefly-dev/authority/libraries/hop/go/hoptest"
+	"github.com/codefly-dev/authority/libraries/hop/go/internal/forwardtest"
 	"github.com/codefly-dev/authority/libraries/hop/go/routing"
 	"google.golang.org/grpc/metadata"
 )
@@ -39,6 +40,9 @@ func TestTheHTTPFaceForwardsNoCallerCredentialToTheModule(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer the-callers-session")
 	req.Header.Set("Cookie", "session=the-callers-session")
 	req.Header.Set("Proxy-Authorization", "Basic Zm9vOmJhcg==")
+	for _, key := range forwardtest.UntrustedIdentityHeaders {
+		req.Header.Set(key, "forged")
+	}
 	req.Header.Set("Idempotency-Key", "op-1")
 	req.Header.Set("X-Codefly-Effect-Id", "effect-1")
 	rec := httptest.NewRecorder()
@@ -46,7 +50,7 @@ func TestTheHTTPFaceForwardsNoCallerCredentialToTheModule(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("answered %d: %s", rec.Code, rec.Body)
 	}
-	for _, credential := range []string{"Authorization", "Cookie", "Proxy-Authorization"} {
+	for _, credential := range append([]string{"Authorization", "Cookie", "Proxy-Authorization"}, forwardtest.UntrustedIdentityHeaders...) {
 		if got := seen.Values(credential); len(got) != 0 {
 			t.Errorf("the module received the caller's %s: %v", credential, got)
 		}

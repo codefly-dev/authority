@@ -209,10 +209,12 @@ sorted by kind, action, owner, ids, each once. It is written under the stamp
 prefix, so a caller's value is stripped, and nothing is written on a refused
 call because nothing is forwarded.
 
-The hop forwards no credential of the caller's: `authorization`, `cookie` and
-`proxy-authorization` (`hop.CallerCredentials`) are removed on both faces, so a
-module receives the checked Work Context and the stamp and never a session or
-a bearer meant for something else. What names the caller's operation still
+Both HTTP and gRPC remove the caller's authorization, cookies, proxy
+credentials, forwarded client certificate, workload presenter, internal token
+and gateway token (`hop.CallerCredentials`). They also remove `Grpc-Metadata-`
+aliases for these headers, the Work Context and hop stamps before forwarding.
+A module receives the checked Work Context and the hop's own stamp.
+What names the caller's operation still
 arrives, because modules read it to apply an effect once: `x-codefly-effect-id`,
 `Idempotency-Key` and `x-codefly-operation-id`.
 
