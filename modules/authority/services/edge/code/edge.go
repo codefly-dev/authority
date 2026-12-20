@@ -250,8 +250,24 @@ func (e *Edge) toModule(w http.ResponseWriter, r *http.Request, module Module, t
 		}
 		return
 	}
+	var taskKey string
+	if values := r.Header.Values(pageTaskHeader); len(values) > 0 {
+		if pageOf(r) == "" || len(values) != 1 || !pageTaskPattern.MatchString(values[0]) {
+			refuseCall(w, r, http.StatusBadRequest, "invalid page task key")
+			return
+		}
+		taskKey = values[0]
+		r.Header.Del(pageTaskHeader)
+	}
 	issue := func() (held, bool) {
-		wc, err := e.workContext(r.Context(), bearer, module.Name, pageOf(r), sess.GetGrantEpoch())
+		var wc held
+		var err error
+		if taskKey != "" {
+			// Caller-chosen keys must never populate the shared session cache.
+			wc, err = e.issueContext(r.Context(), bearer, module.Name, pageOf(r), taskKey, sess.GetGrantEpoch())
+		} else {
+			wc, err = e.workContext(r.Context(), bearer, module.Name, pageOf(r), sess.GetGrantEpoch())
+		}
 		if err != nil {
 			code := http.StatusForbidden
 			if status.Code(err) == codes.Unauthenticated {
@@ -264,6 +280,9 @@ func (e *Edge) toModule(w http.ResponseWriter, r *http.Request, module Module, t
 	wc, ok := issue()
 	if !ok {
 		return
+	}
+	if taskKey != "" {
+		w.Header().Set(pageTaskHeader, "v1")
 	}
 	// Each module call is its own effect, minted here: an operation that keeps
 	// receipts requires an effect id, and a browser may not name one.
@@ -360,6 +379,10 @@ func (e *Edge) rolesChanged() {
 	clear(e.held)
 }
 
+const pageTaskHeader = "Codefly-Page-Task"
+
+var pageTaskPattern = regexp.MustCompile("^[0-9a-f]{48}$")
+
 // workContext is the person's Work Context at module, issued by the authority
 // for everything the person holds there and held until shortly before it
 // lapses, or until what the session holds changes: epoch is the session's
@@ -384,12 +407,29 @@ func (e *Edge) workContext(ctx context.Context, bearer, module, page, epoch stri
 		return h, nil
 	}
 	e.mu.Unlock()
+	h, err := e.issueContext(ctx, bearer, module, page, "", epoch)
+	if err != nil {
+		return held{}, err
+	}
+	e.mu.Lock()
+	if e.held == nil {
+		e.held = map[[32]byte]held{}
+	}
+	if generation == e.cacheGeneration && e.now().Before(h.renew) {
+		e.held[key] = h
+	}
+	e.mu.Unlock()
+	return h, nil
+}
+
+func (e *Edge) issueContext(ctx context.Context, bearer, module, page, taskKey, epoch string) (held, error) {
 	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+bearer), 10*time.Second)
 	defer cancel()
 	req := &authorityv1.IssueRequest{
-		As:         &authorityv1.IssueRequest_Person{Person: &authorityv1.PersonSession{}},
-		Audience:   module,
-		PageTarget: page,
+		PageTaskKey: taskKey,
+		As:          &authorityv1.IssueRequest_Person{Person: &authorityv1.PersonSession{}},
+		Audience:    module,
+		PageTarget:  page,
 	}
 	if page != "" {
 		// The page is this host's module edge's to name, and the authority
@@ -405,6 +445,9 @@ func (e *Edge) workContext(ctx context.Context, bearer, module, page, epoch stri
 	if err != nil {
 		return held{}, err
 	}
+	if taskKey != "" && !strings.HasPrefix(issued.GetContext().GetTaskId(), "page-v1-") {
+		return held{}, status.Error(codes.FailedPrecondition, "issuer does not support page task recovery")
+	}
 	if issued.GetToken() == "" {
 		return held{}, status.Error(codes.Internal, "the authority issued no Work Context")
 	}
@@ -414,14 +457,6 @@ func (e *Edge) workContext(ctx context.Context, bearer, module, page, epoch stri
 		lead = 30 * time.Second
 	}
 	h := held{bearer: sha256.Sum256([]byte(bearer)), token: issued.GetToken(), installation: issued.GetContext().GetSeal().GetInstallationId(), renew: expires.Add(-lead), epoch: epoch}
-	e.mu.Lock()
-	if e.held == nil {
-		e.held = map[[32]byte]held{}
-	}
-	if generation == e.cacheGeneration && e.now().Before(h.renew) {
-		e.held[key] = h
-	}
-	e.mu.Unlock()
 	return h, nil
 }
 

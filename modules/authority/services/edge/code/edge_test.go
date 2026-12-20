@@ -28,9 +28,10 @@ import (
 // nothing at "secrets", "wiki" is not installed at Acme, and "down" does not
 // answer.
 type standIn struct {
-	mu     sync.Mutex
-	issued []string
-	pages  []string
+	mu       sync.Mutex
+	issued   []string
+	pages    []string
+	taskKeys []string
 	// ended are the bearers End was called with, in order; a session it ended
 	// is unauthenticated from then on. endErr, when set, is End's answer.
 	ended  []string
@@ -154,14 +155,19 @@ func (s *standIn) Issue(ctx context.Context, in *authorityv1.IssueRequest, _ ...
 	s.mu.Lock()
 	s.issued = append(s.issued, in.GetAudience())
 	s.pages = append(s.pages, in.GetPageTarget())
+	s.taskKeys = append(s.taskKeys, in.GetPageTaskKey())
 	if in.GetPageTarget() != "" && in.GetActor().GetCredential() != "edge-credential" {
 		s.mu.Unlock()
 		return nil, status.Error(codes.PermissionDenied, "a page is named by the module edge alone")
 	}
 	s.mu.Unlock()
+	task := ""
+	if in.GetPageTaskKey() != "" && in.GetPageTaskKey() != strings.Repeat("0", 48) {
+		task = "page-v1-test"
+	}
 	return &authorityv1.IssueResponse{
 		Token: "wc-" + in.GetAudience(), ExpiresAtUnix: time.Now().Add(5 * time.Minute).Unix(),
-		Context: &authorityv1.WorkContextV1{Seal: &authorityv1.WorkSealV1{InstallationId: recordsInstallation}},
+		Context: &authorityv1.WorkContextV1{TaskId: task, Seal: &authorityv1.WorkSealV1{InstallationId: recordsInstallation}},
 	}, nil
 }
 
@@ -881,5 +887,38 @@ func TestATargetTheAuthorityDidNotAnswerAtStaysRefusedThoughHeld(t *testing.T) {
 	refused, _ := who["refused"].(map[string]any)
 	if res.Code != http.StatusOK || len(installed) != 1 || installed[0].(map[string]any)["target"] != "records" || refused["down"] != "connection refused" {
 		t.Fatalf("session answered %d: %s", res.Code, res.Body)
+	}
+}
+
+func TestPageTaskRequiresFreshBoundIssue(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.signIn(t)
+	call := func(want int, keys ...string) {
+		t.Helper()
+		h := http.Header{"Cookie": {cookie.String()}, "Origin": {f.edge.URL}}
+		for _, k := range keys {
+			h.Add(pageTaskHeader, k)
+		}
+		res, _ := f.do(t, http.MethodPost, "/api/solutions/org-directory/proxy/_browser/records.v1.RecordsService/Query", h)
+		if res.StatusCode != want {
+			t.Fatalf("status %d, want %d", res.StatusCode, want)
+		}
+		if want == 200 && len(keys) > 0 && res.Header.Get(pageTaskHeader) != "v1" {
+			t.Fatal("missing task support")
+		}
+	}
+	a, b := strings.Repeat("a", 48), strings.Repeat("b", 48)
+	call(200)
+	call(400, "bad")
+	call(400, a, b)
+	call(200, a)
+	call(200, b)
+	call(200, a)
+	call(403, strings.Repeat("0", 48)) // issuer ignored the field
+	call(200)
+	f.authority.mu.Lock()
+	defer f.authority.mu.Unlock()
+	if got := strings.Join(f.authority.taskKeys, ","); got != ","+a+","+b+","+a+","+strings.Repeat("0", 48) {
+		t.Fatalf("unexpected issuance %q", got)
 	}
 }

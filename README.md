@@ -1130,15 +1130,18 @@ What the file records now, written from it and never by hand:
 | 1 | `libraries/resources/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
 | 2 | `libraries/delivery/go` | `libraries/delivery/go/v0.1.0` | nothing: its tree is the one the released version carries |
 | 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.3.0` | nothing: its tree is the one the released version carries |
-| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.7.0` | nothing: its tree is the one the released version carries |
-| 5 | `libraries/hop/go` | `libraries/hop/go/v0.6.2` | nothing: its tree is the one the released version carries |
+| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.7.0` | `libraries/authority-client/go/v0.8.0`: Carry the optional conversation key for page task recovery. |
+| 5 | `libraries/hop/go` | `libraries/hop/go/v0.6.2` | `libraries/hop/go/v0.6.3`: Use the generated client with page task recovery. |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.7.2` | `libraries/authority-core/go/v0.8.0`: Project reviewed offers from a read-only tool catalog without delivering executable bindings. |
-| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.4.2` | nothing: its tree is the one the released version carries |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.7.2` | `libraries/authority-core/go/v0.8.0`: Project reviewed offers from a read-only tool catalog without delivering executable bindings. Bind renewed page tasks to the same principal, installation, route and conversation. |
+| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.4.2` | `libraries/conformance/go/v0.4.3`: Use the client and issuer versions that support page tasks. |
 
 Tags to push after the merge, in this order, each only once every one above it exists:
 
-1. `libraries/authority-core/go/v0.8.0`
+1. `libraries/authority-client/go/v0.8.0`
+2. `libraries/hop/go/v0.6.3`
+3. `libraries/authority-core/go/v0.8.0`
+4. `libraries/conformance/go/v0.4.3`
 
 Then the record, at once and before any other pull request merges: in `docs/release-order.json` each of these becomes `released` (with `next` equal to it, its `carries` removed and its `tree` recorded), and this account is written again from it (`go run ./cmd/releaseorder -write` in `tools/packagegate`). From the first tag pushed until that pull request lands, the package gate fails every pull request, on purpose: a version recorded as to come is a tag already (`TestTheVersionsTheReleaseOrderNamesAreHeldToTheRepositorysTags`). So the tags are pushed when nothing else is waiting to merge, and the record is the next thing merged; a pull request open meanwhile is rebased on it.
 <!-- release-order:end -->
@@ -1515,6 +1518,29 @@ The document store's Connect face still transcodes in process at go-grpc agent
 is refused as unauthenticated: it fails closed, and works once the store is
 synced to the agent whose Connect face dials the hop, as the record store is.
 
+## Resume a page conversation
+
+A signed-in client using a page binding can send one `Codefly-Page-Task`
+header with 48 lowercase hexadecimal digits derived from a random conversation
+identifier. Keep that value with the conversation across retries. Use a new
+value for independent work. The edge consumes it, asks the issuer on each
+call and returns `Codefly-Page-Task: v1` on successful issuance. Check for
+support on a read before starting work. The edge never stores caller-chosen
+keys in its shared credential cache. Each poll costs a fresh issuance.
+
+Only the authenticated edge supplies `page_task_key` with a person and page.
+The issuer derives the task from the key, issuer, organization, person,
+acting cast, page principal, page installation, binding and audience. It
+checks current grants each time. Revocation prevents access. Restoring
+the same role to the same person can restore access to the same task.
+A new installation or a different conversation selects another task.
+The key grants no permissions and cannot replace an operation ID.
+Calls without it retain the existing behavior.
+
+Upgrade issuer and edge together before clients. A keyed request to an older
+issuer fails closed at the upgraded edge. Never replay an uncertain legacy
+admission under a new key.
+
 ## The setup page: install a solution and grant its roles (2026-10-26)
 
 `/auth/setup` on the edge is the run's installation screen, with the words of
@@ -1534,12 +1560,9 @@ the name and effect, including defaults for a published binding without metadata
 A valid workflow-only or legacy binding returns `ErrNotATool`. The review keeps
 the operation visible and skips that binding. Invalid bindings still fail review.
 
-**Rollout order.** Use CLI v0.1.276 or later to deliver the read-only
-`runnable-review` catalog to local Authority. Core v0.22.0 provides the
-catalog format. Owners select their tools and regenerate bindings for them to
-appear in review. If the group is absent the review still lists operations,
-with no tools. A malformed record fails the review. The shared library also
-accepts prepared bindings from existing hosts through `offers.Project`.
+**Rollout order.** Both readers use Core v0.21.0. Deploy updated readers
+before delivering bindings from the new CLI. Owners must
+select their tools and regenerate bindings for them to appear in the review.
 
 Installing a solution and granting a role makes those tools available to the people
 granted it. An agent's intent declares which of them it uses. The authority still

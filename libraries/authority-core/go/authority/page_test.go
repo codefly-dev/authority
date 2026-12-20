@@ -93,3 +93,49 @@ func TestAPageHopIsThePersonPresent(t *testing.T) {
 		t.Fatalf("a hop after the page hop is %v", got)
 	}
 }
+
+func TestPageTaskRenewal(t *testing.T) {
+	h := newHarness(t)
+	ledgerPage(t, h)
+	h.grant("pages", "user", "maya")
+	h.grant("pages", "user", "remi")
+	who := h.person("maya")
+	req := authority.IssueRequest{Audience: "ledger", PageTaskKey: "0123456789abcdef0123456789abcdef0123456789abcdef"}
+	issue := func(p authority.Person, r authority.IssueRequest) authority.Issued {
+		return h.must(h.svc.IssueForPage(h.ctx, p, "pages", r))
+	}
+	first := issue(who, req)
+	who.SessionID = "new-session"
+	next := issue(who, req)
+	id := first.Context.GetTaskId()
+	if id == "" || next.Context.GetTaskId() != id || first.Token == next.Token {
+		t.Fatal("renewal must retain the task and issue a fresh capability")
+	}
+	exactly(t, next, ledgerKind, "", []string{"read"})
+	if issue(h.person("remi"), req).Context.GetTaskId() == id {
+		t.Fatal("another person shared the task")
+	}
+	changed := req
+	changed.PageTaskKey = "1123456789abcdef0123456789abcdef0123456789abcdef"
+	if issue(who, changed).Context.GetTaskId() == id {
+		t.Fatal("different conversations shared the task")
+	}
+	changed = req
+	changed.Audience = "store"
+	if issue(who, changed).Context.GetTaskId() == id {
+		t.Fatal("different bindings shared the task")
+	}
+	changed = req
+	changed.PageTaskKey = ""
+	if issue(who, changed).Context.GetTaskId() == issue(who, changed).Context.GetTaskId() {
+		t.Fatal("unkeyed calls shared the task")
+	}
+	changed.PageTaskKey = "bad"
+	if _, err := h.svc.IssueForPage(h.ctx, who, "pages", changed); err == nil {
+		t.Fatal("accepted malformed key")
+	}
+	h.revoke("pages", "user", "maya", "")
+	if _, err := h.svc.IssueForPage(h.ctx, who, "pages", req); err == nil {
+		t.Fatal("recovered after revocation")
+	}
+}

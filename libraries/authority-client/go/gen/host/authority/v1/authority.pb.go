@@ -137,7 +137,12 @@ type IssueRequest struct {
 	// names it when the target declares more than one); when it declares none,
 	// the person's own access at the audience decides. Set by the host's edge,
 	// which knows the page it serves; empty is the person's own access.
-	PageTarget    string `protobuf:"bytes,13,opt,name=page_target,json=pageTarget,proto3" json:"page_target,omitempty"`
+	PageTarget string `protobuf:"bytes,13,opt,name=page_target,json=pageTarget,proto3" json:"page_target,omitempty"`
+	// Optional 48 lowercase hex digits identifying one conversation through
+	// a page binding. Only the authenticated edge may supply this with person
+	// and page_target. The issuer derives the signed task under the current
+	// identity and installation. This value never grants access.
+	PageTaskKey   string `protobuf:"bytes,15,opt,name=page_task_key,json=pageTaskKey,proto3" json:"page_task_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -285,6 +290,13 @@ func (x *IssueRequest) GetOperation() string {
 func (x *IssueRequest) GetPageTarget() string {
 	if x != nil {
 		return x.PageTarget
+	}
+	return ""
+}
+
+func (x *IssueRequest) GetPageTaskKey() string {
+	if x != nil {
+		return x.PageTaskKey
 	}
 	return ""
 }
@@ -3290,7 +3302,7 @@ var File_host_authority_v1_authority_proto protoreflect.FileDescriptor
 
 const file_host_authority_v1_authority_proto_rawDesc = "" +
 	"\n" +
-	"!host/authority/v1/authority.proto\x12\x11host.authority.v1\x1a\x1cgoogle/api/annotations.proto\x1a$host/authority/v1/work_context.proto\"\xdd\x05\n" +
+	"!host/authority/v1/authority.proto\x12\x11host.authority.v1\x1a\x1cgoogle/api/annotations.proto\x1a$host/authority/v1/work_context.proto\"\x81\x06\n" +
 	"\fIssueRequest\x12:\n" +
 	"\x06person\x18\x01 \x01(\v2 .host.authority.v1.PersonSessionH\x00R\x06person\x12C\n" +
 	"\bworkload\x18\x02 \x01(\v2%.host.authority.v1.WorkloadCredentialH\x00R\bworkload\x12H\n" +
@@ -3310,7 +3322,8 @@ const file_host_authority_v1_authority_proto_rawDesc = "" +
 	" \x01(\v2%.host.authority.v1.WorkloadCredentialR\x05actor\x12\x1c\n" +
 	"\toperation\x18\f \x01(\tR\toperation\x12\x1f\n" +
 	"\vpage_target\x18\r \x01(\tR\n" +
-	"pageTargetB\x04\n" +
+	"pageTarget\x12\"\n" +
+	"\rpage_task_key\x18\x0f \x01(\tR\vpageTaskKeyB\x04\n" +
 	"\x02as\"4\n" +
 	"\rDelegationRef\x12#\n" +
 	"\rdelegation_id\x18\x01 \x01(\tR\fdelegationId\"\x9c\x01\n" +
