@@ -51,6 +51,15 @@ func TestWhoReadsTheNotes(t *testing.T) {
 - **`As(t, "carol")`** signs a fixture person in at the edge by the fixture's
   own token for them, read from the host (`ListFixturePeople`), never written
   down. A call carries their session and nothing else, as a browser's does.
+- **`NewSession(t, "carol")`** signs the person in again and leaves the
+  session cached by `As` intact. Use both sessions to check revocation.
+- **`person.AppAction(t, "items.list")`** submits an empty, same-origin
+  POST for the selected app. The edge decides whether the action exists
+  and whether the person may use it. Check the returned status and body.
+- **`Grant` and `Revoke`** change a person's installation role through
+  the administrator's session. Pair a temporary grant with a cleanup and
+  check access again through the original session. Team membership is a
+  separate change.
 - **`Call`** is a page's call (`Page` + `"<package.Service>/<Method>"`: the
   edge names the page to the authority, which issues through the page's
   binding), a call on the person's own session (no page), or a route

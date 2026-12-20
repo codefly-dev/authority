@@ -25,11 +25,24 @@ type Person struct {
 }
 
 // As is the fixture person named id, signed in at the edge by the fixture's
-// own token for them (read from the host, never written down). A person is
-// signed in once per composition.
+// own token for them (read from the host, never written down). As retains
+// one session per person for this composition.
 func (c *Composition) As(t testing.TB, id string) *Person {
 	t.Helper()
 	p, err := c.person(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// NewSession signs id in again without populating or replacing the session
+// retained by As. A host that reuses the cached bearer fails the test.
+func (c *Composition) NewSession(t testing.TB, id string) *Person {
+	t.Helper()
+	c.mu.Lock()
+	p, err := c.signInLocked(id)
+	c.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +55,15 @@ func (c *Composition) person(id string) (*Person, error) {
 	if p, ok := c.signed[id]; ok {
 		return p, nil
 	}
+	p, err := c.signInLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	c.signed[id] = p
+	return p, nil
+}
+
+func (c *Composition) signInLocked(id string) (*Person, error) {
 	fixture, ok := c.people[id]
 	if !ok {
 		return nil, fmt.Errorf("scenario: %q is not a fixture person of this host", id)
@@ -59,9 +81,10 @@ func (c *Composition) person(id string) (*Person, error) {
 	if err := json.NewDecoder(res.Body).Decode(&session); err != nil || session.Bearer == "" {
 		return nil, fmt.Errorf("scenario: sign in %s: %d %s %v", id, res.StatusCode, session.Error, err)
 	}
-	p := &Person{ID: id, Organization: fixture.GetOrganizationId(), c: c, bearer: session.Bearer}
-	c.signed[id] = p
-	return p, nil
+	if cached := c.signed[id]; cached != nil && cached.bearer == session.Bearer {
+		return nil, fmt.Errorf("scenario: sign in %s: the edge reused the cached session", id)
+	}
+	return &Person{ID: id, Organization: fixture.GetOrganizationId(), c: c, bearer: session.Bearer}, nil
 }
 
 // Call is one call a person makes.

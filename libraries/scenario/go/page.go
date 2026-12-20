@@ -25,14 +25,7 @@ func (p *Person) Page(ctx context.Context, target string) (*PageClient, error) {
 	if target == "" {
 		return nil, errors.New("scenario: empty page target")
 	}
-	if err := p.c.holdSeats(ctx); err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.c.origin+"/auth/session", nil)
-	if err != nil {
-		return nil, err
-	}
-	res, err := p.edgeRequest(req)
+	res, err := p.emptyEdgeRequest(ctx, http.MethodGet, "/auth/session")
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +78,22 @@ func (c *PageClient) Do(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	return c.person.edgeRequest(req)
+}
+
+// Session discovery and app forms both use the fixture edge without a
+// request body. Only form submissions carry the browser's Origin header.
+func (p *Person) emptyEdgeRequest(ctx context.Context, method, route string) (*http.Response, error) {
+	if err := p.c.holdSeats(ctx); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, p.c.origin+route, nil)
+	if err != nil {
+		return nil, err
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Origin", p.c.origin)
+	}
+	return p.edgeRequest(req)
 }
 
 func (p *Person) edgeRequest(req *http.Request) (*http.Response, error) {
