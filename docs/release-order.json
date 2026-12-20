@@ -25,18 +25,16 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
       "directory": "libraries/authority-client/go",
-      "released": "v0.7.0",
+      "released": "v0.8.0",
       "next": "v0.8.0",
-      "carries": "Carry the optional conversation key for page task recovery.",
-      "tree": "sha256:6eb66bff3bd8da3781f11f87a067190f4f641b1d83bc9fb699f110b59a24cd1f"
+      "tree": "sha256:1098839e069b0cd64565b7a3fb520b13eeaf28345175af7e019c9289f6c959d9"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
-      "released": "v0.6.2",
+      "released": "v0.6.3",
       "next": "v0.6.3",
-      "carries": "Use the generated client with page task recovery.",
-      "tree": "sha256:256d681f6f50fb6906ecaabfff1ad1db0ee18a16f77ddc8e57783fa668bdeef0"
+      "tree": "sha256:ddf801733ac3b89e502215f8d2eff0ea6c80fdebcebef9c6f33f28a013988bf1"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/fixture-composition/go",
@@ -48,18 +46,16 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
-      "released": "v0.7.2",
+      "released": "v0.8.0",
       "next": "v0.8.0",
-      "carries": "Project reviewed offers from a read-only tool catalog without delivering executable bindings. Bind renewed page tasks to the same principal, installation, route and conversation.",
-      "tree": "sha256:5d9099028fc03a716121439d5c380b2309cc47482bf96bdd416ab6140656b6d8"
+      "tree": "sha256:889544df96cda2b779443f50e44cd36cd4d714f426163c41eebcfd687915fe20"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
-      "released": "v0.4.2",
+      "released": "v0.4.3",
       "next": "v0.4.3",
-      "carries": "Use the client and issuer versions that support page tasks.",
-      "tree": "sha256:b797238ae305ab05dc0a3e3782847da7eb3986834c289a123f78542da480ff85"
+      "tree": "sha256:be8c96e8cbe4a8f5b818c2eb11b4a3e1d86f0f30eb5ac210f4a470d06eb629d2"
     }
   ]
 }

@@ -1130,20 +1130,13 @@ What the file records now, written from it and never by hand:
 | 1 | `libraries/resources/go` | not tagged; required at `v0.0.0-20261209223401-7d5e322fb126` | nothing: its tree is the one the released version carries |
 | 2 | `libraries/delivery/go` | `libraries/delivery/go/v0.1.0` | nothing: its tree is the one the released version carries |
 | 3 | `libraries/solutionhost/go` | `libraries/solutionhost/go/v0.3.0` | nothing: its tree is the one the released version carries |
-| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.7.0` | `libraries/authority-client/go/v0.8.0`: Carry the optional conversation key for page task recovery. |
-| 5 | `libraries/hop/go` | `libraries/hop/go/v0.6.2` | `libraries/hop/go/v0.6.3`: Use the generated client with page task recovery. |
+| 4 | `libraries/authority-client/go` | `libraries/authority-client/go/v0.8.0` | nothing: its tree is the one the released version carries |
+| 5 | `libraries/hop/go` | `libraries/hop/go/v0.6.3` | nothing: its tree is the one the released version carries |
 | 6 | `libraries/fixture-composition/go` | `libraries/fixture-composition/go/v0.1.0` | nothing: its tree is the one the released version carries |
-| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.7.2` | `libraries/authority-core/go/v0.8.0`: Project reviewed offers from a read-only tool catalog without delivering executable bindings. Bind renewed page tasks to the same principal, installation, route and conversation. |
-| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.4.2` | `libraries/conformance/go/v0.4.3`: Use the client and issuer versions that support page tasks. |
+| 7 | `libraries/authority-core/go` | `libraries/authority-core/go/v0.8.0` | nothing: its tree is the one the released version carries |
+| 8 | `libraries/conformance/go` | `libraries/conformance/go/v0.4.3` | nothing: its tree is the one the released version carries |
 
-Tags to push after the merge, in this order, each only once every one above it exists:
-
-1. `libraries/authority-client/go/v0.8.0`
-2. `libraries/hop/go/v0.6.3`
-3. `libraries/authority-core/go/v0.8.0`
-4. `libraries/conformance/go/v0.4.3`
-
-Then the record, at once and before any other pull request merges: in `docs/release-order.json` each of these becomes `released` (with `next` equal to it, its `carries` removed and its `tree` recorded), and this account is written again from it (`go run ./cmd/releaseorder -write` in `tools/packagegate`). From the first tag pushed until that pull request lands, the package gate fails every pull request, on purpose: a version recorded as to come is a tag already (`TestTheVersionsTheReleaseOrderNamesAreHeldToTheRepositorysTags`). So the tags are pushed when nothing else is waiting to merge, and the record is the next thing merged; a pull request open meanwhile is rebased on it.
+No tag is to come: every library's tree is the one its released version carries.
 <!-- release-order:end -->
 
 Once a tag is pushed, `released` is set to it in the file (and `carries`
