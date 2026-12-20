@@ -25,15 +25,7 @@ func (p *Person) appAction(ctx context.Context, operation string) (Outcome, erro
 	if !appOperation.MatchString(operation) {
 		return Outcome{}, fmt.Errorf("invalid app operation %q", operation)
 	}
-	if err := p.c.holdSeats(ctx); err != nil {
-		return Outcome{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.c.origin+"/apps/"+operation, nil)
-	if err != nil {
-		return Outcome{}, err
-	}
-	req.Header.Set("Origin", p.c.origin)
-	res, err := p.edgeRequest(req)
+	res, err := p.emptyEdgeRequest(ctx, http.MethodPost, "/apps/"+operation)
 	if err != nil {
 		return Outcome{}, err
 	}

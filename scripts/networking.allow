@@ -13,7 +13,7 @@ transport	libraries/hop/go/policy/probe/probe_test.go	google.golang.org/grpc.New
 transport	libraries/hop/go/transport_postgres_test.go	google.golang.org/grpc.NewClient	Generated RPC client uses the in-memory listener for the real replay-store test.
 transport	libraries/scenario/go/composition.go	google.golang.org/grpc.NewClient	Scenario fixture transport opens one generated session RPC connection to the dependency SDK’s per-run local host address.
 transport	libraries/scenario/go/narrowed_test.go	net/http.NewRequest	Builds requests that are never sent, to check the origin guard a narrowed call is held to before its Work Context is attached.
-transport	libraries/scenario/go/page.go	net/http.NewRequestWithContext	Scenario page transport reads the signed-in person’s installation routes from the fixture edge before constructing a generated Connect client.
+transport	libraries/scenario/go/page.go	net/http.NewRequestWithContext	Scenario page transport reads installation routes and submits empty app forms through the same origin-checked fixture edge client.
 transport	libraries/scenario/go/page_test.go	net/http.NewRequest	Builds requests to check how the scenario page client enforces installation routes.
 transport	libraries/scenario/go/page_test.go	net/http.NewRequestWithContext	Builds requests to check how the scenario page client enforces installation routes.
 transport	libraries/scenario/go/person.go	net/http.NewRequest	Scenario fixture transport builds sign-in and generic procedure requests for the SDK-resolved edge, using the shared no-proxy HTTP client.
