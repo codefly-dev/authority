@@ -51,6 +51,7 @@ import (
 
 	modulecontract "github.com/codefly-dev/core/contracts/module"
 	"github.com/codefly-dev/core/resources"
+	"github.com/codefly-dev/core/sourcestats"
 	"github.com/codefly-dev/core/wire"
 )
 
@@ -157,6 +158,9 @@ type ModuleManifest struct {
 	// Release is the release this generation deploys.
 	Release Release `yaml:"release" json:"release"`
 
+	// SourceStats counts this release's source only. Absence means unmeasured.
+	SourceStats *sourcestats.Stats `yaml:"source_stats,omitempty" json:"source_stats,omitempty"`
+
 	// Group is the presentation group a solution is organised under.
 	// Solutions only, optional.
 	Group *SolutionGroup `yaml:"group,omitempty" json:"group,omitempty"`
@@ -181,6 +185,13 @@ type ModuleManifest struct {
 	// approval, never more.
 	Authority *Authority `yaml:"authority,omitempty" json:"authority,omitempty"`
 }
+
+// SourceStatistics reports the source size declared for this release.
+// Older manifests may have no count.
+func (m *ModuleManifest) SourceStatistics() *sourcestats.Stats { return m.SourceStats }
+
+// SetSourceStatistics includes the measurement in the next signed encoding.
+func (m *ModuleManifest) SetSourceStatistics(stats *sourcestats.Stats) { m.SourceStats = stats }
 
 // HostTarget is the host a manifest targets and the ownership domain it
 // speaks for.
@@ -454,13 +465,18 @@ func (manifest *ModuleManifest) Validate() error {
 		}{
 			{"workloads", len(manifest.Workloads) != 0}, {"endpoints", len(manifest.Endpoints) != 0},
 			{"authority", manifest.Authority != nil}, {"frontend", manifest.Frontend != nil},
-			{"group", manifest.Group != nil}, {"apps", manifest.Apps != nil},
+			{"source_stats", manifest.SourceStats != nil}, {"group", manifest.Group != nil}, {"apps", manifest.Apps != nil},
 		} {
 			if declared.present {
 				return fmt.Errorf("%w: binding %q is removed and declares %s; a withdrawal carries only its identity", ErrInvalid, manifest.Binding, declared.field)
 			}
 		}
 		return nil
+	}
+	if manifest.SourceStats != nil {
+		if err := manifest.SourceStats.Validate(); err != nil {
+			return fmt.Errorf("%w: source_stats: %v", ErrInvalid, err)
+		}
 	}
 	if err := manifest.validateWorkloads(); err != nil {
 		return err
