@@ -7,8 +7,8 @@ require (
 	github.com/codefly-dev/authority/libraries/delivery/go v0.1.0
 	github.com/codefly-dev/authority/libraries/hop/go v0.6.4
 	github.com/codefly-dev/authority/libraries/resources/go v0.0.0-20261129221315-a99d7c853884
-	github.com/codefly-dev/authority/libraries/solutionhost/go v0.3.0
-	github.com/codefly-dev/core v0.22.0
+	github.com/codefly-dev/authority/libraries/solutionhost/go v0.4.0
+	github.com/codefly-dev/core v0.22.1-0.20261220032459-79d61134e036
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
 	github.com/stretchr/testify v1.12.1

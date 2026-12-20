@@ -19,8 +19,9 @@
       "module": "github.com/codefly-dev/authority/libraries/solutionhost/go",
       "directory": "libraries/solutionhost/go",
       "released": "v0.3.0",
-      "next": "v0.3.0",
-      "tree": "sha256:229614364b608a14cf857859d1da470e70c5fad04322e4e537afc6cd6126278d"
+      "next": "v0.4.0",
+      "tree": "sha256:229614364b608a14cf857859d1da470e70c5fad04322e4e537afc6cd6126278d",
+      "carries": "Sign optional production, test and generated source counts for each delivered unit."
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
@@ -48,14 +49,15 @@
       "directory": "libraries/authority-core/go",
       "released": "v0.8.0",
       "next": "v0.8.1",
-      "carries": "Use the hop that removes caller identity assertions before forwarding."
+      "carries": "Use the hop that removes caller identity assertions and the solutionhost reader for optional source counts."
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
       "released": "v0.4.3",
-      "next": "v0.4.3",
-      "tree": "sha256:be8c96e8cbe4a8f5b818c2eb11b4a3e1d86f0f30eb5ac210f4a470d06eb629d2"
+      "next": "v0.4.4",
+      "tree": "sha256:be8c96e8cbe4a8f5b818c2eb11b4a3e1d86f0f30eb5ac210f4a470d06eb629d2",
+      "carries": "Use the solutionhost version that validates optional source counts."
     }
   ]
 }

@@ -1,6 +1,9 @@
 package solutionhost
 
 import (
+	"fmt"
+	"strconv"
+
 	"gopkg.in/yaml.v3"
 
 	"github.com/codefly-dev/core/wire"
@@ -20,14 +23,16 @@ type rule struct {
 
 // The blocks a rule reads, by the key each is written under.
 const (
-	sectionFrontend = "frontend"
-	sectionGroup    = "group"
-	sectionApps     = "apps"
+	sectionFrontend    = "frontend"
+	sectionGroup       = "group"
+	sectionApps        = "apps"
+	sectionSourceStats = "source_stats"
 )
 
 func rules() []rule {
 	all := append(frontendNodeRules(), groupNodeRules()...)
 	all = append(all, rule{name: "app-string-fields", section: sectionApps, node: checkAppValues})
+	all = append(all, rule{name: "source-counts", section: sectionSourceStats, node: checkSourceCounts})
 	all = append(all, frontendModelRules()...)
 	return append(all, groupModelRules()...)
 }
@@ -95,4 +100,25 @@ func mappingValue(node *yaml.Node, key string) *yaml.Node {
 type countField struct {
 	path string
 	node *yaml.Node
+}
+
+// A missing or null count must never become a measured zero during decoding.
+func checkSourceCounts(section *yaml.Node) error {
+	languages := mappingValue(section, "languages")
+	if languages == nil || languages.Kind != yaml.SequenceNode {
+		return fmt.Errorf("%w: source_stats requires a languages list", ErrInvalid)
+	}
+	for _, entry := range languages.Content {
+		for _, key := range []string{"handwritten", "generated", "tests"} {
+			value := mappingValue(entry, key)
+			if value != nil && value.Kind == yaml.ScalarNode && value.ShortTag() == "!!int" {
+				n, err := strconv.ParseUint(value.Value, 10, 63)
+				if err == nil && strconv.FormatUint(n, 10) == value.Value {
+					continue
+				}
+			}
+			return fmt.Errorf("%w: source_stats requires a nonnegative decimal %s count", ErrInvalid, key)
+		}
+	}
+	return nil
 }

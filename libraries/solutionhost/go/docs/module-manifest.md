@@ -250,3 +250,12 @@ module declaring none keeps its earlier bytes and signature. It grants nothing
 by itself: the host asks whether the person is issued the scope on the
 installation, and that the scope is one a role grants is the authority's check
 of the approved declaration.
+
+## Source size
+
+A live module or solution may carry `source_stats` in Core's
+`codefly/source-stats/v1` format. It counts only the named unit. Handwritten,
+test and generated lines are separate. The signature covers all three and
+the per-language breakdown. Missing statistics mean unknown size. A withdrawal
+carries no counts. Upgrade strict readers before publishing this optional
+section. It describes source size and has no effect on grants.
