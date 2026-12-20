@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -116,13 +115,9 @@ func (h *HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Host = target.Host
-			for name := range pr.Out.Header {
-				// No stamp of the caller's and no credential of the caller's
-				// (hop.CallerCredentials) reaches the module.
-				if lower := strings.ToLower(name); strings.HasPrefix(lower, hop.StampPrefix) || slices.Contains(hop.CallerCredentials, lower) {
-					pr.Out.Header.Del(name)
-				}
-			}
+			outgoing := metadata.MD(pr.Out.Header)
+			hop.Strip(outgoing)
+			hop.StripCredentials(outgoing)
 			for key, values := range stamp {
 				if strings.HasPrefix(key, hop.StampPrefix) {
 					pr.Out.Header[http.CanonicalHeaderKey(key)] = values

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	hop "github.com/codefly-dev/authority/libraries/hop/go"
+	"github.com/codefly-dev/authority/libraries/hop/go/internal/forwardtest"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -20,10 +21,13 @@ func TestTheHopForwardsNoCallerCredentialToTheModule(t *testing.T) {
 	ctx := metadata.AppendToOutgoingContext(context.Background(), hop.WorkContextKey, token,
 		"authorization", "Bearer the-callers-session", "cookie", "session=the-callers-session", "proxy-authorization", "Basic Zm9vOmJhcg==",
 		"idempotency-key", "op-1", "x-codefly-effect-id", "effect-1", "x-codefly-operation-id", "operation-1", "traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+	for _, key := range forwardtest.UntrustedIdentityHeaders {
+		ctx = metadata.AppendToOutgoingContext(ctx, key, "forged")
+	}
 	if _, err := version(ctx, through); err != nil {
 		t.Fatal(err)
 	}
-	for _, credential := range []string{"authorization", "cookie", "proxy-authorization"} {
+	for _, credential := range append([]string{"authorization", "cookie", "proxy-authorization"}, forwardtest.UntrustedIdentityHeaders...) {
 		if got := m.received.Get(credential); len(got) != 0 {
 			t.Errorf("the module received the caller's %s: %v", credential, got)
 		}
