@@ -3174,3 +3174,8 @@ conformance cases (the `freshness:` cases), described under
 [enforcement profiles](#enforcement-profiles-declared-freshness-and-an-unreachable-authority-2026-12-08).
 A method that declares none has freshness 0, and the rule above reduces to
 "refuse". The catalogue carries the rule as INV-33 and INV-34.
+
+## Contributing changes
+
+Reuse the shared API or UI primitive and fix gaps at the owning layer.
+See [Upstream first](AGENTS.md#upstream-first) for implementation and verification.
