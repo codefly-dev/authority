@@ -51,3 +51,13 @@ https://github.com/obin-ai/handbook/blob/main/getting-started/development.md:
 4. Local first, from the lowest level, and no pull request until the change is
    validated on an environment.
 5. No test starts a Kubernetes cluster.
+
+## Upstream first
+
+Reuse public backend APIs, generated clients, module UI kits and host primitives.
+Fix shared gaps in the lowest layer that owns the behavior. Test there and
+verify through a consumer. Keep domain policy local and explain any duplication.
+Module playgrounds compose real services through Codefly and reuse
+`PlaygroundShell` and `PlaygroundPanelHeader` from `@codefly-dev/ui/playground`.
+Verify the signed-in edge flow and label simulations separately.
+See the [development contract](https://github.com/obin-ai/handbook/blob/main/getting-started/development.md#upstream-first).
