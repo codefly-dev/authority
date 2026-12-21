@@ -18,10 +18,9 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/solutionhost/go",
       "directory": "libraries/solutionhost/go",
-      "released": "v0.3.0",
+      "released": "v0.4.0",
       "next": "v0.4.0",
-      "tree": "sha256:229614364b608a14cf857859d1da470e70c5fad04322e4e537afc6cd6126278d",
-      "carries": "Sign optional production, test and generated source counts for each delivered unit."
+      "tree": "sha256:ba84b339bcc405686cf41540fb6dbb61d5ef5cfd1395c4ee57cb581cd8fef2d7"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-client/go",
@@ -33,9 +32,9 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/hop/go",
       "directory": "libraries/hop/go",
-      "released": "v0.6.3",
+      "released": "v0.6.4",
       "next": "v0.6.4",
-      "carries": "Strip caller identity assertions and credential aliases from HTTP and gRPC forwarding."
+      "tree": "sha256:b0c4a11a9b6a218f2196456bb4af170b466093d9866db10a80d0d83b348e8595"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/fixture-composition/go",
@@ -47,17 +46,16 @@
     {
       "module": "github.com/codefly-dev/authority/libraries/authority-core/go",
       "directory": "libraries/authority-core/go",
-      "released": "v0.8.0",
+      "released": "v0.8.1",
       "next": "v0.8.1",
-      "carries": "Use the hop that removes caller identity assertions and the solutionhost reader for optional source counts."
+      "tree": "sha256:1e96c71d08c0551217e590cbe4e8fc8055fe0f432bbca68375a4deec544c25fd"
     },
     {
       "module": "github.com/codefly-dev/authority/libraries/conformance/go",
       "directory": "libraries/conformance/go",
-      "released": "v0.4.3",
+      "released": "v0.4.4",
       "next": "v0.4.4",
-      "tree": "sha256:be8c96e8cbe4a8f5b818c2eb11b4a3e1d86f0f30eb5ac210f4a470d06eb629d2",
-      "carries": "Use the solutionhost version that validates optional source counts."
+      "tree": "sha256:a8d235c6f350e129e7a489e48ed5915d0a96274e08658a22d4765ceb9af2f30a"
     }
   ]
 }
