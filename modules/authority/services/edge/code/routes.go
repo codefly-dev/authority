@@ -1,12 +1,12 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"slices"
 	"strings"
+
+	strictjson "sigs.k8s.io/json"
 )
 
 // THE EDGE ROUTES WHAT A MODULE DECLARES.
@@ -34,8 +34,10 @@ const (
 
 // edgeRoutes is the generated document.
 type edgeRoutes struct {
-	Schema  string `json:"schema"`
-	Modules []struct {
+	AppAccess string       `json:"appAccess,omitempty"`
+	App       *solutionApp `json:"app,omitempty"`
+	Schema    string       `json:"schema"`
+	Modules   []struct {
 		// Audience is the module's principal, the name it is mounted under.
 		Audience string `json:"audience"`
 		// Procedures are full protobuf procedures, /package.Service/Method.
@@ -46,18 +48,24 @@ type edgeRoutes struct {
 // publishedProcedures decodes the generated document into the procedures each
 // module publishes. An empty value is no document: this edge runs under a
 // Codefly that generates none, and it does not start (mount says why).
-func publishedProcedures(raw string) (map[string][]string, error) {
-	var routes edgeRoutes
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&routes); err != nil {
+func (routes *edgeRoutes) publishedProcedures(raw string) (map[string][]string, error) {
+	// The generated projection must have one interpretation. The standard
+	// decoder merges repeated objects and accepts case aliases for fields.
+	problems, err := strictjson.UnmarshalStrict([]byte(raw), routes)
+	if err != nil {
 		return nil, fmt.Errorf("%s/%s: %w", edgeRoutesGroup, edgeRoutesKey, err)
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return nil, fmt.Errorf("%s/%s: trailing JSON", edgeRoutesGroup, edgeRoutesKey)
+	if len(problems) != 0 {
+		return nil, fmt.Errorf("%s/%s: %w", edgeRoutesGroup, edgeRoutesKey, problems[0])
 	}
 	if routes.Schema != edgeRoutesSchema {
 		return nil, fmt.Errorf("%s/%s: expected schema %s, read %q", edgeRoutesGroup, edgeRoutesKey, edgeRoutesSchema, routes.Schema)
+	}
+	if routes.App != nil && routes.AppAccess != "team-grants/v1" {
+		return nil, fmt.Errorf("edge: selected app requires appAccess team-grants/v1")
+	}
+	if routes.App == nil && routes.AppAccess != "" {
+		return nil, fmt.Errorf("edge: appAccess requires a selected app")
 	}
 	published := map[string][]string{}
 	for _, module := range routes.Modules {
@@ -81,7 +89,7 @@ func publishedProcedures(raw string) (map[string][]string, error) {
 // them (MODULES) and, per module, where its REST face (<MODULE>_REST) and its
 // Connect face (<MODULE>_CONNECT) are; routes is the generated edge-routes
 // document, which says what each Connect face serves.
-func mount(value func(key string) string, routes string) (map[string]Module, error) {
+func mount(value func(key string) string, routes string) (map[string]Module, *solutionApp, error) {
 	names := list(value("MODULES"))
 	if strings.TrimSpace(routes) == "" {
 		var typed []string
@@ -95,29 +103,30 @@ func mount(value func(key string) string, routes string) (map[string]Module, err
 		if len(typed) > 0 {
 			reason += fmt.Sprintf(" (%s is no longer read, and can be deleted from the composition's edge group)", strings.Join(typed, ", "))
 		}
-		return nil, fmt.Errorf("%s", reason)
+		return nil, nil, fmt.Errorf("%s", reason)
 	}
-	published, err := publishedProcedures(routes)
+	var doc edgeRoutes
+	published, err := doc.publishedProcedures(routes)
 	if err != nil {
-		return nil, fmt.Errorf("edge: %w", err)
+		return nil, nil, fmt.Errorf("edge: %w", err)
 	}
 	modules, publisher := map[string]Module{}, map[string]string{}
 	for _, name := range names {
 		prefix := prefixOf(name)
 		m := Module{Name: name}
 		if m.REST, err = baseURL(value(prefix + "REST")); err != nil {
-			return nil, fmt.Errorf("edge: %sREST: %w", prefix, err)
+			return nil, nil, fmt.Errorf("edge: %sREST: %w", prefix, err)
 		}
 		if m.Connect, err = baseURL(value(prefix + "CONNECT")); err != nil {
-			return nil, fmt.Errorf("edge: %sCONNECT: %w", prefix, err)
+			return nil, nil, fmt.Errorf("edge: %sCONNECT: %w", prefix, err)
 		}
 		if m.REST == nil && m.Connect == nil {
-			return nil, fmt.Errorf("edge: the composition names neither a REST nor a Connect face for %s", name)
+			return nil, nil, fmt.Errorf("edge: the composition names neither a REST nor a Connect face for %s", name)
 		}
 		procedures := published[name]
 		switch {
 		case m.Connect != nil && len(procedures) == 0:
-			return nil, fmt.Errorf("edge: %sCONNECT names a Connect face for %s, but %s publishes no procedure on a Connect listener through the hop: name it in hop/MODULES and publish its API catalog, or remove %sCONNECT",
+			return nil, nil, fmt.Errorf("edge: %sCONNECT names a Connect face for %s, but %s publishes no procedure on a Connect listener through the hop: name it in hop/MODULES and publish its API catalog, or remove %sCONNECT",
 				prefix, name, name, prefix)
 		case m.Connect == nil && len(procedures) > 0:
 			// The composition's choice, said aloud: nothing of it is routed.
@@ -125,7 +134,7 @@ func mount(value func(key string) string, routes string) (map[string]Module, err
 		case m.Connect != nil:
 			for _, procedure := range procedures {
 				if other, taken := publisher[procedure]; taken {
-					return nil, fmt.Errorf("edge: %s is published by both %s and %s, and a page's call names no module: the edge cannot tell which one serves it", procedure, other, name)
+					return nil, nil, fmt.Errorf("edge: %s is published by both %s and %s, and a page's call names no module: the edge cannot tell which one serves it", procedure, other, name)
 				}
 				publisher[procedure] = name
 			}
@@ -133,7 +142,18 @@ func mount(value func(key string) string, routes string) (map[string]Module, err
 		}
 		modules[name] = m
 	}
-	return modules, nil
+	if err := doc.App.validate(value("SOLUTION_APP"), modules); err != nil {
+		return nil, nil, fmt.Errorf("edge: SOLUTION_APP: %w", err)
+	}
+	if raw := value("SOLUTION_APP_GRANTS"); doc.App != nil {
+		doc.App.grants, err = appGrants(raw)
+		if err != nil {
+			return nil, nil, fmt.Errorf("edge: SOLUTION_APP_GRANTS: %w", err)
+		}
+	} else if raw != "" {
+		return nil, nil, fmt.Errorf("edge: SOLUTION_APP_GRANTS requires a selected app")
+	}
+	return modules, doc.App, nil
 }
 
 // prefixOf is the prefix of a module's keys in the edge group.

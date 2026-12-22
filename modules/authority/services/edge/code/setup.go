@@ -146,6 +146,50 @@ func (e *Edge) setup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		target = r.PostForm.Get("target")
+	}
+	var selected *installationv1.ListResponse
+	if e.app != nil {
+		// Only the operator can choose the setup target. An unqualified GET
+		// opens its review directly, including before the first installation.
+		solution := e.app.Solution
+		if (target != "" && target != solution) || (r.Method == http.MethodPost && target == "") {
+			refuse(w, http.StatusForbidden, "setup is limited to the selected solution")
+			return
+		}
+		target = solution
+		// List is the host's administrator-only read. Check it on every
+		// request, before showing fixture people or sending a mutation.
+		org := sess.GetOrganizationId()
+		all, err := e.Installer.List(ctx, &installationv1.ListRequest{OrganizationId: org})
+		if err != nil {
+			switch status.Code(err) {
+			case codes.PermissionDenied, codes.Unauthenticated:
+				refuse(w, http.StatusForbidden, "setup requires an organization administrator")
+			default:
+				refuse(w, http.StatusServiceUnavailable, "could not verify setup access")
+			}
+			return
+		}
+		selected = &installationv1.ListResponse{}
+		for _, inst := range all.GetInstallations() {
+			if inst.GetOrganizationId() == org && inst.GetTarget() == solution {
+				selected.Installations = append(selected.Installations, inst)
+			}
+		}
+		// A grant or revoke names an installation, independently of the
+		// form's target. Never send the id of another solution to the host.
+		switch r.PostForm.Get("action") {
+		case "grant", "revoke":
+			id := r.PostForm.Get("installationId")
+			if id == "" || !slices.ContainsFunc(selected.Installations, func(inst *installationv1.Installation) bool {
+				return inst.GetId() == id && inst.GetStatus() == installationv1.Installation_STATUS_ACTIVE
+			}) {
+				refuse(w, http.StatusForbidden, "the installation is not active for the selected solution")
+				return
+			}
+		}
+	}
+	if r.Method == http.MethodPost {
 		done, err := e.change(ctx, sess, r.PostForm)
 		if err == nil {
 			http.Redirect(w, r, "/auth/setup?"+url.Values{"target": {target}, "done": {done}}.Encode(), http.StatusSeeOther)
@@ -164,7 +208,7 @@ func (e *Edge) setup(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	data, err := e.setupView(ctx, sess, target)
+	data, err := e.setupView(ctx, sess, target, selected)
 	if err != nil {
 		refuse(w, http.StatusServiceUnavailable, err.Error())
 		return
@@ -227,7 +271,7 @@ func (f formError) Error() string { return string(f) }
 
 // setupView reads what the page shows, each read through the person's own
 // session. A refused read is shown with its reason, not as an empty list.
-func (e *Edge) setupView(ctx context.Context, sess *sessionv1.Session, target string) (*setupData, error) {
+func (e *Edge) setupView(ctx context.Context, sess *sessionv1.Session, target string, installed *installationv1.ListResponse) (*setupData, error) {
 	org := sess.GetOrganizationId()
 	data := &setupData{OrganizationID: org, PersonID: sess.GetPersonId(), People: []setupPerson{}, Teams: []string{}, OperationID: uuid.NewString()}
 	people, err := e.Sessions.ListFixturePeople(ctx, &sessionv1.ListFixturePeopleRequest{})
@@ -247,10 +291,17 @@ func (e *Edge) setupView(ctx context.Context, sess *sessionv1.Session, target st
 		data.Error = "The authority refused the installations of " + org + ": " + status.Convert(err).Message()
 		return data, nil
 	}
-	installed, err := e.Installer.List(ctx, &installationv1.ListRequest{OrganizationId: org})
-	if err != nil {
-		data.Error = "The authority refused the installations of " + org + ": " + status.Convert(err).Message()
-		return data, nil
+	if installed == nil {
+		installed, err = e.Installer.List(ctx, &installationv1.ListRequest{OrganizationId: org})
+		if err != nil {
+			data.Error = "The authority refused the installations of " + org + ": " + status.Convert(err).Message()
+			return data, nil
+		}
+	} else {
+		// App setup has already read the administrator's installations.
+		offers = &installationv1.ListOffersResponse{Offers: slices.DeleteFunc(slices.Clone(offers.GetOffers()), func(o *installationv1.Offer) bool {
+			return o.GetTarget() != target
+		})}
 	}
 	data.Offers, data.Installations = wire(offers), wire(installed)
 	if target == "" {
@@ -260,6 +311,12 @@ func (e *Edge) setupView(ctx context.Context, sess *sessionv1.Session, target st
 	if err != nil {
 		data.Error = "The authority refused the review of " + target + ": " + status.Convert(err).Message()
 		return data, nil
+	}
+	if e.app != nil {
+		inst := review.GetInstallation()
+		if review.GetTarget() != target || inst != nil && (inst.GetTarget() != target || inst.GetOrganizationId() != org) {
+			return nil, fmt.Errorf("the host returned a review outside the selected solution")
+		}
 	}
 	data.Review = wire(review)
 	if inst := review.GetInstallation(); inst != nil {

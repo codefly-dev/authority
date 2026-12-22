@@ -104,6 +104,7 @@ type Edge struct {
 	// (host_connect.go); nil serves none.
 	Delegations Delegations
 	Modules     map[string]Module
+	app         *solutionApp // When selected, replaces the frontend and all public module routes.
 	// Frontend serves every path no module claims; nil serves none.
 	Frontend *url.URL
 	Now      func() time.Time
@@ -152,9 +153,6 @@ func (e *Edge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/auth/sign-out":
 		e.signOut(w, r)
 		return
-	case "/auth/act-as":
-		e.actAs(w, r)
-		return
 	case "/auth/setup":
 		served, err := e.servesSetup(r.Context())
 		switch {
@@ -169,6 +167,14 @@ func (e *Edge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/auth/assets/") {
 		e.signInAsset(w, r)
+		return
+	}
+	if e.app != nil {
+		e.serveApp(w, r)
+		return
+	}
+	if r.URL.Path == "/auth/act-as" {
+		e.actAs(w, r)
 		return
 	}
 	if isHostPath(r.URL.Path) {
@@ -605,6 +611,16 @@ func (e *Edge) session(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// App mode exposes identity only. Enumerating usable modules would
+	// request and cache unscoped Work Contexts outside the app's bindings.
+	if e.app != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"personId": sess.GetPersonId(), "organizationId": sess.GetOrganizationId(),
+			"personDisplayName": sess.GetPersonDisplayName(), "organizationDisplayName": sess.GetOrganizationDisplayName(),
+			"expiresAtUnix": sess.GetExpiresAtUnix(),
+		})
+		return
+	}
 	usable, refused, err := e.usable(r.Context(), bearer, sess.GetOrganizationId(), sess.GetGrantEpoch())
 	if err != nil {
 		// What the person may open is not known, and an answer without it
@@ -835,15 +851,7 @@ func send(target *url.URL, token, effect string, w http.ResponseWriter, r *http.
 					pr.Out.Header.Del(name)
 				}
 			}
-			if token != "" {
-				pr.Out.Header.Set(WorkContextKey, token)
-			}
-			if effect != "" {
-				// Idempotency-Key is the SDK's HTTP spelling of the effect id;
-				// a caller's would be a second effect id beside the minted one.
-				pr.Out.Header.Del(receipts.IdempotencyKeyHeaderName)
-				pr.Out.Header.Set(receipts.EffectIDHeaderName, effect)
-			}
+			setHopHeaders(pr.Out.Header, token, effect)
 		},
 		// The transport error can name the module's internal address: the
 		// edge's log is told it, the caller is told what happened.
@@ -865,6 +873,18 @@ func send(target *url.URL, token, effect string, w http.ResponseWriter, r *http.
 		}
 	}
 	rp.ServeHTTP(w, r)
+}
+
+func setHopHeaders(header http.Header, token, effect string) {
+	if token != "" {
+		header.Set(WorkContextKey, token)
+	}
+	if effect != "" {
+		// Idempotency-Key is the SDK's HTTP spelling of the effect id;
+		// a caller's would be a second effect id beside the minted one.
+		header.Del(receipts.IdempotencyKeyHeaderName)
+		header.Set(receipts.EffectIDHeaderName, effect)
+	}
 }
 
 // connectRefusal answers in Connect's (or gRPC's) words only a caller that

@@ -19,7 +19,7 @@ func composition(values map[string]string) func(string) string {
 // module's Connect face is and nothing about what it serves; a <MODULE>_RPC
 // line it still carries is read by nobody.
 func TestTheEdgeMountsTheProceduresCodeflyGenerated(t *testing.T) {
-	modules, err := mount(composition(map[string]string{
+	modules, _, err := mount(composition(map[string]string{
 		"MODULES":       "owner, page",
 		"OWNER_CONNECT": "127.0.0.1:8081",
 		"OWNER_RPC":     "typed.v1.ByHand",
@@ -54,7 +54,7 @@ func TestTheEdgeMountsTheProceduresCodeflyGenerated(t *testing.T) {
 // composition remembered to type.
 func TestTheEdgeRefusesToStartWithoutGeneratedRoutes(t *testing.T) {
 	values := composition(map[string]string{"MODULES": "owner", "OWNER_CONNECT": "127.0.0.1:8081", "OWNER_RPC": "chat.v1.Service"})
-	_, err := mount(values, "")
+	_, _, err := mount(values, "")
 	if err == nil || !strings.Contains(err.Error(), "edge-routes/ROUTES is empty") || !strings.Contains(err.Error(), "OWNER_RPC is no longer read") {
 		t.Fatalf("an edge with no generated routes answered %v", err)
 	}
@@ -66,7 +66,7 @@ func TestTheEdgeRefusesToStartWithoutGeneratedRoutes(t *testing.T) {
 		"twice":           `{"schema":"codefly.dev/edge-routes/v1","modules":[{"audience":"owner","procedures":[]},{"audience":"owner","procedures":[]}]}`,
 		"not a procedure": `{"schema":"codefly.dev/edge-routes/v1","modules":[{"audience":"owner","procedures":["chat.v1.Service"]}]}`,
 	} {
-		if _, err := mount(values, raw); err == nil || !strings.Contains(err.Error(), "edge-routes") {
+		if _, _, err := mount(values, raw); err == nil || !strings.Contains(err.Error(), "edge-routes") {
 			t.Fatalf("%s: a malformed document answered %v", name, err)
 		}
 	}
@@ -76,20 +76,20 @@ func TestTheEdgeRefusesToStartWithoutGeneratedRoutes(t *testing.T) {
 // before the edge serves anything.
 func TestTheEdgeRefusesACompositionItsRoutesContradict(t *testing.T) {
 	// A Connect face for a module that publishes no procedure through the hop.
-	_, err := mount(composition(map[string]string{"MODULES": "page", "PAGE_CONNECT": "127.0.0.1:8082"}), generated)
+	_, _, err := mount(composition(map[string]string{"MODULES": "page", "PAGE_CONNECT": "127.0.0.1:8082"}), generated)
 	if err == nil || !strings.Contains(err.Error(), "PAGE_CONNECT names a Connect face") || !strings.Contains(err.Error(), "hop/MODULES") {
 		t.Fatalf("a Connect face nothing is published on answered %v", err)
 	}
 	// Two mounted modules publishing one procedure: a page's path names no
 	// module to choose between them.
 	twice := `{"schema":"codefly.dev/edge-routes/v1","modules":[{"audience":"one","procedures":["/chat.v1.Service/Call"]},{"audience":"two","procedures":["/chat.v1.Service/Call"]}]}`
-	_, err = mount(composition(map[string]string{"MODULES": "one,two", "ONE_CONNECT": "127.0.0.1:8081", "TWO_CONNECT": "127.0.0.1:8082"}), twice)
+	_, _, err = mount(composition(map[string]string{"MODULES": "one,two", "ONE_CONNECT": "127.0.0.1:8081", "TWO_CONNECT": "127.0.0.1:8082"}), twice)
 	if err == nil || !strings.Contains(err.Error(), "/chat.v1.Service/Call is published by both one and two") {
 		t.Fatalf("one procedure published by two modules answered %v", err)
 	}
 	// A module that publishes procedures but is mounted for REST alone is
 	// served at REST alone: the composition named no Connect face for it.
-	modules, err := mount(composition(map[string]string{"MODULES": "owner", "OWNER_REST": "127.0.0.1:8081"}), generated)
+	modules, _, err := mount(composition(map[string]string{"MODULES": "owner", "OWNER_REST": "127.0.0.1:8081"}), generated)
 	if err != nil {
 		t.Fatal(err)
 	}

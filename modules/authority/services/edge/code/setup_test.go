@@ -293,3 +293,98 @@ func TestAModuleRefusalKeepsTheRESTBodyForARESTCaller(t *testing.T) {
 		t.Errorf("GET answered %d %s", res.StatusCode, body)
 	}
 }
+
+// The fixture offers another solution and has it installed already. The
+// selected solution starts uninstalled and gains an id after consent.
+type appSetupHost struct {
+	*setupHost
+}
+
+func (h *appSetupHost) ListOffers(ctx context.Context, in *installationv1.ListOffersRequest, opts ...grpc.CallOption) (*installationv1.ListOffersResponse, error) {
+	out, err := h.setupHost.ListOffers(ctx, in, opts...)
+	if err == nil {
+		out.Offers = append(out.Offers, &installationv1.Offer{Target: "other-solution"})
+	}
+	return out, err
+}
+
+func (h *appSetupHost) List(ctx context.Context, in *installationv1.ListRequest, _ ...grpc.CallOption) (*installationv1.ListResponse, error) {
+	if bearerIn(ctx) != "remi-session" || in.GetOrganizationId() != "acme" {
+		return nil, status.Error(codes.PermissionDenied, "administrator required")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := &installationv1.ListResponse{Installations: []*installationv1.Installation{
+		{Id: "other-id", Target: "other-solution", OrganizationId: "acme", Status: installationv1.Installation_STATUS_ACTIVE},
+	}}
+	if len(h.calls) > 0 {
+		out.Installations = append(out.Installations, &installationv1.Installation{
+			Id: "selected-id", Target: "proposals", OrganizationId: "acme", Status: installationv1.Installation_STATUS_ACTIVE,
+		})
+	}
+	return out, nil
+}
+
+func TestAppSetupIsLimitedToTheSelectedSolution(t *testing.T) {
+	h := &appSetupHost{&setupHost{standIn: &standIn{}}}
+	e := &Edge{app: &solutionApp{Solution: "proposals"}, Sessions: h, Offers: h, Installer: h}
+	f := fixture{edge: httptest.NewServer(e)}
+	defer f.edge.Close()
+	if res, _ := f.do(t, "GET", "/auth/setup", nil); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("anonymous setup: %d", res.StatusCode)
+	}
+	if res, body := f.do(t, "GET", "/auth/setup", http.Header{"Authorization": {"Bearer remi-as-users"}}); res.StatusCode != http.StatusForbidden || strings.Contains(body, "sha256:reviewed") {
+		t.Fatalf("non-admin setup: %d %s", res.StatusCode, body)
+	}
+	cookie := f.signIn(t)
+	header := http.Header{"Cookie": {cookie.String()}}
+	checkReview := func() {
+		t.Helper()
+		res, body := f.do(t, "GET", "/auth/setup", header)
+		if res.StatusCode != http.StatusOK || !strings.Contains(body, "sha256:reviewed") || strings.Contains(body, "other-solution") || strings.Contains(body, "other-id") {
+			t.Fatalf("selected review: %d %s", res.StatusCode, body)
+		}
+	}
+	checkReview()
+	if res, _ := f.do(t, "GET", "/auth/setup?target=other-solution", header); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("other review: %d", res.StatusCode)
+	}
+	install := url.Values{"action": {"install"}, "target": {"other-solution"}, "consent": {"on"}, "targetId": {"proposals"},
+		"generation": {"3"}, "digest": {"sha256:reviewed"}, "reachDigest": {"sha256:reach"}, "operationId": {"op"}}
+	if res, _ := f.post(t, cookie, f.edge.URL, install); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("other installation: %d", res.StatusCode)
+	}
+	install.Set("target", "proposals")
+	if res, _ := f.post(t, cookie, "", install); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("missing origin: %d", res.StatusCode)
+	}
+	install.Del("consent")
+	if _, body := f.post(t, cookie, f.edge.URL, install); !strings.Contains(body, "Consent to the reviewed version") || len(h.calls) != 0 {
+		t.Fatal("setup bypassed consent or forwarded a refused change")
+	}
+	install.Set("consent", "on")
+	if res, _ := f.post(t, cookie, f.edge.URL, install); res.StatusCode != http.StatusSeeOther || len(h.calls) != 1 {
+		t.Fatalf("selected install: %d", res.StatusCode)
+	}
+	got := h.calls[0].(*installationv1.InstallRequest)
+	if got.GetTarget() != "proposals" || got.GetApproval().GetReachDigest() != "sha256:reach" || h.bearers[0] != cookie.Value {
+		t.Fatal("install lost its selected solution, consent or session")
+	}
+	checkReview()
+	for _, action := range []string{"grant", "revoke"} {
+		form := url.Values{"action": {action}, "target": {"proposals"}, "installationId": {"other-id"}, "role": {"user"}, "subject": {"person:maya"}}
+		before := len(h.calls)
+		if res, _ := f.post(t, cookie, f.edge.URL, form); res.StatusCode != http.StatusForbidden || len(h.calls) != before {
+			t.Fatalf("%s reached a different installation", action)
+		}
+		form.Set("installationId", "selected-id")
+		if res, _ := f.post(t, cookie, f.edge.URL, form); res.StatusCode != http.StatusSeeOther || len(h.calls) != before+1 {
+			t.Fatalf("selected %s: %d", action, res.StatusCode)
+		}
+	}
+	for _, path := range []string{"/auth/act-as", "/host.installation.v1.InstallationService/Install"} {
+		if res, _ := f.do(t, "POST", path, header); res.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s became available: %d", path, res.StatusCode)
+		}
+	}
+}
