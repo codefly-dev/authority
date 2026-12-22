@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"html/template"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 
+	"connectrpc.com/connect"
 	authorityv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/authority/v1"
 	installationv1 "github.com/codefly-dev/authority/libraries/authority-client/go/gen/host/installation/v1"
 	"github.com/codefly-dev/authority/libraries/authority-client/go/host"
@@ -290,38 +290,52 @@ func (e *Edge) appToken(ctx context.Context, bearer string, inst *installationv1
 
 const appResultLimit = 64 << 10
 
-// Use the proxy's route, transport and hop headers on a fresh unary Connect
-// request. Never relay redirects, cookies, errors or other upstream headers.
+// Procedures come from the mounted routes. Keep their JSON opaque so the
+// edge needs no module-specific message types or numeric conversions.
+type appJSON struct{}
+
+func (appJSON) Name() string                       { return "json" }
+func (appJSON) Marshal(v any) ([]byte, error)      { return json.Marshal(v) }
+func (appJSON) Unmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
+
+// A Work Context is for one destination. Never follow a redirect or consult
+// an environment proxy. Bound the wire body even when Connect drains it.
+type appTransport struct{}
+
+func (appTransport) Do(req *http.Request) (*http.Response, error) {
+	res, err := host.HTTPTransport().RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if refusedByModule(res) {
+		res.Body.Close()
+		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Errorf("module refused the app action"))
+	}
+	res.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.LimitReader(res.Body, appResultLimit+1), res.Body}
+	return res, nil
+}
+
 func (call *appCall) read(ctx context.Context, token, org string) (string, error) {
 	input := map[string]string{}
 	if call.Input == "organization" {
 		input["organizationId"] = org
 	}
-	body, err := json.Marshal(input)
-	if err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, call.target.JoinPath(call.Procedure).String(), bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Connect-Protocol-Version", "1")
-	setHopHeaders(req.Header, token, uuid.NewString())
-	res, err := host.HTTPTransport().RoundTrip(req)
-	if err != nil {
-		return "", err
-	}
-	defer res.Body.Close()
-	if refusedByModule(res) {
+	client := connect.NewClient[map[string]string, json.RawMessage](appTransport{},
+		call.target.JoinPath(call.Procedure).String(), connect.WithCodec(appJSON{}), connect.WithReadMaxBytes(appResultLimit))
+	req := connect.NewRequest(&input)
+	setHopHeaders(req.Header(), token, uuid.NewString())
+	res, err := client.CallUnary(ctx, req)
+	if connect.CodeOf(err) == connect.CodePermissionDenied || connect.CodeOf(err) == connect.CodeUnauthenticated {
 		return "", status.Error(codes.PermissionDenied, "module refused the app action")
 	}
-	media, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if res.StatusCode != http.StatusOK || media != "application/json" {
+	if err != nil {
 		return "", fmt.Errorf("unexpected module response")
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, appResultLimit+1))
-	if err != nil || len(data) > appResultLimit || !safeAppResult(data, token) {
+	data := *res.Msg
+	if !safeAppResult(data, token) {
 		return "", fmt.Errorf("unsafe or oversized JSON")
 	}
 	return string(data), nil

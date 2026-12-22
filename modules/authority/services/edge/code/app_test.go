@@ -211,6 +211,9 @@ func TestAppEmptyInputAndBoundedResult(t *testing.T) {
 		ok                bool
 	}{
 		{"object", "application/json; charset=utf-8", `{"value":1}`, 200, true},
+		{"precise", "application/json", `{"values":[9007199254740993,null]}`, 200, true},
+		{"limit", "application/json", `"` + strings.Repeat("x", appResultLimit-2) + `"`, 200, true},
+		{"empty", "application/json", "", 200, false},
 		{"invalid", "application/json", "bad", 200, false},
 		{"echoed credential", "application/json", `{"header":"wc-inventory"}`, 200, false},
 		{"escaped credential", "application/json", `{"data":["prefix wc\u002dinventory"]}`, 200, false},
@@ -243,5 +246,31 @@ func TestAppEmptyInputAndBoundedResult(t *testing.T) {
 				t.Errorf("got %d bytes, err %v", len(result), err)
 			}
 		})
+	}
+}
+
+func TestAppReadIsOneHop(t *testing.T) {
+	var hits atomic.Int32
+	module := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Path != "/example.v1.Inventory/ListItems" {
+			t.Error("followed a module redirect")
+		}
+		w.Header().Set("Location", "/other")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	defer module.Close()
+	_, app, err := mount(appConfig(t, module.URL, "desk/viewer"), appRoutes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := app.Actions[0].Call
+	if result, err := call.read(t.Context(), "wc-inventory", "acme"); err == nil || result != "" || hits.Load() != 1 {
+		t.Fatalf("redirect gave %q, %v after %d calls", result, err, hits.Load())
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := call.read(ctx, "wc-inventory", "acme"); err == nil || hits.Load() != 1 {
+		t.Fatal("cancelled app call reached the module")
 	}
 }
