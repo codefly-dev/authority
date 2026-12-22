@@ -82,7 +82,7 @@ func compose(ctx context.Context) (*Edge, string, func(), error) {
 	}
 	// What each Connect face serves is generated, never typed (routes.go).
 	routes, _ := codefly.For(ctx).WorkspaceConfiguration(edgeRoutesGroup, edgeRoutesKey)
-	if edge.Modules, err = mount(value, routes); err != nil {
+	if edge.Modules, edge.app, err = mount(value, routes); err != nil {
 		_ = conn.Close()
 		return nil, "", nil, err
 	}

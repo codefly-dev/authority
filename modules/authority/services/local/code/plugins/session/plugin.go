@@ -12,6 +12,7 @@ import (
 	"gateway/pkg/wiring"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -165,7 +166,18 @@ func (p *Plugin) Current(ctx context.Context, _ *sessionv1.CurrentRequest) (*ses
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "the bearer names no open session")
 	}
-	return p.wire(ctx, sess, "")
+	current, err := p.wire(ctx, sess, "")
+	if err != nil {
+		return nil, err
+	}
+	// The local edge must distinguish this provider from earlier builds
+	// that returned the sign-in snapshot under the same session version.
+	if grpc.ServerTransportStreamFromContext(ctx) != nil {
+		if err := grpc.SetHeader(ctx, metadata.Pairs("codefly-local-session-teams", "live/v1")); err != nil {
+			return nil, status.Error(codes.Unavailable, "cannot confirm live membership")
+		}
+	}
+	return current, nil
 }
 
 // ListFixturePeople answers every fixture person, for the edge's sign-in page,

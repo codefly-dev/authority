@@ -132,6 +132,44 @@ The document's shape is written twice, in the CLI that encodes it and here
 where it is decoded (`code/routes.go`), and each side's tests hold the same
 bytes (`cli/pkg/orchestration/edge_routes_test.go`, `code/routes_test.go`).
 
+## A selected app on the local edge
+
+In a native local run, the operator may restrict the whole edge to one
+host-rendered app. Set both values in the workspace's `edge` group or
+through invocation overrides. Leave both absent for ordinary pages.
+
+```dotenv
+SOLUTION_APP=desk/viewer
+SOLUTION_APP_GRANTS=[{"organization":"acme","solution":"desk","app":"viewer","team":"staff","role":"user"}]
+```
+
+The CLI generates a matching `app` and `"appAccess":"team-grants/v1"`
+in `edge-routes/ROUTES`. Both sides require the same policy version.
+Older strict route readers reject the new field. Upgrade the CLI, edge
+and local session service together. The edge requires the local provider's
+`codefly-local-session-teams: live/v1` gRPC response header on both
+`Current` checks. Earlier providers reported the teams from sign-in.
+The header only applies to the local pilot. The browser cannot supply it.
+The edge rejects repeated or misspelled route fields, including case
+variants. It checks bounded JSON results for echoed credentials before
+rendering them, including JSON escapes in keys and values.
+
+An active, held installation of the solution is still required. Each
+grant adds one role for an existing team in one organisation, solution
+and app. Reuse the team across apps by adding rows. An empty array denies
+everyone. Restart to change this policy. Joining or leaving a team takes
+effect on the next request in the existing session.
+
+- `admin` alone opens the shell. There is no grant editor here.
+- `user` exposes approved reads. The edge checks membership again after
+  issuance and before dispatch. Installation bindings and module checks
+  still limit each call. Grant both roles if both are needed.
+- Casts and role views cannot open the app. The general page proxy is
+  unavailable. The local installer can still use `/auth/setup`.
+
+The grants constrain this edge only. The issuer continues to identify
+the solution installation. No app identity travels in the issued context.
+
 ## Act as a team
 
 A browser that holds a session sees, above the people, who it is and the
